@@ -15,6 +15,7 @@ import com.khalsatorrent.amazedlr.network.DirectProbe
 import com.khalsatorrent.amazedlr.network.NetworkMonitor
 import com.khalsatorrent.amazedlr.network.ProbeException
 import com.khalsatorrent.amazedlr.network.ProxyScanner
+import com.khalsatorrent.amazedlr.network.ScanOutcome
 import com.khalsatorrent.amazedlr.storage.DownloadStore
 import com.khalsatorrent.amazedlr.storage.ProxyPoolStore
 import com.khalsatorrent.amazedlr.storage.SettingsStore
@@ -43,6 +44,7 @@ class DownloadManager private constructor(context: Context) {
     private val network = NetworkMonitor(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
+    private val poolLock = Any()
 
     private val _downloads = MutableStateFlow(store.load())
     val downloads: StateFlow<List<DownloadItem>> = _downloads.asStateFlow()
@@ -80,16 +82,28 @@ class DownloadManager private constructor(context: Context) {
         )
     }
 
-    private fun rememberProxies(found: List<ProxyCandidate>) {
-        if (found.isEmpty()) return
+    /** Keeps what passed, and drops a pooled proxy after two failed re-tests in a row. */
+    private fun rememberProxies(outcome: ScanOutcome) {
+        if (outcome.found.isEmpty() && outcome.failedWarm.isEmpty()) return
         val now = System.currentTimeMillis()
-        val merged = (found + proxyPool)
-            .filter { now - it.lastTestedAt in 0..POOL_MAX_AGE_MS }
-            .distinctBy { it.url }
-            .sortedByDescending { it.speedMbps }
-            .take(POOL_MAX_SIZE)
-        proxyPool = merged
-        poolStore.save(merged)
+        // If nothing at all passed, the phone's own connection may be the problem.
+        val countFailures = outcome.found.isNotEmpty()
+        synchronized(poolLock) {
+            val older = proxyPool.mapNotNull { proxy ->
+                when {
+                    !countFailures || proxy.url !in outcome.failedWarm -> proxy
+                    proxy.failures >= 1 -> null
+                    else -> proxy.copy(failures = proxy.failures + 1)
+                }
+            }
+            val merged = (outcome.found + older)
+                .filter { now - it.lastTestedAt in 0..POOL_MAX_AGE_MS }
+                .distinctBy { it.url }
+                .sortedWith(compareBy<ProxyCandidate> { it.failures }.thenByDescending { it.lastTestedAt })
+                .take(POOL_MAX_SIZE)
+            proxyPool = merged
+            poolStore.save(merged)
+        }
     }
 
     fun item(id: String): DownloadItem? = _downloads.value.firstOrNull { it.id == id }
@@ -160,16 +174,17 @@ class DownloadManager private constructor(context: Context) {
             try {
                 val s = _settings.value
                 val scanner = ProxyScanner()
-                scanner.scan(
+                val outcome = scanner.scan(
                     testUrl = ProxyScanner.POOL_TEST_URL,
                     fileSize = ProxyScanner.POOL_TEST_SIZE,
                     targetCount = (s.connections - 1).coerceAtLeast(1),
                     minSpeedMbps = s.minProxySpeedMbps,
                     maxCandidates = s.scanLimit,
+                    partBytes = Format.computeChunkSize(ProxyScanner.POOL_TEST_SIZE, s.connections),
                     cached = proxyPool,
                     onState = { state -> _proxyScan.value = state }
                 )
-                rememberProxies(_proxyScan.value.found)
+                rememberProxies(outcome)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -460,12 +475,13 @@ class DownloadManager private constructor(context: Context) {
             notifyProgress()
 
             val scanner = ProxyScanner()
-            val found = scanner.scan(
+            val outcome = scanner.scan(
                 testUrl = item.resolvedUrl ?: item.url,
                 fileSize = item.totalBytes,
                 targetCount = targetProxies,
                 minSpeedMbps = item.minProxySpeedMbps,
                 maxCandidates = appSettings.scanLimit,
+                partBytes = item.chunkSize,
                 cached = proxyPool,
                 shouldStop = { control.shouldStop },
                 onState = { state ->
@@ -483,6 +499,7 @@ class DownloadManager private constructor(context: Context) {
                 }
             )
 
+            rememberProxies(outcome)
             if (control.cancelled) {
                 item(id)?.let { storage.deletePartial(it) }
                 return
@@ -492,12 +509,9 @@ class DownloadManager private constructor(context: Context) {
                 return
             }
 
-            val poolFound = _proxyScan.value.found.ifEmpty { found }
-            rememberProxies(poolFound)
-
             val plan = LanePlanner.plan(
                 connections = item.connections,
-                foundProxies = found,
+                foundProxies = outcome.selected,
                 directFallback = item.directFallback
             )
             lanes = plan.lanes
@@ -533,7 +547,7 @@ class DownloadManager private constructor(context: Context) {
 
     private fun scanMessage(state: ProxyScanState, gateMbps: Double): String = when {
         state.phase.contains("Fetching", ignoreCase = true) -> "Fetching free proxy feeds…"
-        state.phase.contains("warm", ignoreCase = true) -> "Re-testing ${state.totalCandidates} warm proxies (${state.tested}/${state.totalCandidates})…"
+        state.phase.contains("warm", ignoreCase = true) -> "Re-testing proxies that worked before…"
         state.tested > 0 || state.totalCandidates > 0 ->
             "Speed-testing proxies ≥ ${Format.formatMbps(gateMbps)} · tested ${state.tested}/${state.totalCandidates.ifZero(state.tested)} · found ${state.found.size}"
         else -> state.phase

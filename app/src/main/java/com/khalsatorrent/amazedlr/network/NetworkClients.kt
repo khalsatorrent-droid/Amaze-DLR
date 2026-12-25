@@ -1,7 +1,7 @@
 package com.khalsatorrent.amazedlr.network
 
+import com.khalsatorrent.amazedlr.BuildConfig
 import com.khalsatorrent.amazedlr.core.ProxyCandidate
-
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
@@ -11,8 +11,8 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 object NetworkClients {
-    const val USER_AGENT =
-        "Mozilla/5.0 (Linux; Android 15; AmazeDLR/1.0.1) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+    val USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 15; AmazeDLR/${BuildConfig.VERSION_NAME}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
     private val connectionPool = ConnectionPool(64, 60, TimeUnit.SECONDS)
     private val dispatcher = Dispatcher().apply {
@@ -51,16 +51,16 @@ object NetworkClients {
         .build()
 
     fun proxyTestClient(candidate: ProxyCandidate): OkHttpClient = baseClient.newBuilder()
-        .proxy(candidate.toJavaProxy())
-        .connectTimeout(3, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.SECONDS)
-        .writeTimeout(5, TimeUnit.SECONDS)
-        .callTimeout(6, TimeUnit.SECONDS)
+        .through(candidate)
+        .connectTimeout(2_000, TimeUnit.MILLISECONDS)
+        .readTimeout(3_500, TimeUnit.MILLISECONDS)
+        .writeTimeout(3_500, TimeUnit.MILLISECONDS)
+        .callTimeout(5, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false)
         .build()
 
     fun proxyDownloadClient(candidate: ProxyCandidate): OkHttpClient = baseClient.newBuilder()
-        .proxy(candidate.toJavaProxy())
+        .through(candidate)
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
@@ -68,9 +68,18 @@ object NetworkClients {
         .retryOnConnectionFailure(false)
         .build()
 
-    fun ProxyCandidate.toJavaProxy(): Proxy {
+    private fun OkHttpClient.Builder.through(candidate: ProxyCandidate): OkHttpClient.Builder =
+        if (candidate.protocol.equals("socks4", ignoreCase = true)) {
+            proxy(Proxy.NO_PROXY)
+                .socketFactory(Socks4SocketFactory(InetSocketAddress(candidate.host, candidate.port)))
+                .dns(Socks4Dns(candidate.url))
+        } else {
+            proxy(candidate.toJavaProxy())
+        }
+
+    private fun ProxyCandidate.toJavaProxy(): Proxy {
         return when (protocol.lowercase(Locale.US)) {
-            "socks5", "socks4" -> Proxy(Proxy.Type.SOCKS, InetSocketAddress.createUnresolved(host, port))
+            "socks5" -> Proxy(Proxy.Type.SOCKS, InetSocketAddress.createUnresolved(host, port))
             else -> Proxy(Proxy.Type.HTTP, InetSocketAddress(host, port))
         }
     }

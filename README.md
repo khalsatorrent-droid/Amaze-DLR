@@ -27,7 +27,7 @@ Most "turbo downloader" apps quietly mix slow proxies into every connection, hid
 | Principle | What you get |
 |---|---|
 | **8–16 real parallel lanes** | Lane 1 is always a direct connection. The remaining lanes are filled with speed-tested free proxies from [proxifly/free-proxy-list](https://github.com/proxifly/free-proxy-list) and [iplocate/free-proxy-list](https://github.com/iplocate/free-proxy-list). |
-| **A strict ≥ 1 Mbps proxy gate by default** | A proxy only earns a lane after a 256 KiB `Range` speed test against the **actual file URL** returns HTTP `206`, the correct byte range, all bytes, and at least **1.0 Mbps**. The gate is configurable from **500 Kbps (0.5 Mbps) to 10.0 Mbps** in 0.5 Mbps steps; the 500 Kbps floor is an explicit opt-in if 1 Mbps yields too few free proxies. |
+| **A strict ≥ 1 Mbps proxy gate by default** | A proxy only earns a lane after a 256 KiB `Range` speed test against the **actual file URL** returns HTTP `206`, the correct byte range, all bytes, and a speed of at least **1.0 Mbps** for a download part. The gate is configurable from **500 Kbps (0.5 Mbps) to 10.0 Mbps** in 0.5 Mbps steps; the 500 Kbps floor is an explicit opt-in if 1 Mbps yields too few free proxies. |
 | **No fake speed** | Proxies below the gate are rejected immediately. Fallback lanes are direct connections and are always shown in amber as **Direct fallback** — never disguised as proxies. |
 | **Written straight into the final file** | Every part is written at its final byte offset with positional file writes. No `.part` copies, no merge step. On Android 10+ the file lands in `Downloads/AmazeDLR` via MediaStore while pending. |
 | **Resumable by design** | Completed chunks are persisted. Pause, app restart or a dead proxy picks up from what is already on disk. |
@@ -52,8 +52,8 @@ Most "turbo downloader" apps quietly mix slow proxies into every connection, hid
 
 1. **Probe once, directly.** A one-byte `Range: bytes=0-0` request finds the final URL, file name, MIME type, total size and whether the server supports ranges. Redirects are followed.
 2. **Multipart only when it is safe.** The file must be at least 1 MiB, have a known size and answer `206 Partial Content`. Small files, unknown-size streams and servers without range support use a resumable single stream.
-3. **Scan the free proxy lists in parallel.** Live HTTP, SOCKS5 and SOCKS4 feeds are fetched from [Proxifly](https://github.com/proxifly/free-proxy-list) (JSON with anonymity ratings and geo) and [IPLocate](https://github.com/iplocate/free-proxy-list) (plain-text `host:port` lists refreshed every 30 minutes), each from GitHub raw with a jsDelivr fallback. Candidates are de-duplicated by `host:port` and ordered by likely usefulness: SOCKS5 → HTTP elite → HTTP other → SOCKS4 for HTTPS targets, and HTTP elite → HTTP other → SOCKS5 → SOCKS4 for plain HTTP targets. TLS-to-proxy (`https://`) entries, including IPLocate's `https.txt`, are skipped because OkHttp cannot tunnel through them.
-4. **Speed-test candidates in batches of 48.** Each candidate must return HTTP `206` with the right `Content-Range` start, deliver every byte of a 256 KiB range from your file, and sustain the configured gate (default **1.0 Mbps**; 500 Kbps is an explicit opt-in floor). The scan stops as soon as enough proxies qualify.
+3. **Read the free proxy lists.** Live HTTP, SOCKS5 and SOCKS4 lists come from [Proxifly](https://github.com/proxifly/free-proxy-list) and [IPLocate](https://github.com/iplocate/free-proxy-list), each from GitHub raw with a jsDelivr fallback. Each list is used as soon as it arrives. Proxies that passed in the last 24 hours are re-tested first. Every kind of proxy gets a share of the tests, and the share shifts towards the lists that work best during the scan. TLS-to-proxy (`https://`) entries are skipped because the app cannot tunnel through them.
+4. **Check, then measure.** Up to 96 proxies at a time are asked for a single byte of your file, which weeds out dead ones cheaply. Those that answer correctly are timed over a 256 KiB range, 6 at a time, and must deliver a download part at the configured gate (default **1.0 Mbps**; 500 Kbps is an explicit opt-in floor). The scan stops the moment enough proxies qualify, and never takes longer than 45 seconds.
 5. **Spread lanes across subnets.** Selection prefers the fastest proxies while avoiding multiple lanes on the same `/16` (or hostname), so one bad network cannot take several lanes down together.
 6. **Schedule small chunks, not fixed lane slices.** Each worker pulls the next unclaimed chunk from a shared queue. Fast lanes naturally do more work; a slow proxy never bottlenecks a fixed quarter of the file.
 
@@ -72,13 +72,24 @@ Most "turbo downloader" apps quietly mix slow proxies into every connection, hid
 
 ### An honest note about free proxies
 
-Free proxies are volatile, often overloaded and frequently dead. A live spot check during 1.0.1 development ran 240 shuffled candidates from both lists through the same 256 KiB Range test against a 100 MB file: only **2 returned a clean `206`** — one sustained about **1.0 Mbps** (clears the default gate) and one about **0.8 Mbps** (clears the opt-in 500 Kbps floor). That is exactly why the gate is enforced rather than fudged:
+Free proxies are volatile, often overloaded and mostly dead. A live spot check during 1.0.1 development found only 2 working proxies among 240 candidates. That is why the gate is enforced rather than fudged, and why most of a scan is spent discarding dead entries quickly.
+
+The scanner is tuned with a simulator that runs the app's real scanning code against modelled proxies (`app/src/test/.../sim`). Looking for 7 proxies at 1 Mbps:
+
+| Simulated situation | 1.0.1 | Now |
+|---|---|---|
+| Typical | 0.6 found in 72 s | 7.0 found in 7 s |
+| Few working proxies | 0.2 found in 72 s | 7.0 found in 14 s |
+| Almost nothing works | 0.0 found in 71 s | 3.8 found in 28 s |
+| Typical, with proxies saved from earlier | 0.6 found in 72 s | 7.0 found in 4 s |
+
+These are simulations, not field measurements. List sizes and overlap match the live lists; how many proxies work is an assumption. Expect the improvement, not the exact numbers.
 
 - Proxies slower than the gate (or without clean `206` range support) are **never** used as proxy lanes.
 - The default gate is **1.0 Mbps**. If that yields too few proxies on the live lists, you can explicitly lower it to the **500 Kbps** floor in Settings; the app never lowers the gate on its own.
 - With **Direct fallback lanes** enabled (the default), unused lanes become amber direct-fallback lanes so the download still has 8–16 parallel connections and finishes.
 - With Direct fallback disabled, the download runs on lane 1 plus only the proxies that actually passed. If none pass, it runs on lane 1 alone.
-- Warm results are cached for a 20-minute fast path, always re-tested before use, and stale pool entries are pruned after 24 hours.
+- Proxies that passed are remembered for 24 hours, always re-tested before use, and dropped after failing twice in a row.
 
 If you need guaranteed proxy throughput, free public proxies are the wrong tool — bring a paid proxy/VPN on the device or leave direct fallback on. Amaze DLR will not pretend otherwise.
 
@@ -102,10 +113,11 @@ If you need guaranteed proxy throughput, free public proxies are the wrong tool 
 ### Proxy pool
 - **Live Proxifly + IPLocate feeds** for HTTP, SOCKS5 and SOCKS4; no proxies bundled or hard-coded.
 - **256 KiB real-file Range test** requiring HTTP 206, correct range start, every byte and the configured speed gate (1.0 Mbps default, 500 Kbps opt-in floor).
-- **Parallel scanning in batches of 48** with live tested/found progress.
+- **Continuous scanning**, 96 checks and 6 speed tests at a time, with live tested/found progress.
 - **Warm-pool re-testing** and subnet-diverse selection.
-- **Persistent warm pool** (up to 80 entries, stale after 24 hours) in internal app storage.
-- **Dedicated Proxy Pool screen**: radar visual, progress, scan stats, validated proxy cards with protocol, source, country, anonymity, measured speed, latency and score, plus a step-by-step explanation of the gate.
+- **Persistent warm pool** (up to 80 entries, kept for 24 hours) in internal app storage.
+- **Tamper check for `http://` links**: a proxy whose bytes differ from the real file is rejected.
+- **Dedicated Proxy Pool screen**: radar visual, progress, scan stats, validated proxy cards with protocol, source, country, anonymity, measured speed and time to first byte, plus a step-by-step explanation of the gate.
 
 ### Interface
 - **Midnight aurora theme**: deep navy glass cards, mint (`#5EF2C2`), cyan (`#4CC9F0`), violet (`#9385FF`) and amber (`#FFC857`) accents; light and system themes included.
@@ -124,7 +136,7 @@ If you need guaranteed proxy throughput, free public proxies are the wrong tool 
 | **Downloads** | Watch combined speed and history, filter by status, pause/resume all, open the new-download sheet, expand any card to inspect every lane and chunk count. |
 | **New download** | Paste or type a direct URL, pick a test link, confirm how many lanes and which gate will apply, then start. |
 | **Proxies** | Run a fresh scan against Proxifly and IPLocate, watch live tested/found counters, inspect validated proxies and open either source list. |
-| **Settings** | Choose 8–16 lanes, 0.5–10 Mbps gate (1.0 Mbps default, 500 Kbps opt-in floor), 100–1500 candidates per scan, direct fallback, Wi-Fi-only, and Dark/Light/System theme. |
+| **Settings** | Choose 8–16 lanes, 0.5–10 Mbps gate (1.0 Mbps default, 500 Kbps opt-in floor), 100–3000 candidates per scan, direct fallback, Wi-Fi-only, and Dark/Light/System theme. |
 
 A typical test drive:
 
@@ -198,7 +210,8 @@ Amaze-DLR/
 │     │  │  ├─ AmazeDlrApplication.kt   MainActivity.kt
 │     │  │  ├─ core/        Models.kt  Format.kt  Links.kt  ProxyGate.kt  TransferGuard.kt
 │     │  │  ├─ network/     NetworkClients.kt  NetworkMonitor.kt  DirectProbe.kt
-│     │  │  │                HttpRangeReader.kt  ProxyListClient.kt  ProxyScanner.kt
+│     │  │  │                HttpRangeReader.kt  ProxyListClient.kt  CandidateQueue.kt
+│     │  │  │                ProxyScanner.kt  ProxyProber.kt  OkHttpProxyProber.kt  Socks4.kt
 │     │  │  ├─ storage/     StorageManager.kt  DownloadStore.kt  SettingsStore.kt
 │     │  │  │                ProxyPoolStore.kt
 │     │  │  ├─ download/    DownloadManager.kt  DownloadEngine.kt  LanePlanner.kt
@@ -210,13 +223,16 @@ Amaze-DLR/
 │     └─ test/java/com/khalsatorrent/amazedlr/
 │        ├─ core/FormatTest.kt
 │        ├─ core/ProxyGateTest.kt
-│        ├─ network/ProxySelectionTest.kt
+│        ├─ network/ProxySelectionTest.kt  CandidateQueueTest.kt  ProxyLabTest.kt
+│        ├─ sim/     proxy scan simulator
 │        └─ download/LanePlannerTest.kt
 ├─ docs/
-│  ├─ ARCHITECTURE.md
+│  ├─ ARCHITECTURE.md  RELEASING.md
 │  └─ banner.svg
 ├─ gradle/libs.versions.toml + wrapper/
 ├─ build.gradle.kts  settings.gradle.kts  gradle.properties
+├─ .github/workflows/  build.yml  release.yml
+├─ scripts/  version.properties  CHANGELOG.md
 ├─ LICENSE  README.md  .gitignore
 ```
 
@@ -255,7 +271,11 @@ Install it on a connected device or emulator:
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The repository does not ship a signing key or a pre-built release artifact. For a release build, configure your own signing keystore and run `./gradlew :app:assembleRelease`. Minification is disabled by default; see `app/proguard-rules.pro` for the keep rules if you enable it.
+### Releasing a new version
+
+**Actions → Release → Run workflow**, choose patch, minor or major, done. See [`docs/RELEASING.md`](docs/RELEASING.md), including the one-time signing key setup.
+
+The repository does not contain a signing key. A local `./gradlew :app:assembleRelease` produces an unsigned APK unless `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` are set. Minification is disabled by default; see `app/proguard-rules.pro` for the keep rules if you enable it.
 
 ### Tech stack
 
@@ -268,7 +288,7 @@ The repository does not ship a signing key or a pre-built release artifact. For 
 | Persistence | Kotlinx Serialization 1.11.0 (JSON files + SharedPreferences) |
 | Build | AGP 9.1.1, Gradle 9.4.1, version catalog |
 | SDK | `minSdk 26`, `compileSdk 37` (minor 0), `targetSdk 37` |
-| Tests | JUnit 4 — URL/file-name parsing, Range parsing, chunk math, proxy-gate defaults/sanitisation/migration, Proxifly + IPLocate feed parsing and candidate ordering, subnet-diverse selection, lane planning |
+| Tests | JUnit 4 — URL/file-name parsing, Range parsing, chunk math, proxy-gate defaults/sanitisation/migration, Proxifly + IPLocate feed parsing, candidate ordering, subnet-diverse selection, lane planning, simulated scans, and real-socket tests against local mock proxies |
 
 ---
 
@@ -293,7 +313,7 @@ The repository does not ship a signing key or a pre-built release artifact. For 
 
 - **Direct links only.** No HLS/DASH manifest stitching, YouTube/social extractors, BitTorrent, login/cookie jars, or DRM.
 - **No proxy authentication.** The Proxifly and IPLocate free feeds are unauthenticated; authenticated proxies are not supported.
-- **No TLS-to-proxy (`https://` proxies).** OkHttp supports HTTP `CONNECT`, SOCKS5 and SOCKS4 only, so IPLocate's `https.txt` is skipped.
+- **No TLS-to-proxy (`https://` proxies).** Only HTTP `CONNECT`, SOCKS5 and SOCKS4 are supported, so IPLocate's `https.txt` is skipped.
 - **Free-proxy throughput is not guaranteed.** The default 1.0 Mbps gate may legitimately yield zero qualifying proxies; the 500 Kbps floor is available as an explicit opt-in, and direct fallback is the transparent alternative.
 - **Android 8–9 files are app-specific** and removed when the app is uninstalled. Android 10+ public Downloads copies survive uninstall.
 - **Single-stream files without range support cannot resume mid-file**; pausing keeps the partial file, but resuming restarts from byte 0 (the UI says so).

@@ -77,7 +77,7 @@ class StorageHandle internal constructor(...) : Closeable {
 
 `DownloadStore.load()` converts any record that was active at process death into `PAUSED`, recomputes completed bytes from chunk indices, and clears ephemeral speed fields.
 
-`SettingsStore.load()` migrates v1.0.0 settings through `ProxyGate.migrateLegacy`: schema 1 (or a missing `settings_schema`) with the legacy 2.0 Mbps default becomes the 1.0 Mbps default. `save()` writes `settings_schema = 2`, so a deliberate 2.0 Mbps choice made afterward persists. `ProxyGate.sanitize` snaps the gate to 0.5 Mbps steps and clamps it to the 0.5–10.0 Mbps range.
+`SettingsStore.load()` migrates v1.0.0 settings through `ProxyGate.migrateLegacy`: schema 1 (or a missing `settings_schema`) with the legacy 2.0 Mbps default becomes the 1.0 Mbps default. Schemas before 3 with the old default of 600 candidates per scan get the new default of 1,500. `save()` writes the current schema, so deliberate choices made afterward persist. `ProxyGate.sanitize` snaps the gate to 0.5 Mbps steps and clamps it to the 0.5–10.0 Mbps range.
 
 `ProxyListClient` records each candidate's `source` label (`Proxifly` or `IPLocate`). The warm-pool JSON may contain entries saved before this field existed; `ignoreUnknownKeys` plus the default value decodes them as `Proxifly`.
 
@@ -121,7 +121,7 @@ PROBING ── DirectProbe (direct, 1-byte Range) ──► metadata, Range supp
        finalize / persist / notify
 ```
 
-- With no persisted lanes, `ProxyScanner.scan(...)` runs. `ProxyPoolStore` feeds a warm pool that is re-tested but never trusted blindly. New qualifying proxies are merged into the pool (max 80, stale after 24 h).
+- With no persisted lanes, `ProxyScanner.scan(...)` runs. `ProxyPoolStore` feeds a warm pool that is re-tested but never trusted blindly. New qualifying proxies are merged into the pool (max 80, kept for 24 h).
 - On resume with existing lanes, `LanePlanner.proxyMapFromLanes` reconstructs `ProxyCandidate`s from persisted `LaneInfo`; the engine starts with those lanes and completed chunk indices.
 - `LanePlanner.plan` is pure and clamps the lane count to 8–16. Lane 0 is always direct. Qualified proxies are sorted by measured speed. If fallback is enabled, remaining lanes are marked `isDirect = true, isFallback = true` with an amber "Direct fallback" label.
 - Wi-Fi-only gating happens before probe/scan/engine and sets `PAUSED` with a clear "Waiting for Wi-Fi" status message.
@@ -176,7 +176,7 @@ One shared base client owns the connection pool (64 idle, 60 s) and dispatcher (
 | `directDownloadClient` | 15 s / 30 s / none | none | on connection failure |
 | `directProbeClient` | 15 s / 15 s / 25 s | none | on connection failure |
 | `listClient` | 15 s / 30 s / 45 s | none | on connection failure |
-| `proxyTestClient` | 3 s / 5 s / 6 s | candidate | off |
+| `proxyTestClient` | 2 s / 3.5 s / 5 s (speed test: 2 s plus 1.15 × the time allowed by the gate) | candidate | off |
 | `proxyDownloadClient` | 8 s / 20 s / none | candidate | off |
 
 ### 4.2 Free-proxy feeds (`ProxyListClient`)
@@ -184,27 +184,36 @@ One shared base client owns the connection pool (64 idle, 60 s) and dispatcher (
 - Fetches Proxifly and IPLocate in parallel, one task per protocol and source (six feeds):
   - **Proxifly:** `proxies/protocols/{http,socks5,socks4}/data.json` from `raw.githubusercontent.com/proxifly/free-proxy-list/main/...`, falling back to `cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/...`. JSON entries carry protocol, host, port, anonymity, score and geolocation.
   - **IPLocate:** `protocols/{http,socks5,socks4}.txt` from `raw.githubusercontent.com/iplocate/free-proxy-list/main/...`, falling back to `cdn.jsdelivr.net/gh/iplocate/free-proxy-list@main/...`. Plain-text `host:port` lines, refreshed upstream every 30 minutes; entries are labelled `IPLocate` with anonymity `anonymous` because the list provides no per-proxy rating. `protocols/https.txt` is skipped because OkHttp cannot tunnel through TLS-to-proxy endpoints.
-- A failed source/feed is ignored while another feed succeeds; if every feed fails, `fetchAll` throws so the scanner reports `Feed unavailable`.
+- A failed source/feed is ignored while another feed succeeds; if every feed fails, `lists()` throws so the scanner reports `Feed unavailable`.
 - Skips entries with protocols not supported by OkHttp, invalid host/port, or TLS proxy URLs (`https://`), because OkHttp has no HTTPS-proxy transport.
-- De-duplicates by `host:port` (Proxifly entries are added first), preserving each candidate's `source` label. Ordering is deterministic for a given seed:
-  - HTTPS target: SOCKS5 → HTTP elite → HTTP other → SOCKS4.
-  - HTTP target: HTTP elite → HTTP other → SOCKS5 → SOCKS4.
-- Within each tier candidates are shuffled with `Random(seed)` to spread load across scans.
+- Emits each list as soon as it arrives and keeps it in memory for 10 minutes.
 
-### 4.3 Proxy scanner (`ProxyScanner`)
+### 4.3 Proxy scanner
 
-- Tests warm cached candidates first (fresh within 20 minutes, max 64), then fetches fresh Proxifly and IPLocate feeds.
-- Clamps the requested `minSpeedMbps` through `ProxyGate.sanitize` (1.0 Mbps default, 0.5 Mbps floor, 10.0 Mbps ceiling, 0.5 Mbps steps) before testing or reporting.
-- Batches of 48 candidates run concurrently on `Dispatchers.IO`. Each candidate gets a `Range: bytes=0-(testBytes-1)` request through its proxy to the real target URL (`testBytes = 256 KiB`, or a smaller valid range for tiny files).
-- Qualification requires all of:
-  1. HTTP `206`
-  2. `Content-Range` start of 0 (if header is present)
-  3. Every requested byte read to completion
-  4. Effective throughput `bytes × 8 / elapsedSeconds / 1_000_000 ≥ threshold`
-- Throughput uses wall-clock time around the whole request, including proxy connect and latency, so measured speed reflects what the lane can actually deliver.
-- `selectDiverse(found, count)` first picks the fastest proxies with unique `/16` IPv4 prefixes (or unique hostnames), then fills any remaining slots with the next fastest proxies.
-- `scan` reports `ProxyScanState` snapshots (phase, tested, total, found, target, elapsed) through `onState`; the scheduler maps these into the download record and the app-wide `proxyScan` state.
-- Scanning stops early when `found.size >= targetCount`, `shouldStop()` becomes true, or candidates are exhausted.
+Three pieces, so that scheduling can be simulated without a network:
+
+| Piece | Responsibility |
+|---|---|
+| `CandidateQueue` | Which proxy to try next |
+| `ProxyScanner` | Scheduling: workers, stop conditions, progress |
+| `ProxyProber` / `OkHttpProxyProber` | The actual requests |
+
+**Order (`CandidateQueue`).** Candidates are de-duplicated by `host:port` and grouped by protocol and by the list(s) they appear on. Groups are picked at random, weighted by the square of their estimated success rate. The estimate starts almost equal for all groups and follows the results of the current scan. Hosts are capped at 2 ports and /24 networks at 4 addresses, because some hosts list dozens of ports that accept connections and never deliver.
+
+**Pipeline (`ProxyScanner`).** All state lives on a single-threaded dispatcher.
+
+1. Up to 80 warm proxies from the last 24 hours are queued first; the lists load at the same time.
+2. 96 check workers request `bytes=0-0` through each proxy. It must answer `206` with a `Content-Range` that starts at 0 and, when stated, the right total size.
+3. 6 speed workers request the first 256 KiB on the connection the check opened. The number is low so that tests do not compete for the phone's bandwidth.
+4. The gate is applied to `ProxyGate.deliveredMbps`: the speed of one download part, including the wait for its first byte but not the one-off connection setup, which a lane pays only once.
+
+The scan ends when enough proxies pass, `shouldStop()` turns true (polled every 200 ms), candidates run out, or 45 seconds are over. Requests in flight are then aborted. `ScanOutcome.failedWarm` lets `DownloadManager` drop pool entries that fail twice in a row; failures are not counted when nothing passed, since the phone's own connection may be down.
+
+**Requests (`OkHttpProxyProber`).** A speed test is abandoned when it runs below half the gate after a second. For `http://` targets the bytes are compared with a direct download of the same range, because nothing else would reveal a proxy that alters content.
+
+**SOCKS4 (`Socks4.kt`).** OkHttp passes SOCKS proxies an unresolved host name, which Java refuses to send to a SOCKS4 server. The app therefore performs the SOCKS4 handshake in its own socket. OkHttp's connection pool ignores the socket factory when comparing addresses, so a per-proxy `Dns` object keeps the connections of different proxies apart.
+
+`selectDiverse(found, count)` picks the fastest proxies with unique `/16` prefixes first, then fills remaining slots by speed.
 
 ### 4.4 Direct probe (`DirectProbe`)
 
@@ -240,7 +249,7 @@ Android 10+ : /storage/emulated/0/Download/AmazeDLR/<name>
 Android 8–9 : /storage/emulated/0/Android/data/com.khalsatorrent.amazedlr/files/Download/AmazeDLR/<name>
 App records : /data/data/com.khalsatorrent.amazedlr/files/downloads.json
 Warm pool   : /data/data/com.khalsatorrent.amazedlr/files/proxy_pool.json
-Settings    : SharedPreferences "amaze_settings" → keys "settings_json" + "settings_schema" (2)
+Settings    : SharedPreferences "amaze_settings" → keys "settings_json" + "settings_schema" (3)
 ```
 
 ## 6. Platform integration
@@ -278,15 +287,17 @@ Custom Canvas/Compose graphics: `BrandMark` (layered rounded-square mark with th
 Unit tests avoid Android framework classes and cover pure logic:
 
 - `core/FormatTest` — URL extraction/validation, file-name sanitization, `Content-Disposition` and `Content-Range` parsing, MIME/extension mapping, human-readable formatting (including 500 Kbps / 1.0 Mbps gate labels), adaptive chunk math/coverage, file-kind classification, host parsing.
-- `core/ProxyGateTest` — 1.0 Mbps default and 0.5 Mbps opt-in floor, slider step coverage, half-step snapping and clamping, NaN/infinite guards, legacy 2.0 Mbps → 1.0 Mbps settings migration and schema-2 preservation of explicit choices.
-- `network/ProxySelectionTest` — IPLocate plain-text parsing and junk rejection, source merge/dedupe, candidate tier ordering for HTTPS/HTTP targets, deterministic seed-based shuffling, subnet-diverse selection (first pass + fallback pass), empty/zero edge cases.
+- `core/ProxyGateTest` — 1.0 Mbps default and 0.5 Mbps opt-in floor, slider step coverage, half-step snapping and clamping, NaN/infinite guards, settings migration that preserves explicit choices, and the delivered-speed rule.
+- `network/ProxySelectionTest` — IPLocate plain-text parsing and junk rejection, subnet-diverse selection (first pass + fallback pass), empty/zero edge cases.
+- `network/CandidateQueueTest` — fair sharing between groups, learning from results, merging of lists, host and network caps.
+- `network/ProxyLabTest` — the real network code against local mock HTTP, SOCKS5 and SOCKS4 proxies, including stalled, slow and dishonest ones.
+- `sim/ProxyScanSimulationTest` — the real `ProxyScanner` in virtual time against modelled proxies, compared with the 1.0.1 algorithm in several situations. Writes `app/build/reports/proxy-simulation.md`.
 - `download/LanePlannerTest` — lane 0 direct invariant, fastest-proxy ordering, labelled direct fallback fill, proxies-only mode, 8–16 clamping, resume candidate reconstruction (IPv4/IPv6/malformed), proxy-map filtering.
 
-Instrumented tests are not included; engine behavior is verified by compilation plus unit coverage of the pure planning pieces, and the debug APK is built in CI-less local verification.
+Instrumented tests are not included; engine behavior is verified by compilation plus unit coverage of the pure planning pieces, and the Build workflow runs all of it for every change.
 
 ## 9. Known architectural trade-offs
 
 - `DownloadManager` is intentionally the single scheduler/orchestrator and is large; it is the only class that knows all layers. Pulling state transitions into a separate reducer would be possible, but the current locked-mutation helpers keep cross-layer races (pause/cancel vs. engine outcome) easy to audit in one file.
 - Progress state updates trigger `StateFlow` emissions every 500 ms per active item. JSON persistence is throttled (1.2 s) and notifications are throttled (0.9 s) to keep I/O off the hot path.
-- Warm pool entries are persisted for 24 h for display across launches, but only entries re-tested within the 20-minute cache window are considered warm candidates; all others are re-fetched from live feeds.
 - No proxy-lane-only / direct-only switch exists in v1.0.x. When fallback is off, only proxies that pass the gate join lane 1; raising the gate and disabling fallback is the way to minimize proxy use.
