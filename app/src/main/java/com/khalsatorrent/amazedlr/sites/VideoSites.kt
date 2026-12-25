@@ -39,6 +39,7 @@ class VideoSite(
 
     override fun offer(url: String): SiteOffer {
         val pages = read(url, again = true)
+        opened.removeIf { it.startsWith("$url ") }
         if (pages.size > 1) {
             val choices = pages.mapIndexedNotNull { index, page ->
                 val way = page.way("${VideoPage.USUAL_HEIGHT}:mp4") ?: return@mapIndexedNotNull null
@@ -90,7 +91,7 @@ class VideoSite(
     /** What is on the page. Reading takes some seconds, so what was read last counts for a while. */
     private fun read(url: String, again: Boolean): List<VideoPage> {
         latest.values.removeIf { System.currentTimeMillis() - it.at > KEEP_MS }
-        if (again) opened.removeIf { it.startsWith("$url ") && url !in latest } else latest[url]?.let { return it.pages }
+        if (!again) latest[url]?.let { return it.pages }
         val pages = try {
             YtDlp.read(url)
         } catch (problem: YtDlp.NeedsLogin) {
