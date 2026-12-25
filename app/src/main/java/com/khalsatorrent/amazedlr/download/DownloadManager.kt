@@ -522,7 +522,7 @@ class DownloadManager private constructor(context: Context) {
                 }
                 return
             }
-            runStream(item, control, quality)
+            runStream(item.copy(headers = site.headers), control, quality)
             return
         }
 

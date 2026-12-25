@@ -29,6 +29,9 @@ interface Site {
     val id: String
     val label: String
 
+    /** Sent along when the video itself is loaded. */
+    val headers: Map<String, String> get() = emptyMap()
+
     fun handles(url: String): Boolean
 
     /** @throws com.khalsatorrent.amazedlr.stream.StreamRefused with a message for the user */
