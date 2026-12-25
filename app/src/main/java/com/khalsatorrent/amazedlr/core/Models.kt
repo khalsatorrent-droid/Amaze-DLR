@@ -166,5 +166,7 @@ data class AppSettings(
     val speedLimitKb: Int = 0,
     val autoRetry: Boolean = true,
     /** Videos, music and so on each get a folder of their own. */
-    val sortFolders: Boolean = false
+    val sortFolders: Boolean = false,
+    /** Look for new versions of the app when it starts. */
+    val checkUpdates: Boolean = true
 )

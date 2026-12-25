@@ -4,6 +4,19 @@ Write what is new under "Unreleased". The Release workflow turns it into the not
 
 ## Unreleased
 
+**New: a browser.** Open a site in the Browser tab and tap a download there; Amaze DLR takes it over with all its lanes.
+
+- **Logins work.** A file that needs a login downloads with the login of the browser. Your login only goes to the site it belongs to, and never through a free proxy without encryption.
+- **Finds videos and music on a page.** When something plays, a button shows what can be downloaded.
+- **Blocks ads and pop-ups.** The list of ad servers updates itself every week. Both can be switched off.
+- **Tabs and private tabs.** Private tabs keep no history and forget their logins when the last one closes.
+- Bookmarks, history, search with a choice of search engines, find in page, desktop version, save as PDF, full screen videos.
+- Press and hold a link or picture to download it, copy it or open it in a new tab.
+
+**New: updates inside the app.** When it starts, the app looks for a new version, at most twice a day. It shows what is new, and downloads and starts the installation when you tap Update. The first time, Android asks you to allow Amaze DLR to install apps. You can also check in Settings, or switch it off there.
+
+Not yet possible: saving video streams (.m3u8), which are listed but cannot be downloaded in this version, and files a page makes itself ("blob" downloads).
+
 ## 1.3.0
 
 **Smarter proxies.** The app now handles proxies the way CNCVerse Bridge does, and adds to it.

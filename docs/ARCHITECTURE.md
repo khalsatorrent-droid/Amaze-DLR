@@ -10,6 +10,7 @@ This document describes how Amaze DLR keeps **network transport**, **download sc
 | **Network** | `network/` | OkHttp clients (`NetworkClients`), connectivity (`NetworkMonitor`), metadata probe (`DirectProbe`), validated byte-range streams (`HttpRangeReader`, `RangeSession`), Proxifly + IPLocate feed parsing (`ProxyListClient`), proxy speed testing (`ProxyScanner`) | File writes, chunk queues, download state, Compose |
 | **Storage** | `storage/` | Final-file destination (`StorageManager`, `StorageHandle`), JSON record stores (`DownloadStore`, `SettingsStore`, `ProxyPoolStore`) | OkHttp, scheduling, Compose |
 | **Scheduling / domain** | `download/` | Queue and state ownership (`DownloadManager`), chunk scheduling (`DownloadEngine`), lane allocation (`LanePlanner`), pause/cancel handle (`DownloadControl`), foreground service (`DownloadService`), notifications (`DownloadNotifier`) | Raw OkHttp `Call`/`Request` construction, raw `FileChannel`/`File` persistence, Compose |
+| **Browser** | `browser/` | Tabs and WebViews (`Browser`, `BrowserTab`), bookmarks and history (`BrowserStore`), ad blocking (`HostBlocker`), media detection (`MediaFinder`), address parsing (`WebAddress`). It hands a `DownloadRequest` with the login headers to the UI | Downloading, scheduling, Compose |
 | **Platform glue** | `platform/` | Android open/share intents for completed downloads (`DownloadIntents`) | Compose, network |
 | **UI** | `ui/`, `MainActivity` | Compose screens/components/theme, `AmazeViewModel`, app shell | Direct file I/O, proxies/OkHttp, persistent stores |
 
