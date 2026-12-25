@@ -7,16 +7,16 @@ import android.media.MediaMuxer
 import java.io.File
 import java.nio.ByteBuffer
 
-/** Puts the video and sound of a stream into one MP4 file, without encoding anything again. */
-object Mp4Maker {
+/** Puts the picture and sound of a video into one file, without encoding anything again. */
+object MediaJoiner {
     private class Track(val extractor: MediaExtractor, val target: Int)
 
     /** Returns false when Android cannot do it with this stream; [output] is then of no use. */
-    fun make(inputs: List<File>, output: File, shouldStop: () -> Boolean): Boolean {
+    fun join(inputs: List<File>, output: File, container: Container, shouldStop: () -> Boolean): Boolean {
         val extractors = ArrayList<MediaExtractor>()
         var muxer: MediaMuxer? = null
         return try {
-            val made = MediaMuxer(output.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4).also { muxer = it }
+            val made = MediaMuxer(output.path, if (container == Container.WEBM) MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM else MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4).also { muxer = it }
             val tracks = ArrayList<Track>()
             var size = 1 shl 20
             for (kind in listOf("video/", "audio/")) {

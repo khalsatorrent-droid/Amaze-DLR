@@ -26,6 +26,9 @@ sealed interface HlsPlaylist {
     /** The parts of one quality. [header] comes before the first part of an MP4 stream. */
     data class Media(val segments: List<HlsSegment>, val header: HlsSegment?, val live: Boolean) : HlsPlaylist {
         val seconds: Double get() = segments.sumOf { it.seconds }
+
+        /** Exact size when every part says how long it is, otherwise -1. */
+        val bytes: Long get() = if (segments.all { it.length > 0L }) segments.sumOf { it.length } else -1L
     }
 
     /** The stream is protected (DRM) and cannot be saved. */

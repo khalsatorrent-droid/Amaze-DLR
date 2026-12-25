@@ -78,6 +78,7 @@ import com.khalsatorrent.amazedlr.browser.SavedPage
 import com.khalsatorrent.amazedlr.browser.WebAddress
 import com.khalsatorrent.amazedlr.core.AppSettings
 import com.khalsatorrent.amazedlr.core.DownloadRequest
+import com.khalsatorrent.amazedlr.sites.Sites
 import com.khalsatorrent.amazedlr.ui.components.GradientButton
 import com.khalsatorrent.amazedlr.ui.theme.LocalAmazePalette
 import com.khalsatorrent.amazedlr.ui.theme.TnumStyle
@@ -89,7 +90,8 @@ fun BrowserScreen(
     browser: Browser,
     settings: AppSettings,
     onSettingsChange: (AppSettings) -> Unit,
-    onDownload: (DownloadRequest) -> Unit
+    onDownload: (DownloadRequest) -> Unit,
+    onSite: (String) -> Unit
 ) {
     val activity = LocalActivity.current
     val tab = browser.current
@@ -142,9 +144,19 @@ fun BrowserScreen(
         LoadingLine(tab)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (tab.isStart) StartPage(browser, onOpen = browser::open) else PageView(browser, tab)
-            if (tab.media.isNotEmpty()) {
+            val found = tab.offers.size
+            val site = Sites.of(tab.url)
+            if (site != null) {
                 GradientButton(
-                    text = if (tab.media.size == 1) "1 file found" else "${tab.media.size} files found",
+                    text = "Download from ${site.label}",
+                    icon = Icons.Rounded.Download,
+                    onClick = { onSite(tab.url) },
+                    height = 46.dp,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(14.dp)
+                )
+            } else if (found > 0) {
+                GradientButton(
+                    text = if (found == 1) "1 file found" else "$found files found",
                     icon = Icons.Rounded.Download,
                     onClick = {
                         browser.scanForMedia()

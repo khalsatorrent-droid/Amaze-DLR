@@ -83,6 +83,7 @@ fun AmazeApp(viewModel: AmazeViewModel) {
     val proxyScan by viewModel.proxyScan.collectAsStateWithLifecycle()
     val logSize by viewModel.logSize.collectAsStateWithLifecycle()
     val update by viewModel.update.collectAsStateWithLifecycle()
+    val siteLink by viewModel.siteLink.collectAsStateWithLifecycle()
 
     var tabKey by rememberSaveable { mutableStateOf(AmazeTab.DOWNLOADS.key) }
     var showSheet by rememberSaveable { mutableStateOf(false) }
@@ -174,7 +175,8 @@ fun AmazeApp(viewModel: AmazeViewModel) {
                         browser = viewModel.browser,
                         settings = settings,
                         onSettingsChange = viewModel::updateSettings,
-                        onDownload = viewModel::enqueue
+                        onDownload = viewModel::enqueue,
+                        onSite = { viewModel.askSite(it) }
                     )
                     AmazeTab.PROXIES -> ProxiesScreen(
                         settings = settings,
@@ -198,6 +200,10 @@ fun AmazeApp(viewModel: AmazeViewModel) {
 
     if (update.available != null && !update.postponed) {
         UpdateDialog(update, activeCount > 0, viewModel::installUpdate, viewModel::postponeUpdate)
+    }
+
+    siteLink?.let { link ->
+        SiteSheet(link.site.label, { viewModel.load(link) }, { viewModel.download(link, it) }, viewModel::closeSite)
     }
 
     if (showSheet) {

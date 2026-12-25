@@ -4,10 +4,12 @@ import com.khalsatorrent.amazedlr.core.AppLog
 import com.khalsatorrent.amazedlr.core.DownloadItem
 import com.khalsatorrent.amazedlr.network.Failures
 import com.khalsatorrent.amazedlr.storage.StorageManager
-import com.khalsatorrent.amazedlr.stream.HlsFetcher
+import com.khalsatorrent.amazedlr.stream.Container
 import com.khalsatorrent.amazedlr.stream.HlsPlaylist
-import com.khalsatorrent.amazedlr.stream.HlsVariant
-import com.khalsatorrent.amazedlr.stream.Mp4Maker
+import com.khalsatorrent.amazedlr.stream.MediaJoiner
+import com.khalsatorrent.amazedlr.stream.StreamFetcher
+import com.khalsatorrent.amazedlr.stream.StreamQuality
+import com.khalsatorrent.amazedlr.stream.StreamRefused
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -23,34 +25,33 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Saves a video stream (HLS). The parts are collected in the app's cache, where an
- * interrupted download continues later, and then become one MP4 file in Downloads.
+ * Saves a video that comes in parts or as separate picture and sound. The parts are collected in the app's cache, where an
+ * interrupted download continues later, and then become one file in Downloads.
  */
 class StreamEngine(
     private val item: DownloadItem,
     private val control: DownloadControl,
     private val storage: StorageManager,
     private val folder: File,
+    /** Known already for sites with a reader of their own; otherwise the link is asked. */
+    private val quality: StreamQuality? = null,
     private val onProgress: (bytes: Long, estimatedTotal: Long, speed: Long, note: String) -> Unit
 ) {
-    private class Refused(message: String) : IOException(message)
-
     private val received = AtomicLong()
-    private val fetcher = HlsFetcher(item.headers, control)
+    private val fetcher = StreamFetcher(item.headers, control)
 
     suspend fun run(): EngineOutcome = withContext(Dispatchers.IO) {
         try {
-            val variant = choose()
-            val video = playlist(variant.url)
-            val sound = variant.audioUrl?.let(::playlist)
-            AppLog.log { "dl ${item.id.take(4)} stream quality=${variant.label} parts=${video.segments.size} sound=${sound != null} seconds=${video.seconds.toInt()}" }
+            val chosen = quality ?: choose()
+            val tracks = chosen.tracks.map(fetcher::open)
+            AppLog.log { "dl ${item.id.take(4)} stream quality=${chosen.label} parts=${tracks.map { it.segments.size }} seconds=${chosen.seconds.toInt()}" }
             folder.mkdirs()
-            val tracks = listOfNotNull(video to File(folder, "video.part"), sound?.to(File(folder, "sound.part")))
-            collect(tracks, variant.label)
+            val files = tracks.indices.map { File(folder, "track$it.part") }
+            collect(tracks.zip(files), chosen.label)
             when {
                 control.cancelled -> EngineOutcome.Cancelled.also { folder.deleteRecursively() }
                 control.paused -> EngineOutcome.Paused(null)
-                else -> save(tracks.map { it.second }, isMp4 = video.header != null)
+                else -> save(files, chosen.container, isTs = tracks.first().run { header == null && bytes < 0L })
             }
         } catch (e: CancellationException) {
             throw e
@@ -58,41 +59,30 @@ class StreamEngine(
             when {
                 control.cancelled -> EngineOutcome.Cancelled.also { folder.deleteRecursively() }
                 control.paused -> EngineOutcome.Paused(null)
-                e is Refused || e is IllegalArgumentException -> EngineOutcome.Failed(e.message ?: "This stream cannot be saved", retry = false)
+                e is StreamRefused || e is IllegalArgumentException -> EngineOutcome.Failed(e.message ?: "This stream cannot be saved", retry = false)
                 else -> EngineOutcome.Failed(Failures.describe(e))
             }
         }
     }
 
-    private fun choose(): HlsVariant {
-        val url = item.resolvedUrl ?: item.url
-        val whole = HlsVariant(url, 0L, 0, null)
-        val list = (fetcher.playlist(url) as? HlsPlaylist.Master)?.variants ?: return whole
+    /** Best first. A chosen height is a limit: a little smaller is better than much larger. */
+    private fun choose(): StreamQuality {
+        val list = fetcher.qualities(item.resolvedUrl ?: item.url)
         val wanted = item.streamHeight
-        // Best first. A chosen height is a limit: a little smaller is better than much larger.
-        return list.firstOrNull { wanted <= 0 || it.height in 1..wanted } ?: list.lastOrNull() ?: throw Refused("This stream has no video")
-    }
-
-    private fun playlist(url: String): HlsPlaylist.Media = when (val list = fetcher.playlist(url)) {
-        is HlsPlaylist.Media -> when {
-            list.live -> throw Refused("This is a live broadcast. It can be saved once it has ended.")
-            list.segments.isEmpty() -> throw Refused("This stream has no video")
-            else -> list
-        }
-        HlsPlaylist.Protected -> throw Refused("This video is copy-protected and cannot be saved")
-        is HlsPlaylist.Master -> throw Refused("This stream cannot be read")
+        return list.firstOrNull { wanted <= 0 || it.height in 1..wanted } ?: list.last()
     }
 
     private suspend fun collect(tracks: List<Pair<HlsPlaylist.Media, File>>, label: String) = coroutineScope {
         val total = tracks.sumOf { it.first.segments.size }
         val done = AtomicInteger()
+        val exact = tracks.sumOf { it.first.bytes }.takeIf { tracks.all { track -> track.first.bytes > 0L } }
         val ticker = launch {
             var last = received.get()
             while (isActive) {
                 delay(500)
                 val now = received.get()
                 val parts = done.get()
-                val estimate = if (parts > 0) now * total / parts else 0L
+                val estimate = exact ?: if (parts > 0) now * total / parts else 0L
                 onProgress(now, maxOf(estimate, now), (now - last).coerceAtLeast(0L) * 2, "$label · part $parts of $total")
                 last = now
             }
@@ -121,19 +111,20 @@ class StreamEngine(
         ticker.cancel()
     }
 
-    private fun save(parts: List<File>, isMp4: Boolean): EngineOutcome {
+    private fun save(parts: List<File>, container: Container, isTs: Boolean): EngineOutcome {
         onProgress(received.get(), received.get(), 0L, "Putting the video together…")
-        val joined = File(folder, "video.mp4")
-        val made = Mp4Maker.make(parts, joined) { control.shouldStop }
+        val joined = File(folder, "joined.${container.extension}")
+        val made = MediaJoiner.join(parts, joined, container) { control.shouldStop }
         if (control.cancelled) return EngineOutcome.Cancelled.also { folder.deleteRecursively() }
         if (control.paused) return EngineOutcome.Paused(null)
         if (!made && parts.size > 1) {
-            return EngineOutcome.Failed("The sound of this video could not be added on this phone", retry = false)
+            return EngineOutcome.Failed("This phone cannot join the picture and sound of this video. Try another quality.", retry = false)
         }
         // Players open the collected parts as they are, too.
         val source = if (made) joined else parts.first()
-        val name = if (made || isMp4) item.fileName else item.fileName.substringBeforeLast('.') + ".ts"
-        val handle = storage.open(item.copy(fileName = name, mimeType = if (made || isMp4) "video/mp4" else "video/mp2t"), source.length())
+        val transport = !made && isTs
+        val name = item.fileName.substringBeforeLast('.') + if (transport) ".ts" else ".${container.extension}"
+        val handle = storage.open(item.copy(fileName = name, mimeType = if (transport) "video/mp2t" else container.mime), source.length())
         try {
             source.inputStream().channel.use { input ->
                 val buffer = ByteBuffer.allocate(256 * 1024)

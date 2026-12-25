@@ -31,6 +31,11 @@ import com.khalsatorrent.amazedlr.storage.LogStore
 import com.khalsatorrent.amazedlr.storage.ProxyPoolStore
 import com.khalsatorrent.amazedlr.storage.SettingsStore
 import com.khalsatorrent.amazedlr.storage.StorageManager
+import com.khalsatorrent.amazedlr.sites.Sites
+import com.khalsatorrent.amazedlr.stream.StreamQuality
+import com.khalsatorrent.amazedlr.stream.StreamRefused
+import java.io.IOException
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -229,7 +234,11 @@ class DownloadManager private constructor(context: Context) {
                 connections = settings.connections.coerceIn(8, 16),
                 minProxySpeedMbps = ProxyGate.sanitize(settings.minProxySpeedMbps),
                 directFallback = settings.directFallback,
+                stream = request.stream || request.site != null,
                 streamHeight = request.streamHeight,
+                site = request.site,
+                choice = request.choice,
+                totalBytes = request.bytes.takeIf { request.site != null && it > 0L } ?: 0L,
                 status = DownloadStatus.WAITING,
                 wait = if (later) WaitReason.TIME else WaitReason.TURN,
                 startAt = if (later) request.startAt else 0L
@@ -499,8 +508,26 @@ class DownloadManager private constructor(context: Context) {
             return
         }
 
+        val site = item.site?.let(Sites::byId)
+        if (site != null) {
+            updateItem(id) { it.copy(status = DownloadStatus.PROBING, statusMessage = "Asking ${site.label} for the video…", error = null) }
+            notifyProgress()
+            val quality = try {
+                withContext(Dispatchers.IO) { site.open(item.url, item.choice) }
+            } catch (e: IOException) {
+                when {
+                    control.cancelled -> storage.deletePartial(item)
+                    control.paused -> finishPaused(id, null)
+                    else -> fail(id, if (e is StreamRefused) e.message.orEmpty() else "Could not reach ${site.label}", retry = e !is StreamRefused)
+                }
+                return
+            }
+            runStream(item, control, quality)
+            return
+        }
+
         // 1) Probe the origin directly for name, size and Range support.
-        val needsProbe = item.resolvedUrl.isNullOrBlank() ||
+        val needsProbe = (item.resolvedUrl.isNullOrBlank() && !item.stream) ||
             (!item.stream && item.totalBytes <= 0L && item.downloadedBytes <= 0L)
         if (needsProbe) {
             updateItem(id) { it.copy(status = DownloadStatus.PROBING, statusMessage = "Reading file info from server…", error = null) }
@@ -636,9 +663,9 @@ class DownloadManager private constructor(context: Context) {
         return (if (generic) "Video from ${Format.hostOf(url)}" else base) + ".mp4"
     }
 
-    private suspend fun runStream(item: DownloadItem, control: DownloadControl) {
+    private suspend fun runStream(item: DownloadItem, control: DownloadControl, quality: StreamQuality? = null) {
         val id = item.id
-        val engine = StreamEngine(item, control, storage, storage.streamFolder(item)) { bytes, total, speed, note ->
+        val engine = StreamEngine(item, control, storage, storage.streamFolder(item), quality) { bytes, total, speed, note ->
             updateItem(id) { current ->
                 if (!current.status.isActive) current
                 else current.copy(

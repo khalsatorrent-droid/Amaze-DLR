@@ -51,6 +51,18 @@ class BrowserPartsTest {
     }
 
     @Test
+    fun mediaIsTheVideoAndNotItsPieces() {
+        assertNull(MediaFinder.kindOf("https://a.example/v/seg-12.mp4", "video/mp4"))
+        assertNull(MediaFinder.kindOf("https://a.example/v/init.mp4"))
+        assertEquals(MediaKind.VIDEO, MediaFinder.kindOf("https://a.example/partner-interview.mp4"))
+        assertEquals(MediaKind.STREAM, MediaFinder.kindOf("https://a.example/get?id=7", "application/vnd.apple.mpegurl; charset=utf-8"))
+        assertEquals("https://a.example/v.mp4?sig=1", MediaFinder.whole("https://a.example/v.mp4?sig=1&bytestart=0&byteend=999"))
+        assertTrue(MediaFinder.same("https://a.example/clip.mp4?t=1", "https://a.example/clip.mp4?t=2"))
+        assertFalse(MediaFinder.same("https://a.example/video.mp4?id=1", "https://a.example/video.mp4?id=2"))
+        assertEquals("My holiday.mp4", MediaFinder.find("https://a.example/9f3c0a7be2d1f0.mp4", "My holiday")!!.name)
+    }
+
+    @Test
     fun loginsNeverUseAnUnencryptedProxy() {
         val login = mapOf("User-Agent" to "x", "cookie" to "session=1")
         assertTrue(RequestHeaders.canUseProxies("https://a.example/f", login))

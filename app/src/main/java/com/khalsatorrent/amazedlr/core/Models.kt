@@ -86,6 +86,9 @@ data class DownloadItem(
     val stream: Boolean = false,
     /** Highest picture height wanted for a stream; 0 is the best there is. */
     val streamHeight: Int = 0,
+    /** The site that has to be asked for the file at every start, and what was chosen there. */
+    val site: String? = null,
+    val choice: String = "",
     val wait: WaitReason? = null,
     /** When a waiting download starts, 0 when that depends on something else. */
     val startAt: Long = 0,

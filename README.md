@@ -13,7 +13,7 @@
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-2.4-7F52FF?logo=kotlin&logoColor=white"/>
   <img alt="Jetpack Compose" src="https://img.shields.io/badge/UI-Jetpack%20Compose%20M3-4CC9F0"/>
   <img alt="Android 8.0+" src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026–37)-5EF2C2"/>
-  <img alt="License MIT" src="https://img.shields.io/badge/License-MIT-FFC36B"/>
+  <img alt="License GPL-3.0" src="https://img.shields.io/badge/License-GPL--3.0-FFC36B"/>
 </p>
 
 > **Design north star:** the speed and pause/resume/background-download ergonomics of [Tachibana's Material downloader](https://f-droid.org/packages/com.tachibana.downloader/), rebuilt from scratch with a midnight-aurora identity, a live per-lane engine and an honest proxy speed gate.
@@ -362,6 +362,10 @@ Settings → **Log** keeps a record of every search and lane: which proxies pass
 
 ## License
 
-MIT © 2026 khalsatorrent-droid. See [LICENSE](LICENSE).
+Copyright © 2026 khalsatorrent-droid
+
+Amaze DLR is free software under the **GNU General Public License, version 3 or later**. See [LICENSE](LICENSE). You may use, share and change it; whoever shares a changed version has to share its source code under the same license. Versions up to 1.4.0 were released under the MIT license and stay available under it.
+
+The license changed because the app reads YouTube with the [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor) by Team NewPipe, which is licensed under the GPL-3.0-or-later.
 
 Amaze DLR is an independent project. The Proxifly and IPLocate lists are third-party public resources fetched live at runtime; this repository does not redistribute proxy entries. Inspiration credit: [Tachibana's downloader](https://f-droid.org/packages/com.tachibana.downloader/) for its Material download-manager UX.

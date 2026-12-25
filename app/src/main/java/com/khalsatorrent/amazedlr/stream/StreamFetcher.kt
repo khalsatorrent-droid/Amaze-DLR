@@ -18,19 +18,67 @@ import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Loads playlists and their parts. Several parts are fetched at once, but handed over in
+ * Loads streams (HLS and DASH) and their parts. Several parts are fetched at once, but handed over in
  * order, so the video can be written from beginning to end.
  */
-class HlsFetcher(
+class StreamFetcher(
     private val headers: Map<String, String>,
     private val guard: TransferGuard,
     private val limiter: SpeedLimiter = SpeedLimiter
 ) {
     private val keys = ConcurrentHashMap<String, ByteArray>()
 
-    fun playlist(url: String): HlsPlaylist {
-        val (text, address) = get(url) { response -> (response.body?.string() ?: throw IOException("Empty playlist")) to response.request.url.toString() }
-        return HlsPlaylist.parse(text, address)
+    /** All qualities of the stream at [url], best first. */
+    fun qualities(url: String): List<StreamQuality> {
+        val (text, address) = text(url)
+        if (!text.trimStart('\uFEFF', ' ', '\r', '\n').startsWith("#EXTM3U")) {
+            if ("<MPD" !in text) throw StreamRefused("There is no video stream at this address")
+            return DashManifest.parse(text, address)
+        }
+        return when (val list = HlsPlaylist.parse(text, address)) {
+            is HlsPlaylist.Media -> listOf(StreamQuality(0, 0L, listOf(TrackSource.Parts(check(list))), list.seconds))
+            HlsPlaylist.Protected -> throw protected()
+            is HlsPlaylist.Master -> list.variants
+                .map { StreamQuality(it.height, it.bandwidth, listOfNotNull(it.url, it.audioUrl).map(TrackSource::Playlist)) }
+                .ifEmpty { throw StreamRefused("This stream has no video") }
+        }
+    }
+
+    /** The parts a track consists of. */
+    fun open(track: TrackSource): HlsPlaylist.Media = when (track) {
+        is TrackSource.Parts -> check(track.media)
+        is TrackSource.Playlist -> {
+            val (text, address) = text(track.url)
+            when (val list = HlsPlaylist.parse(text, address)) {
+                is HlsPlaylist.Media -> check(list)
+                HlsPlaylist.Protected -> throw protected()
+                is HlsPlaylist.Master -> throw StreamRefused("This stream cannot be read")
+            }
+        }
+        is TrackSource.File -> {
+            val size = if (track.bytes > 0L) track.bytes else sizeOf(track.url)
+            HlsPlaylist.Media((0L until size step FILE_PART_BYTES).mapIndexed { index, offset ->
+                HlsSegment(track.url, 0.0, index.toLong(), null, offset, minOf(FILE_PART_BYTES, size - offset))
+            }, header = null, live = false)
+        }
+    }
+
+    private fun sizeOf(url: String): Long = get(url, "bytes=0-0") { response ->
+        response.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull()?.takeIf { it > 0L }
+    } ?: throw IOException("The server does not tell the size of this video")
+
+    private fun check(list: HlsPlaylist.Media): HlsPlaylist.Media = when {
+        list.live -> throw StreamRefused("This is a live broadcast. It can be saved once it has ended.")
+        list.segments.isEmpty() -> throw StreamRefused("This stream has no video")
+        else -> list
+    }
+
+    private fun protected() = StreamRefused("This video is copy-protected and cannot be saved")
+
+    private fun text(url: String): Pair<String, String> = get(url) { response ->
+        val body = response.body ?: throw IOException("Empty playlist")
+        if (body.contentLength() > MAX_PLAYLIST_BYTES) throw StreamRefused("There is no video stream at this address")
+        body.string() to response.request.url.toString()
     }
 
     /** Fetches [segments] from index [first] on and passes each to [write] in order. */
@@ -61,7 +109,9 @@ class HlsFetcher(
         while (true) {
             try {
                 val data = load(segment, onBytes)
-                return segment.key?.let { decrypt(data, it, segment.sequence) } ?: data
+                return segment.key?.let { decrypt(data, it, segment.sequence) } ?: if (segment.length > 0) data else StreamCleaner.clean(data)
+            } catch (e: StreamRefused) {
+                throw e
             } catch (e: IOException) {
                 val hopeless = e is HttpStatusException && e.code in 400..499 && e.code != 429
                 if (guard.shouldStop || ++tries >= if (hopeless) 2 else MAX_TRIES) throw e
@@ -73,6 +123,7 @@ class HlsFetcher(
     private fun load(segment: HlsSegment, onBytes: (Int) -> Unit): ByteArray {
         val range = if (segment.length > 0) "bytes=${segment.offset}-${segment.offset + segment.length - 1}" else null
         return get(segment.url, range) { response ->
+            if (range != null && response.code == 200 && response.body?.contentLength() != segment.length) throw StreamRefused("This server only sends whole files")
             val body = response.body ?: throw IOException("Empty part")
             val out = ByteArrayOutputStream(body.contentLength().coerceIn(32_768, 16_000_000).toInt())
             val buffer = ByteArray(32 * 1024)
@@ -145,5 +196,7 @@ class HlsFetcher(
     private companion object {
         const val MAX_TRIES = 6
         const val MAX_PART_BYTES = 200_000_000
+        const val MAX_PLAYLIST_BYTES = 20_000_000L
+        const val FILE_PART_BYTES = 3L * 1024 * 1024
     }
 }

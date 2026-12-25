@@ -388,7 +388,7 @@ fun SettingsScreen(
                                 color = palette.textPrimary
                             )
                             Text(
-                                text = "Version ${BuildConfig.VERSION_NAME} · MIT License",
+                                text = "Version ${BuildConfig.VERSION_NAME} · GPL-3.0 License",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.textSecondary
                             )
