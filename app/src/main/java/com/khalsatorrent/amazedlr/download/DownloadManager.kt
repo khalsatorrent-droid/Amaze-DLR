@@ -223,7 +223,7 @@ class DownloadManager private constructor(context: Context) {
         val settings = _settings.value
         val now = System.currentTimeMillis()
         val items = requests.map { request ->
-            val name = request.fileName?.let(Format::sanitizeFileName)
+            val name = request.fileName?.let(Format::fileNameFromTitle)
             val later = request.startAt > now
             DownloadItem(
                 id = UUID.randomUUID().toString(),
@@ -403,7 +403,7 @@ class DownloadManager private constructor(context: Context) {
     fun rename(id: String, wanted: String): Boolean {
         val item = item(id) ?: return false
         if (activeJobs.containsKey(id)) return false
-        val typed = Format.sanitizeFileName(wanted)
+        val typed = Format.fileNameFromTitle(wanted)
         val name = when {
             '.' in typed -> typed
             '.' in item.fileName -> typed + "." + item.fileName.substringAfterLast('.')

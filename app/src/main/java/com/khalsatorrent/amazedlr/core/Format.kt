@@ -109,7 +109,14 @@ object Format {
         var name = raw.trim().trim('"', '\'')
         name = name.substringAfterLast('/').substringAfterLast('\\')
         name = runCatching { URLDecoder.decode(name, "UTF-8") }.getOrDefault(name)
-        name = name.replace(Regex("""[\\/:*?"<>|\u0000-\u001F\u007F]"""), "_")
+        return tidyFileName(name)
+    }
+
+    /** For a title, which is no address: a "/" or "+" in it is part of the text. */
+    fun fileNameFromTitle(title: String): String = tidyFileName(title.trim().replace('/', '-').replace('\\', '-'))
+
+    private fun tidyFileName(raw: String): String {
+        var name = raw.replace(Regex("""[\\/:*?"<>|\u0000-\u001F\u007F]"""), "_")
         name = name.replace(Regex("""\s+"""), " ").trim().trimEnd('.', ' ')
         if (name.isEmpty() || name == "." || name == "..") return "download.bin"
         if (name.length > 120) {
