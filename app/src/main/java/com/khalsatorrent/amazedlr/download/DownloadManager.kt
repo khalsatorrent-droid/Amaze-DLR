@@ -715,8 +715,9 @@ class DownloadManager private constructor(context: Context) {
                 }
                 return
             }
+            found.name?.takeIf { item.chosenName == null }?.let { name -> item = updateItem(id) { it.copy(chosenName = name, fileName = name) } ?: return }
             when (found) {
-                is SiteSource.Video -> return runStream(item.copy(headers = site.headers), control, found.quality)
+                is SiteSource.Video -> return runStream(item.copy(headers = site.headers + found.headers), control, found.quality, found.gentle)
                 is SiteSource.File -> source = found
                 is SiteSource.Torrent -> return runTorrent(item, control, found)
             }
@@ -933,14 +934,14 @@ class DownloadManager private constructor(context: Context) {
         settle(item.id, control, engine.run())
     }
 
-    private suspend fun runStream(item: DownloadItem, control: DownloadControl, quality: StreamQuality? = null) {
+    private suspend fun runStream(item: DownloadItem, control: DownloadControl, quality: StreamQuality? = null, gentle: Boolean = false) {
         val id = item.id
         val ready = updateItem(id) { current ->
-            val lanes = LanePlanner.start(current.connections, current.lanes, current.useProxies && quality == null)
+            val lanes = LanePlanner.start(current.connections, current.lanes, current.useProxies && !gentle)
             current.copy(
                 status = DownloadStatus.DOWNLOADING, stream = true, scanTested = 0, scanTotal = 0, proxiesFound = 0, statusMessage = "Reading the stream…",
                 // Sites with a reader of their own hand out links for this phone alone and do not like many connections.
-                lanes = if (quality == null) lanes else lanes.take(SITE_STREAM_LANES)
+                lanes = if (!gentle) lanes else lanes.take(SITE_STREAM_LANES)
             )
         } ?: return
         var finder: ProxyFinder? = null
@@ -948,10 +949,10 @@ class DownloadManager private constructor(context: Context) {
         val engine = StreamEngine(
             ready, control, storage, storage.streamFolder(item), quality,
             finderFor = { target, allowed, prober ->
-                proxiesFor(ready, control, prober, target, enabled = allowed && quality == null).also { finder = it }
+                proxiesFor(ready, control, prober, target, enabled = allowed && !gentle).also { finder = it }
             },
-            maxLanes = if (quality == null) MAX_LANES else 0,
-            mobile = mobileData.route.takeIf { quality == null }
+            maxLanes = if (!gentle) MAX_LANES else 0,
+            mobile = mobileData.route.takeIf { !gentle }
         ) { now ->
             updateItem(id) { current ->
                 if (!current.status.isActive) return@updateItem current
@@ -978,7 +979,7 @@ class DownloadManager private constructor(context: Context) {
             }
             notifyProgress()
         }
-        settle(id, control, boosted(quality == null) { engine.run() })
+        settle(id, control, boosted(!gentle) { engine.run() })
         saveBook()
         restock()
     }

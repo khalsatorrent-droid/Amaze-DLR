@@ -28,6 +28,7 @@ import com.khalsatorrent.amazedlr.sites.Site
 import com.khalsatorrent.amazedlr.sites.SiteLoginNeeded
 import com.khalsatorrent.amazedlr.sites.SiteOffer
 import com.khalsatorrent.amazedlr.sites.Sites
+import com.khalsatorrent.amazedlr.sites.VideoSites
 import com.khalsatorrent.amazedlr.storage.Backup
 import com.khalsatorrent.amazedlr.stream.StreamRefused
 import com.khalsatorrent.amazedlr.torrent.Torrents
@@ -295,6 +296,11 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
     fun askSite(url: String, startAt: Long = 0L): Boolean {
         _siteLink.value = SiteLink(Sites.of(url) ?: return false, url, startAt)
         return true
+    }
+
+    /** Looks for videos on a page of any site. */
+    fun askPage(url: String) {
+        if (!askSite(url)) _siteLink.value = SiteLink(VideoSites.anyPage, url, 0L)
     }
 
     fun closeSite() {

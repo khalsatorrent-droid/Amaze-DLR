@@ -194,7 +194,7 @@ fun AmazeApp(viewModel: AmazeViewModel) {
                         settings = settings,
                         onSettingsChange = viewModel::updateSettings,
                         onDownload = viewModel::enqueue,
-                        onSite = { viewModel.askSite(it) },
+                        onSite = viewModel::askPage,
                         onFiles = viewModel::enqueueFiles
                     )
                     AmazeTab.PROXIES -> ProxiesScreen(
@@ -255,6 +255,7 @@ fun AmazeApp(viewModel: AmazeViewModel) {
     siteLink?.let { link ->
         SiteSheet(
             label = link.site.label,
+            progress = link.site.progress,
             load = { viewModel.load(link) },
             onDownload = { viewModel.download(link, it) },
             onBrowse = {

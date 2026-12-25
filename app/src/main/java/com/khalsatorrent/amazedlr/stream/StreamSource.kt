@@ -36,4 +36,4 @@ sealed interface TrackSource {
 }
 
 /** Nothing can be done about this, so trying again is of no use. The message is for the user. */
-class StreamRefused(message: String) : IOException(message)
+open class StreamRefused(message: String) : IOException(message)

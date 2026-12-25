@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.khalsatorrent.amazedlr.core.DownloadRequest
 import com.khalsatorrent.amazedlr.core.Format
 import com.khalsatorrent.amazedlr.sites.SiteLoginNeeded
@@ -43,18 +44,21 @@ import com.khalsatorrent.amazedlr.sites.SiteOffer
 import com.khalsatorrent.amazedlr.ui.components.GradientButton
 import com.khalsatorrent.amazedlr.ui.components.OutlinedActionButton
 import com.khalsatorrent.amazedlr.ui.theme.LocalAmazePalette
+import kotlinx.coroutines.flow.StateFlow
 
 /** Shows what is behind a link to a site such as YouTube and lets the user choose. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SiteSheet(
     label: String,
+    progress: StateFlow<String?>?,
     load: suspend () -> Result<SiteOffer>,
     onDownload: (List<DownloadRequest>) -> Unit,
     onBrowse: (String) -> Unit,
     onClose: () -> Unit
 ) {
     val palette = LocalAmazePalette.current
+    val name = label.replaceFirstChar { it.uppercase() }
     var attempt by remember { mutableStateOf(0) }
     var offer by remember { mutableStateOf<Result<SiteOffer>?>(null) }
     LaunchedEffect(attempt) {
@@ -75,11 +79,12 @@ internal fun SiteSheet(
                 result == null -> Row(Modifier.padding(vertical = 26.dp), verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(22.dp), color = palette.accentMint, strokeWidth = 2.5.dp)
                     Spacer(Modifier.width(14.dp))
-                    Text("Asking $label…", color = palette.textSecondary)
+                    val step = progress?.collectAsStateWithLifecycle()?.value
+                    Text(step ?: "Asking $label…", color = palette.textSecondary)
                 }
                 result.isFailure -> {
                     val problem = result.exceptionOrNull()
-                    Text(if (problem is SiteLoginNeeded) "$label needs your login" else "$label did not work", style = MaterialTheme.typography.titleLarge)
+                    Text(name + if (problem is SiteLoginNeeded) " needs your login" else " did not work", style = MaterialTheme.typography.titleLarge)
                     Spacer(Modifier.height(8.dp))
                     Text(problem?.message ?: "Something went wrong", style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
                     Spacer(Modifier.height(14.dp))
