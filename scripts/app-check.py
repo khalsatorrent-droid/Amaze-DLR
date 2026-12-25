@@ -216,10 +216,41 @@ def streams():
         failures.append(f"expected pictures 180 and 270 lines high, got {heights}")
 
 
+def send(link):
+    """Shares a link with the app, as other apps do."""
+    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity", "-a", "android.intent.action.SEND", "-t", "text/plain",
+        "--es", "android.intent.extra.TEXT", "'" + link + "'")
+
+
+def words():
+    return " | ".join(filter(None, (n.get("text") for n in nodes())))[:700]
+
+
+def other_sites():
+    """Tells how real links work. They belong to others and may be gone, so nothing here fails the check."""
+    for name, link in (
+        ("MEGA", "https://mega.nz/#!OFFRlbgR!k5rWmLp3mxB0gsq07Ii67PLd9L0wq4KondFLDlfH3Uw"),
+        ("Drive file", "https://drive.google.com/uc?id=1l_5RK28JRL19wpT22B-DY9We3TVXnnQQ"),
+        ("Drive folder", "https://drive.google.com/drive/folders/15uNXeRBIhVvZJIhL4yTw4IsStMhUaaxl"),
+        ("TeraBox", "https://www.terabox.com/s/1AbCdEfGhIjKlMnOpQrStUv"),
+    ):
+        send(link)
+        found = wait("One file|\\d+ files|did not work|needs your login", 60)
+        shot("site-" + name.replace(" ", "-"))
+        print(f"   {name}: {words()}")
+        if found and name == "MEGA" and find("One file"):
+            tap("^Download ")
+            time.sleep(10)
+            print(f"   {name}: {words()}")
+            print(adb("shell", "ls", "-l", "/sdcard/Download/AmazeDLR/"))
+        else:
+            adb("shell", "input", "keyevent", "BACK")
+            time.sleep(1)
+
+
 def youtube():
     """Only tells how it went: YouTube often refuses the addresses of data centers."""
-    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity", "-a", "android.intent.action.SEND", "-t", "text/plain",
-        "--es", "android.intent.extra.TEXT", "https://www.youtube.com/watch?v=jNQXAC9IVRw")
+    send("https://www.youtube.com/watch?v=jNQXAC9IVRw")
     if wait("Sound only|YouTube did not work", 60):
         shot("youtube")
         print("   YouTube: " + " | ".join(filter(None, (n.get("text") for n in nodes())))[:700])
@@ -330,7 +361,7 @@ def main():
     sys.exit(1 if failures else 0)
 
 
-EXTRA = [streams, youtube]
+EXTRA = [streams, youtube, other_sites]
 
 if __name__ == "__main__":
     main()
