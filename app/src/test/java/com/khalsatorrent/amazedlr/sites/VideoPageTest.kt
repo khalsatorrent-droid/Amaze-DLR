@@ -120,6 +120,13 @@ class VideoPageTest {
     }
 
     @Test
+    fun `counts before a title are left out`() {
+        fun title(text: String) = VideoPage.parse("""{"title":"$text","formats":[${format("0")}]}""", false).single().title
+        assertEquals("When you help", title("9.9K views · 339 reactions | When you help"))
+        assertEquals("100 views of Delhi", title("100 views of Delhi"))
+    }
+
+    @Test
     fun `a post with several videos has one line for each`() {
         val line = """{"id":"1","title":"Post","formats":[${format("0")}]}"""
         assertEquals(2, VideoPage.parse("$line\nWARNING: something\n$line\n", false).size)

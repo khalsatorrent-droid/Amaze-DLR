@@ -146,8 +146,13 @@ class MobileData(context: Context, private val scope: CoroutineScope, private va
 
     private fun ask() {
         val callback = object : ConnectivityManager.NetworkCallback() {
+            private var seen = ""
+
             override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = synchronized(this@MobileData) {
                 if (request !== this) return@synchronized
+                val now = "validated=${capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)} down=${capabilities.linkDownstreamBandwidthKbps / 1000} Mbps"
+                if (now != seen) AppLog.log { "boost: mobile network is up, $now" }
+                seen = now
                 // Not before the provider really lets us out to the internet, and never while roaming.
                 val good = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
                     (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING))
@@ -164,9 +169,11 @@ class MobileData(context: Context, private val scope: CoroutineScope, private va
         val wanted = NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .apply { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING) }
+            // Android refuses a request that asks for "not roaming", so that is checked once it is up.
             .build()
-        runCatching { connectivity.requestNetwork(wanted, callback) }.onSuccess { request = callback }
+        runCatching { connectivity.requestNetwork(wanted, callback) }
+            .onSuccess { request = callback }
+            .onFailure { problem -> AppLog.log { "boost: Android does not give mobile data: ${problem.javaClass.simpleName} ${problem.message?.take(120)}" } }
     }
 
     private fun letGo() {

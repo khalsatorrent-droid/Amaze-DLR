@@ -375,7 +375,12 @@ class DownloadManager private constructor(context: Context) {
         val now = System.currentTimeMillis()
         for (item in _downloads.value.filter { it.status == DownloadStatus.WAITING }.sortedBy { it.createdAt }) {
             if (activeJobs.size >= _settings.value.maxActive) break
-            if (blocked(item.id) != null) continue
+            val rule = blocked(item.id)
+            if (rule != null) {
+                // Says what it really waits for.
+                if (item.wait != rule && item.wait != WaitReason.TIME && item.wait != WaitReason.RETRY) hold(item.id, rule)
+                continue
+            }
             val due = when (item.wait) {
                 WaitReason.TIME -> item.startAt <= now
                 WaitReason.RETRY -> item.startAt <= now && network.isOnline()

@@ -53,6 +53,9 @@ internal class VideoPage(
         const val SOUND = "sound"
         const val USUAL_HEIGHT = 1080
 
+        /** Facebook puts "9.9K views · 339 reactions | " before the title. */
+        private val COUNTS = Regex("""^(?:[\d.,]+[KMB]? (?:views|reactions|comments|shares)(?: · | \| ))+""")
+
         private val SOUND_FILES = setOf("m4a", "mp3", "opus", "ogg", "oga", "aac", "flac", "wav", "weba")
         private val PICTURE_FILES = setOf("mp4", "m4v", "mov", "webm", "mkv", "flv", "ogv", "3gp")
         private val ATTRIBUTES = setOf("domain", "path", "expires", "secure", "version", "httponly", "samesite", "max-age", "port")
@@ -88,7 +91,7 @@ internal class VideoPage(
             val rest = if (sized.isEmpty() && named.isEmpty()) choices.take(1) else emptyList()
 
             return VideoPage(
-                title = data.text("title").orEmpty().ifBlank { data.text("id") ?: "video" },
+                title = data.text("title").orEmpty().replace(COUNTS, "").ifBlank { data.text("id") ?: "video" },
                 by = data.text("uploader") ?: data.text("channel") ?: "",
                 seconds = seconds,
                 live = data.text("is_live") == "true" || data.text("live_status") in setOf("is_live", "is_upcoming"),

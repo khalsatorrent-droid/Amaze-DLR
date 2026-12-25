@@ -234,12 +234,23 @@ def applog():
     return adb("shell", "run-as", PACKAGE, "sh", "-c", "'cat files/log/*'").splitlines()
 
 
+def mobile_state():
+    """What Android says about mobile data."""
+    print("   mobile data on: " + adb("shell", "settings", "get", "global", "mobile_data").strip())
+    for line in adb("shell", "dumpsys", "connectivity").splitlines():
+        if "CELLULAR" in line and ("NetworkAgentInfo" in line or PACKAGE in line):
+            print("   " + line.strip()[:420])
+
+
 def boost():
     """Wi-Fi and mobile data together. The emulator has both."""
     print("   networks: " + " ".join(re.findall(r"type: \w+", adb("shell", "dumpsys", "connectivity", "networks")))[:200])
     tap("^Settings$")
     scroll_to("Wi-Fi and mobile data together")
     tap("Wi-Fi and mobile data together")
+    # The rest of the card is further down.
+    adb("shell", "input", "swipe", "500", "1500", "500", "900", "400")
+    time.sleep(1)
     see("Mobile data limit")
     see("Starts with the next download|Using Wi-Fi")
     shot("boost")
@@ -248,6 +259,7 @@ def boost():
     send(SITE + "/slow/boosted.bin")
     time.sleep(12)
     shot("boosting")
+    mobile_state()
     while time.time() - began < 150 and "boosted.bin" not in adb("shell", "ls", "/sdcard/Download/AmazeDLR/"):
         time.sleep(1)
     print(f"   60 MB with Boost: {time.time() - began:.0f} s, up to {Slow.most} connections")
@@ -258,7 +270,8 @@ def boost():
     if not any("uses mobile data" in line for line in log):
         failures.append("mobile data was not used")
     tap("^Settings$")
-    see("Used today")
+    scroll_to("Used today|used today")
+    see("Used today|used today")
     shot("boost-used")
     tap("Wi-Fi and mobile data together")
 
@@ -676,11 +689,23 @@ def update():
 
 
 def main():
+    part = os.environ.get("PART", "1")
     server = http.server.ThreadingHTTPServer(("0.0.0.0", 8123), Site)
+    # The app often closes connections early, and that is fine.
+    server.handle_error = lambda *_: None
     threading.Thread(target=server.serve_forever, daemon=True).start()
     adb("shell", "pm", "grant", PACKAGE, "android.permission.POST_NOTIFICATIONS")
     adb("logcat", "-c")
     adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+    if part in globals():
+        # Only one thing, to look into it.
+        if wait("^Later$", 30):
+            tap("^Later$")
+        globals()[part]()
+        crashed()
+        print("\n".join(applog()[-60:]))
+        print("\nFAILED: " + ", ".join(failures) if failures else "\nEverything worked")
+        sys.exit(1 if failures else 0)
     # Everything after this runs in the updated app.
     update()
     shot("start")
@@ -728,7 +753,7 @@ def main():
     shot("downloads")
     tap("^Settings$")
     see("Settings")
-    for extra in EXTRA[os.environ.get("PART", "1")]:
+    for extra in EXTRA[part]:
         extra()
     crashed()
     stored = adb("shell", "ls", "-l", "/sdcard/Download/AmazeDLR/")
