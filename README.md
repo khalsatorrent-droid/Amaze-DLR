@@ -5,8 +5,8 @@
 <h1 align="center">Amaze DLR</h1>
 
 <p align="center">
-  A polished, Material 3 Android downloader that splits one file across <strong>8–16 parallel lanes</strong>:<br/>
-  lane 1 direct from your device, the rest through free Proxifly and IPLocate proxies that must prove <strong>≥ 1 Mbps</strong> against the real file.
+  A polished, Material 3 Android downloader that opens <strong>up to 32 connections while each one adds speed</strong>:<br/>
+  direct from your device, and through free Proxifly and IPLocate proxies where they are faster, or without proxies if you like.
 </p>
 
 <p align="center">
@@ -26,7 +26,7 @@ Most "turbo downloader" apps quietly mix slow proxies into every connection, hid
 
 | Principle | What you get |
 |---|---|
-| **8–16 real parallel lanes** | Lane 1 is always a direct connection. The remaining lanes are filled with speed-tested free proxies from [proxifly/free-proxy-list](https://github.com/proxifly/free-proxy-list) and [iplocate/free-proxy-list](https://github.com/iplocate/free-proxy-list). |
+| **As many lanes as help** | A download starts with 8–16 direct lanes and opens more, up to 32, while each one really adds speed. Lanes switch to speed-tested free proxies from [proxifly/free-proxy-list](https://github.com/proxifly/free-proxy-list) and [iplocate/free-proxy-list](https://github.com/iplocate/free-proxy-list) where those are faster. Proxies can be switched off for all downloads or for one. |
 | **A strict ≥ 1 Mbps proxy gate by default** | A proxy only earns a lane after a `Range` speed test against the **actual file URL** returns HTTP `206`, the correct byte range, all bytes, and a speed of at least **1.0 Mbps** for a download part. The gate is configurable from **500 Kbps (0.5 Mbps) to 10.0 Mbps** in 0.5 Mbps steps; the 500 Kbps floor is an explicit opt-in if 1 Mbps yields too few free proxies. |
 | **No fake speed** | Proxies below the gate are rejected immediately. Fallback lanes are direct connections and are always shown in amber as **Direct fallback** — never disguised as proxies. |
 | **Written straight into the final file** | Every part is written at its final byte offset with positional file writes. No `.part` copies, no merge step. On Android 10+ the file lands in `Downloads/AmazeDLR` via MediaStore while pending. |
@@ -54,16 +54,16 @@ Most "turbo downloader" apps quietly mix slow proxies into every connection, hid
 2. **Multipart only when it is safe.** The file must be at least 1 MiB, have a known size and answer `206 Partial Content`. Small files, unknown-size streams and servers without range support use a resumable single stream.
 3. **Read the free proxy lists.** Live HTTP, HTTPS, SOCKS5 and SOCKS4 lists come from [Proxifly](https://github.com/proxifly/free-proxy-list) and [IPLocate](https://github.com/iplocate/free-proxy-list), each from GitHub raw with a jsDelivr fallback. Private addresses in the lists are ignored. Proxies that worked in the last day go first, fastest first. Every kind of proxy gets a share of the tests, and the share shifts towards the lists that work best.
 4. **Knock, check, measure.** The app knocks at 100 addresses at a time without sending anything. Those that answer get up to 10 seconds to fetch one byte of your file, because busy proxies start slowly and are often fine afterwards. Then they fetch a real missing part of the file, so the test moves the download forward, and must reach the gate (default **1.0 Mbps**; 500 Kbps is an explicit opt-in floor).
-5. **Start at once.** The download does not wait for the search. Lane 1 starts alone, a few seconds later all lanes download directly, and proxies take lanes over as they are found.
-6. **Use proxies where they help.** Those first seconds show what one more direct lane is worth on this server, and the app keeps checking, because many servers slow down after a while. Only proxies faster than that are used, so a server without limits is not slowed down by proxies, and a server that limits each address gets as many as possible.
-7. **Replace what fails.** When a proxy breaks, stalls or falls below half the required speed, its lane takes the next one, preferably from another network. Three spares are kept ready, and the search resumes in the background whenever they run low. While lanes run below 4 Mbps, it also looks for faster proxies and lets them take the slowest places.
-8. **Lose nothing.** Lanes take small parts from a shared queue. If a connection breaks, only the missing bytes of that part are fetched again. Near the end, idle lanes take over part of the slowest remaining work.
+5. **Start at once.** The download does not wait for the search. All lanes download directly, and proxies take lanes over as they are found.
+6. **Open as many direct lanes as help.** Many servers limit each connection. The app doubles the number of lanes, measures, and goes on up to 32 while each new one adds speed; otherwise it closes them again and tries later. A proxy must beat the direct lane it replaces, so a server without limits is not slowed down by proxies, and a server that limits each address gets as many as possible.
+7. **Replace what fails.** When a proxy breaks, goes silent for 3 seconds, or falls far below its own best or the required speed, its lane takes the next one, preferably from another network. One that had been useful rests for a while and comes back. Three good proxies for every proxy lane are kept at hand, and remembered for the next download. While lanes run below 4 Mbps, the app also looks for faster proxies and lets them take the slowest places.
+8. **Lose nothing.** Lanes start far apart in the file and run on from part to part over the same connection. If a connection breaks, only the missing bytes of that part are fetched again. Near the end, idle lanes take over part of the slowest remaining work.
 
 ### Chunking and resume
 
 | Property | Behaviour |
 |---|---|
-| Chunk size | Adaptive, 64 KiB–8 MiB aligned to 64 KiB; targets roughly `fileSize / (lanes × 8)` chunks |
+| Chunk size | Adaptive, 64 KiB–8 MiB aligned to 64 KiB; targets roughly `fileSize / (lanes × 64)`, usually at least 256 KiB |
 | Scheduling | Shared board of missing byte ranges (`PartBoard`), drained by all lanes |
 | Chunk writes | Positional writes directly at `chunkIndex × chunkSize` in the destination file |
 | Retries | The missing bytes of a broken part return to the queue. Trouble with proxies never fails a download; it fails when no lane received anything for 25 seconds, or for 6 seconds when the server refuses |
@@ -89,16 +89,18 @@ Whole downloads are simulated too, with proxies that pass the test and then brea
 
 | Simulated situation | 1.1.0 | Now |
 |---|---|---|
-| Bad proxies, server limits each address to 4 Mbps | 286 s | 95 s |
-| Bad proxies, 1 Mbps per connection | 180 s | 113 s |
-| Better proxies, server limits each address to 4 Mbps | 97 s | 63 s |
-| Bad proxies, server without limits | 65 s | 51 s |
+| Bad proxies, server limits each address to 4 Mbps | 239 s | 89 s |
+| Bad proxies, 1 Mbps per connection | 170 s | 46 s |
+| Better proxies, server limits each address to 4 Mbps | 103 s | 63 s |
+| Bad proxies, server without limits | 81 s | 43 s |
 
 These are simulations, not field measurements. List sizes and overlap match the live lists; how many proxies work is an assumption. Expect the improvement, not the exact numbers.
 
+One thing was measured with 60 real proxies on 25 December 2026: whether they need a new connection every few seconds. They do not. Of 19 proxies that were fast at first, 16 still ran at 70% of that speed or more after 30 seconds on one connection, and none fell below 35%. A new connection costs about 0.8 seconds, and after roughly eight of them in a short time the test server stopped answering. So the app keeps connections and changes them only when they slow down.
+
 - Proxies slower than the gate (or without clean `206` range support) are **never** used as proxy lanes.
 - The default gate is **1.0 Mbps**. If that yields too few proxies on the live lists, you can explicitly lower it to the **500 Kbps** floor in Settings; the app never lowers the gate on its own.
-- With **Direct fallback lanes** enabled (the default), unused lanes become amber direct-fallback lanes so the download still has 8–16 parallel connections and finishes.
+- With **Direct fallback lanes** enabled (the default), lanes without a proxy download directly, and more direct lanes open while they add speed.
 - With Direct fallback disabled, the download runs on lane 1 plus only the proxies that actually passed. If none pass, it runs on lane 1 alone.
 - Proxies are remembered for 24 hours with the speed they really delivered. Dead and slow ones rest for 15 to 30 minutes; one that a server turned away is only avoided for that server.
 - If a link only works from your own address, the app notices, says so, and stops looking for proxies.
@@ -110,7 +112,7 @@ If you need guaranteed proxy throughput, free public proxies are the wrong tool 
 ## Features
 
 ### Downloading
-- **Adaptive multi-lane engine** with 8–16 concurrent connections and dynamic chunk scheduling.
+- **Adaptive multi-lane engine** that starts with 8–16 connections and opens up to 32 while each adds speed.
 - **Direct origin lane** plus Proxifly/IPLocate-backed proxy lanes and clearly labelled direct fallback lanes.
 - **Speed gate** configurable from 500 Kbps (0.5 Mbps) to 10.0 Mbps in 0.5 Mbps steps (default **1.0 Mbps**). The 500 Kbps floor is an explicit opt-in, and settings saved by v1.0.0 migrate their old 2.0 Mbps default to 1.0 Mbps.
 - **In-place writes** into the final file; no temporary copies or merge step.

@@ -58,6 +58,16 @@ object YouTube : Site {
     }
 
     private fun isPlaylist(url: String) = runCatching { URI(url).path }.getOrNull() == "/playlist"
+    /**
+     * The plain link of the one video. Links that YouTube makes while playing a mix or a list
+     * name both, and the library then takes them for the list and refuses them.
+     */
+    internal fun videoLink(url: String): String {
+        val address = runCatching { URI(url) }.getOrNull() ?: return url
+        val named = address.rawQuery.orEmpty().split('&').firstOrNull { it.startsWith("v=") }?.removePrefix("v=")
+        val id = named ?: address.path.orEmpty().trimEnd('/').substringAfterLast('/')
+        return if (ID.matches(id)) "https://www.youtube.com/watch?v=$id" else url
+    }
 
     override fun offer(url: String): SiteOffer {
         if (isPlaylist(url)) return playlist(url)
@@ -181,7 +191,7 @@ object YouTube : Site {
 
     private fun read(url: String): StreamInfo {
         start()
-        val info = understand { StreamInfo.getInfo(ServiceList.YouTube, url) }
+        val info = understand { StreamInfo.getInfo(ServiceList.YouTube, videoLink(url)) }
         if (info.streamType == StreamType.LIVE_STREAM || info.streamType == StreamType.AUDIO_LIVE_STREAM) {
             throw StreamRefused("This is a live broadcast. It can be saved once it has ended.")
         }
@@ -241,6 +251,7 @@ object YouTube : Site {
     }
 
     private const val AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
+    private val ID = Regex("[\\w-]{11}")
     private const val SOUND = "sound"
     private const val TEXT = "text:"
     private const val MAX_VIDEOS = 500

@@ -11,6 +11,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.schabi.newpipe.extractor.ServiceList
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import javax.crypto.Cipher
@@ -28,6 +29,18 @@ class SitesTest {
         )) assertTrue(url, YouTube.handles(url))
         for (url in listOf("https://www.youtube.com/", "https://www.youtube.com/feed/history", "https://notyoutube.com/watch?v=1", "https://a.example/?u=youtu.be/abcdef")) {
             assertFalse(url, YouTube.handles(url))
+        }
+    }
+
+    @Test
+    fun aVideoOpenedFromAMixIsStillOneVideo() {
+        val plain = "https://www.youtube.com/watch?v=yr7JFNsz5dU"
+        for (url in listOf(
+            "https://m.youtube.com/watch?v=yr7JFNsz5dU&list=RDyr7JFNsz5dU&start_radio=1&pp=ygUHY2hvZ2FkYaAHAQ%3D%3D", "https://youtu.be/yr7JFNsz5dU?list=PL1&si=x",
+            "https://youtube.com/shorts/yr7JFNsz5dU/", "https://www.youtube.com/watch?app=desktop&v=yr7JFNsz5dU", "https://www.youtube.com/live/yr7JFNsz5dU?feature=share"
+        )) {
+            assertEquals(plain, YouTube.videoLink(url))
+            assertEquals("yr7JFNsz5dU", ServiceList.YouTube.streamLHFactory.fromUrl(YouTube.videoLink(url)).id)
         }
     }
 

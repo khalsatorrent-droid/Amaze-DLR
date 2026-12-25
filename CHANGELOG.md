@@ -27,6 +27,10 @@ Write what is new under "Unreleased". The Release workflow turns it into the not
 - **Hidden downloads:** move a finished file into the app, where galleries and file managers do not see it. It opens with your screen lock.
 - **Backup:** settings, bookmarks, history and the download list in one file, to move to another phone.
 
+## 1.6.1
+
+- **YouTube:** videos opened from a mix or a playlist work. They were refused with "URL not accepted".
+
 ## 1.6.0
 
 **Links to cloud storage.** Paste or share a link, or open it in the browser, and choose what to download.

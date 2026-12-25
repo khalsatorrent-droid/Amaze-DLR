@@ -136,12 +136,15 @@ PROBING ── DirectProbe (direct, 1-byte Range) ──► metadata, Range supp
 | `ProxyFinder` (`ProxySupply`) | Keeps tested proxies ready and searches for more |
 | `HttpPartTransport` (`PartTransport`) | Copies a range from the network to its place in the file |
 
-- **Pieces.** A piece starts as a whole part. When a connection breaks, `giveBack` returns only the bytes still missing. When nothing is left to hand out, an idle lane helps: it takes over a piece that has not moved for 3 seconds, or a share of the slowest piece in proportion to its speed.
-- **Direct or proxy.** Lane 0 is always direct. The scheduler measures lane 0 alone for 2 seconds, then all lanes direct for 3 seconds (each after a 1 second warm-up). `(all − one) / (lanes − 1)` is what one more direct lane is worth; proxies must beat both that and the gate. Without direct fallback there is no measurement and lanes wait for proxies.
-- **Dropping a proxy.** At once when the server or proxy answers with an error status, when the lane stalls, or when 5 seconds run below half the required speed. Otherwise after two failures in a row that each delivered less than 512 KB.
-- **Measuring again.** Every 4 seconds the direct lanes are compared with the first measurement. If they bring much less twice in a row, proxies only have to beat the new speed.
+- **Pieces.** `PartBoard.next` gives a lane the middle of the largest stretch nobody works on. A request asks for everything up to the next lane (`reach`), and `follow` moves on into the next part over the same connection. When a connection breaks, `giveBack` returns only the bytes still missing. When nothing is left to hand out, an idle lane helps: it takes over a piece that has not moved for 3 seconds, or a share of the slowest piece in proportion to its speed.
+- **How many direct lanes.** `tuneDirect` measures the usual lanes for 1.5 seconds after a warm-up of 1 second, opens as many again, and measures again. When each new lane adds at least 40% of what a lane brought before, it goes on, up to 32. Otherwise, or when the server refuses, it closes them and tries 4 more after 15 seconds, then 30 and 60. MEGA downloads stay at the usual number.
+- **Direct or proxy.** Lane 0 is always direct. A proxy must beat both the gate and what the direct lane it replaces brings; where the server refuses connections, only the gate. Extra lanes never use proxies. Without direct fallback there is no measurement and lanes wait for proxies. `ProxySupply.wanted` turns proxies off for one download at any time; its lanes then go direct.
+- **Dropping a proxy.** At once when the server or proxy answers with an error status, when 2.5 seconds run below half the required speed, or when it is silent for 3 seconds (5 before the first byte). Otherwise after two failures in a row that each delivered less than 512 KB. At below 35% of its own best speed it makes room for a waiting one, or gets a new connection when none is waiting.
+- **Resting.** A proxy that went slow or silent after delivering 1 MB or more rests 15 seconds, longer each time and at most four times, and is then ready again.
+- **Silent direct lanes** get a new connection after 6 seconds, if other lanes receive something meanwhile.
+- **Measuring again.** Every 4 seconds the direct lanes are measured. If they bring much less than proxies have to beat twice in a row, proxies only have to beat the new speed.
 - **Swapping.** While the slowest lane runs below 4 Mbps, the finder looks for proxies at least 1.3 times as fast; the slowest lane then trades its proxy.
-- **Replacing it.** `take` prefers the fastest ready proxy on a /16 network no other lane uses. Three spares are kept ready. Searches after the first use fewer connections, skip every address already tried, and pause for 15 to 120 seconds when they find nothing.
+- **Replacing it.** `take` prefers the fastest ready proxy on a /16 network no other lane uses. The finder first fills the lanes and seven spares, then collects quietly until there are three proxies for every lane. Searches after the first use fewer connections, skip every address already tried, and pause for 15 to 160 seconds when they find nothing. After a download, `restock` fills the stock on unmetered networks.
 - **Failing.** Proxies can never fail a download. It fails when no lane received a byte for 25 seconds (6 seconds when the server answers but refuses), or at once when the file cannot be written.
 - **Progress.** A 500 ms ticker reports lane state and throughput. Pause aborts all calls through `DownloadControl`; completed parts are kept.
 
@@ -157,13 +160,14 @@ PROBING ── DirectProbe (direct, 1-byte Range) ──► metadata, Range supp
 `Format.computeChunkSize(totalBytes, connections)`:
 
 ```text
-target   = totalBytes / (connections × 8)
-clamped  = clamp(target, 64 KiB, 8 MiB)
+target   = totalBytes / (connections × 64)
+least    = clamp(totalBytes / (connections × 2), 64 KiB, 256 KiB)
+clamped  = clamp(target, least, 8 MiB)
 aligned  = largest multiple of 64 KiB ≤ clamped and ≥ 64 KiB
 result   = min(aligned, max(64 KiB, totalBytes))
 ```
 
-This keeps enough parts for every lane to stay busy on fast connections while avoiding tiny-request overhead. `Format.MIN_MULTIPART_BYTES = 1 MiB` avoids scanning proxies for trivially small files.
+Only whole parts survive an interruption, so they are small. That costs nothing, because lanes run on from part to part over the same connection. `Format.MIN_MULTIPART_BYTES = 1 MiB` avoids scanning proxies for trivially small files.
 
 ## 4. Network layer details
 
@@ -201,7 +205,7 @@ All clients use HTTP/1.1, because HTTP/2 would squeeze every direct lane into on
 | `OkHttpProxyProber` | The requests |
 | `SampleProber` (download) | Measures on missing parts of the file instead of throwaway data |
 
-**`ProxyBook`** remembers up to 80 working proxies for a day with a running average of the speed they really delivered. A dead proxy rests 30 minutes, a slow one 15, and one that a server refused rests 20 minutes for that server only. Dead ones are only believed once something else has answered, since without a network everything looks dead. A proxy at work is reserved, so two downloads never share it.
+**`ProxyBook`** remembers up to 300 working proxies for a day with a running average of the speed they really delivered. A dead proxy rests 30 minutes, a slow one 15, and one that a server refused rests 20 minutes for that server only. Dead ones are only believed once something else has answered, since without a network everything looks dead. A proxy at work is reserved, so two downloads never share it.
 
 **`CandidateQueue`** groups candidates by protocol, by list, and by whether they use port 80 or 443 (mostly ordinary web servers). Groups are picked at random, weighted by the square of their estimated success rate, which follows the results of the current search. Hosts are capped at 2 ports and /24 networks at 4 addresses.
 
@@ -306,4 +310,3 @@ Instrumented tests are not included; engine behavior is verified by compilation 
 
 - `DownloadManager` is intentionally the single scheduler/orchestrator and is large; it is the only class that knows all layers. Pulling state transitions into a separate reducer would be possible, but the current locked-mutation helpers keep cross-layer races (pause/cancel vs. engine outcome) easy to audit in one file.
 - Progress state updates trigger `StateFlow` emissions every 500 ms per active item. JSON persistence is throttled (1.2 s) and notifications are throttled (0.9 s) to keep I/O off the hot path.
-- No proxy-lane-only / direct-only switch exists in v1.0.x. When fallback is off, only proxies that pass the gate join lane 1; raising the gate and disabling fallback is the way to minimize proxy use.
