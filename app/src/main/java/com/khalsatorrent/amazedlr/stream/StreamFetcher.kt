@@ -1,14 +1,12 @@
 package com.khalsatorrent.amazedlr.stream
 
+import com.khalsatorrent.amazedlr.core.ProxyCandidate
+import com.khalsatorrent.amazedlr.core.RequestHeaders
 import com.khalsatorrent.amazedlr.core.SpeedLimiter
 import com.khalsatorrent.amazedlr.core.TransferGuard
 import com.khalsatorrent.amazedlr.network.HttpStatusException
 import com.khalsatorrent.amazedlr.network.NetworkClients
 import com.khalsatorrent.amazedlr.network.withHeaders
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import okhttp3.Request
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -18,8 +16,8 @@ import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Loads streams (HLS and DASH) and their parts. Several parts are fetched at once, but handed over in
- * order, so the video can be written from beginning to end.
+ * Reads streams (HLS and DASH) and loads their parts. Lists and keys always come over the
+ * direct connection; parts may come through a proxy.
  */
 class StreamFetcher(
     private val headers: Map<String, String>,
@@ -63,7 +61,7 @@ class StreamFetcher(
         }
     }
 
-    private fun sizeOf(url: String): Long = get(url, "bytes=0-0") { response ->
+    fun sizeOf(url: String): Long = get(url, "bytes=0-0") { response ->
         response.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull()?.takeIf { it > 0L }
     } ?: throw IOException("The server does not tell the size of this video")
 
@@ -81,72 +79,57 @@ class StreamFetcher(
         body.string() to response.request.url.toString()
     }
 
-    /** Fetches [segments] from index [first] on and passes each to [write] in order. */
-    suspend fun fetch(
-        segments: List<HlsSegment>,
-        first: Int,
-        parallel: Int,
-        onBytes: (Int) -> Unit,
-        write: (index: Int, data: ByteArray) -> Unit
-    ) = coroutineScope {
-        val io = Dispatchers.IO.limitedParallelism(parallel)
-        val waiting = ArrayDeque<Pair<Int, kotlinx.coroutines.Deferred<ByteArray>>>()
-        var next = first
-        while (next < segments.size || waiting.isNotEmpty()) {
-            if (guard.shouldStop) break
-            while (next < segments.size && waiting.size < parallel) {
-                val index = next++
-                waiting.addLast(index to async(io) { segment(segments[index], onBytes) })
-            }
-            val (index, data) = waiting.removeFirst()
-            write(index, data.await())
-        }
-        waiting.forEach { it.second.cancel() }
-    }
-
-    suspend fun segment(segment: HlsSegment, onBytes: (Int) -> Unit = {}): ByteArray {
+    /** Loads a small part whole, over the direct connection. */
+    fun whole(segment: HlsSegment): ByteArray {
         var tries = 0
         while (true) {
             try {
-                val data = load(segment, onBytes)
-                return segment.key?.let { decrypt(data, it, segment.sequence) } ?: if (segment.length > 0) data else StreamCleaner.clean(data)
+                val out = ByteArrayOutputStream()
+                load(segment, null, guard, {}) { data, count -> out.write(data, 0, count); true }
+                return finish(out.toByteArray(), segment)
             } catch (e: StreamRefused) {
                 throw e
             } catch (e: IOException) {
-                val hopeless = e is HttpStatusException && e.code in 400..499 && e.code != 429
-                if (guard.shouldStop || ++tries >= if (hopeless) 2 else MAX_TRIES) throw e
-                delay(400L shl tries)
+                if (guard.shouldStop || ++tries >= MAX_TRIES) throw e
+                Thread.sleep(400L shl tries)
             }
         }
     }
 
-    private fun load(segment: HlsSegment, onBytes: (Int) -> Unit): ByteArray {
+    /**
+     * Loads [segment] through [proxy], or directly. [onData] gets the bytes as they come and
+     * returns false to stop. The result tells whether the whole part has arrived.
+     */
+    fun load(segment: HlsSegment, proxy: ProxyCandidate?, guard: TransferGuard, onSize: (Long) -> Unit, onData: (ByteArray, Int) -> Boolean): Boolean {
         val range = if (segment.length > 0) "bytes=${segment.offset}-${segment.offset + segment.length - 1}" else null
-        return get(segment.url, range) { response ->
-            if (range != null && response.code == 200 && response.body?.contentLength() != segment.length) throw StreamRefused("This server only sends whole files")
+        return get(segment.url, range, proxy, guard) { response ->
             val body = response.body ?: throw IOException("Empty part")
-            val out = ByteArrayOutputStream(body.contentLength().coerceIn(32_768, 16_000_000).toInt())
-            val buffer = ByteArray(32 * 1024)
+            if (range != null && response.code == 200 && body.contentLength() != segment.length) throw StreamRefused("This server only sends whole files")
+            onSize(body.contentLength())
+            val buffer = ByteArray(64 * 1024)
             val input = body.byteStream()
-            var received = 0
-            try {
-                while (true) {
-                    if (guard.shouldStop) throw IOException("Stopped")
-                    val read = input.read(buffer)
-                    if (read < 0) break
-                    limiter.pass(read)
-                    out.write(buffer, 0, read)
-                    received += read
-                    onBytes(read)
-                    if (received > MAX_PART_BYTES) throw IOException("A part of the stream is too large")
-                }
-            } catch (e: IOException) {
-                onBytes(-received) // it will be fetched again
-                throw e
+            var received = 0L
+            while (true) {
+                if (guard.shouldStop) throw IOException("Stopped")
+                val read = input.read(buffer)
+                if (read < 0) break
+                limiter.pass(read)
+                received += read
+                if (!onData(buffer, read)) return@get false
+                if (received > MAX_PART_BYTES) throw IOException("A part of the stream is too large")
             }
-            out.toByteArray()
+            if (received == 0L) throw IOException("Empty part")
+            if (segment.length > 0 && received != segment.length) throw IOException("unexpected end of stream")
+            true
         }
     }
+
+    /** What a loaded part contributes to the video: decrypted, and without what does not belong there. */
+    fun finish(data: ByteArray, segment: HlsSegment): ByteArray =
+        segment.key?.let { decrypt(data, it, segment.sequence) } ?: if (segment.length > 0) data else StreamCleaner.clean(data)
+
+    /** True when parts at [url] may come through proxies. */
+    fun allowsProxies(url: String) = RequestHeaders.canUseProxies(url, headersFor(url))
 
     private fun decrypt(data: ByteArray, key: HlsKey, sequence: Long): ByteArray {
         val secret = keys.getOrPut(key.url) { get(key.url) { it.body?.bytes() ?: ByteArray(0) } }
@@ -163,10 +146,15 @@ class StreamFetcher(
         }
     }
 
-    private fun <T> get(url: String, range: String? = null, read: (okhttp3.Response) -> T): T {
-        val builder = Request.Builder().url(url).withHeaders(url, headersFor(url))
+    private fun <T> get(
+        url: String, range: String? = null, proxy: ProxyCandidate? = null, guard: TransferGuard = this.guard, read: (okhttp3.Response) -> T
+    ): T {
+        val own = headersFor(url)
+        if (proxy != null && !RequestHeaders.canUseProxies(url, own)) throw IOException("Logins never go through a proxy without encryption")
+        val builder = Request.Builder().url(url).withHeaders(url, own)
         if (range != null) builder.header("Range", range)
-        val call = NetworkClients.directDownloadClient().newCall(builder.build())
+        val client = if (proxy == null) NetworkClients.directDownloadClient() else NetworkClients.proxyDownloadClient(proxy)
+        val call = client.newCall(builder.build())
         val stop: () -> Unit = { call.cancel() }
         guard.attach(stop)
         try {
@@ -185,7 +173,7 @@ class StreamFetcher(
     private fun headersFor(url: String): Map<String, String> {
         val host = hostOf(url)
         if (home == null) home = host
-        return if (host == home) headers else com.khalsatorrent.amazedlr.core.RequestHeaders.withoutSecrets(headers)
+        return if (host == home) headers else RequestHeaders.withoutSecrets(headers)
     }
 
     @Volatile

@@ -598,7 +598,7 @@ private fun ExpandedDetails(item: DownloadItem, palette: AmazePalette) {
         Spacer(Modifier.height(9.dp))
         if (item.lanes.isEmpty()) {
             Text(
-                text = "Lane details appear as soon as the file parts start moving.",
+                text = "Lane details appear as soon as parts start moving.",
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.textSecondary
             )
@@ -608,7 +608,7 @@ private fun ExpandedDetails(item: DownloadItem, palette: AmazePalette) {
                 if (index < item.lanes.lastIndex) Spacer(Modifier.height(9.dp))
             }
         }
-        if (item.multipart) {
+        if (item.multipart && !item.stream) {
             Spacer(Modifier.height(11.dp))
             Text(
                 text = "Chunk ${Format.formatBytes(item.chunkSize)} · ${item.completedChunks.size}/${item.totalChunks} parts written directly to the final file · speed gate ≥ ${Format.formatMbps(item.minProxySpeedMbps)}",

@@ -68,7 +68,7 @@ internal fun DownloadMenu(item: DownloadItem, actions: DownloadActions) {
                 open = false
                 action()
             })
-            if (!done && !item.stream && item.site == null) entry(if (item.useProxies) "Continue without proxies" else "Use proxies") { actions.setUseProxies(item.id, !item.useProxies) }
+            if (!done && item.site == null) entry(if (item.useProxies) "Continue without proxies" else "Use proxies") { actions.setUseProxies(item.id, !item.useProxies) }
             if (idle) entry("Rename") { question = Question.RENAME }
             if (idle && !done) {
                 entry("Start later…") { pickTime(context) { actions.schedule(item.id, it) } }

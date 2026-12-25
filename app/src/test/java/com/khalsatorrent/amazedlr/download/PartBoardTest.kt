@@ -72,7 +72,7 @@ class PartBoardTest {
             val covered = IntArray((total / 64 + 1).toInt())
             val finished = HashSet<Int>()
             val board = PartBoard(total, chunk, chunks, emptyList()) { _, c -> assertTrue(finished.add(c)) }
-            val lanes = arrayOfNulls<PartBoard.Piece>(5)
+            val lanes = arrayOfNulls<Piece>(5)
             val positions = LongArray(5)
             var now = 0L
             var steps = 0
@@ -122,7 +122,7 @@ class PartBoardTest {
         assertNull("beyond what was asked for", board.follow(next, 200L, 2))
         assertEquals(listOf(0, 1), done)
 
-        var piece: PartBoard.Piece? = second
+        var piece: Piece? = second
         var last = 0
         while (piece != null) {
             last = piece.chunk

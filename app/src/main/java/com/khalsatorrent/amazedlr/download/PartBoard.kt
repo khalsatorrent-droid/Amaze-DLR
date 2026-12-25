@@ -23,19 +23,7 @@ class PartBoard(
     private val totalChunks: Int,
     completed: Collection<Int>,
     private val onChunkComplete: (lane: Int, chunk: Int) -> Unit = { _, _ -> }
-) {
-    class Piece internal constructor(internal val lane: Int, val chunk: Int, val from: Long, internal var end: Long, internal val startedAt: Long) {
-        internal var position = from
-        internal var movedAt = startedAt
-        internal var closed = false
-
-        /** Set by the lane that works on this piece; stops its transfer. */
-        @Volatile
-        var abort: (() -> Unit)? = null
-
-        val endExclusive: Long get() = end
-    }
-
+) : WorkBoard {
     private class Missing(val chunk: Int, val from: Long, val end: Long)
 
     private val lock = Any()
@@ -57,21 +45,23 @@ class PartBoard(
         }
     }
 
-    val isDone: Boolean get() = synchronized(lock) { left.isEmpty() }
+    override val divisible get() = true
+
+    override val isDone: Boolean get() = synchronized(lock) { left.isEmpty() }
 
     /** Bytes still to come. */
-    val missing: Long get() = synchronized(lock) { missingBytes }
+    override val missing: Long get() = synchronized(lock) { missingBytes }
 
     private fun startOf(chunk: Int) = chunk * chunkSize
     private fun endOf(chunk: Int) = min(totalBytes, startOf(chunk) + chunkSize)
 
-    fun next(lane: Int, now: Long): Piece? = synchronized(lock) {
+    override fun next(lane: Int, now: Long): Piece? = synchronized(lock) {
         val gap = nextGap() ?: return null
         activate(lane, gap.chunk, gap.from, gap.end, now)
     }
 
     /** A small piece to try a new proxy on, or null when so little is left that this would delay the end. */
-    fun sample(bytes: Long, now: Long): Piece? = synchronized(lock) {
+    override fun sample(bytes: Long, now: Long): Piece? = synchronized(lock) {
         if (missingBytes < bytes * SAMPLES_LEFT) return null
         val gap = nextGap() ?: return null
         val end = min(gap.end, gap.from + bytes)
@@ -107,13 +97,13 @@ class PartBoard(
     }
 
     /** How far a request for [piece] may reach: to the end of the free parts that follow it. */
-    fun reach(piece: Piece): Long = synchronized(lock) {
+    override fun reach(piece: Piece): Long = synchronized(lock) {
         if (piece.end < endOf(piece.chunk)) return piece.end
         min(totalBytes, fresh.nextClearBit(piece.chunk + 1) * chunkSize)
     }
 
     /** The part after the finished [piece], if it is still free and within [reach]. */
-    fun follow(piece: Piece, reach: Long, now: Long): Piece? = synchronized(lock) {
+    override fun follow(piece: Piece, reach: Long, now: Long): Piece? = synchronized(lock) {
         val chunk = piece.chunk + 1
         if (chunk >= totalChunks || piece.position < endOf(piece.chunk) || endOf(chunk) > reach || !fresh.get(chunk)) return null
         fresh.clear(chunk)
@@ -124,7 +114,7 @@ class PartBoard(
      * Relieves the piece that would finish last. [bytesPerMs] is the speed the calling
      * lane expects to reach. Returns null when helping would not save time.
      */
-    fun help(lane: Int, now: Long, bytesPerMs: Double): Piece? = synchronized(lock) {
+    override fun help(lane: Int, now: Long, bytesPerMs: Double): Piece? = synchronized(lock) {
         val stalled = active.firstOrNull { now - it.movedAt >= STALLED_MS }
         if (stalled != null) {
             stalled.closed = true
@@ -154,12 +144,12 @@ class PartBoard(
     }
 
     /** How many bytes the transfer may read next; 0 means the piece is finished or was taken away. */
-    fun room(piece: Piece): Long = synchronized(lock) {
+    override fun room(piece: Piece): Long = synchronized(lock) {
         if (piece.closed) 0L else piece.end - piece.position
     }
 
     /** Records [count] stored bytes and returns how many of them were needed. */
-    fun stored(piece: Piece, count: Int, now: Long): Int {
+    override fun stored(piece: Piece, count: Int, now: Long): Int {
         var finishedChunk = -1
         val counted: Int
         synchronized(lock) {
@@ -185,7 +175,7 @@ class PartBoard(
     }
 
     /** Puts the missing rest of a broken piece back, first in line. */
-    fun giveBack(piece: Piece) = synchronized(lock) {
+    override fun giveBack(piece: Piece, refused: Boolean) = synchronized(lock) {
         if (piece.closed) return
         piece.closed = true
         active.remove(piece)

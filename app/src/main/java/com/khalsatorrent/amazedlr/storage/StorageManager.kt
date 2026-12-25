@@ -145,7 +145,9 @@ class StorageManager(
         return DocumentsContract.createDocument(resolver, parent, DocumentsContract.Document.MIME_TYPE_DIR, name) ?: throw IOException("Folder not created")
     }
 
-    fun torrentFolder(item: DownloadItem): File = File(appContext.getExternalFilesDir("torrents") ?: File(appContext.filesDir, "torrent-files"), item.id)
+    fun torrentFolder(item: DownloadItem): File = File(torrents(), item.id)
+
+    private fun torrents() = appContext.getExternalFilesDir("torrents") ?: File(appContext.filesDir, "torrent-files")
 
     /** Deletes one file by its address or path. */
     fun delete(address: String) {
@@ -230,7 +232,19 @@ class StorageManager(
     fun exists(item: DownloadItem): Boolean = runCatching { read(item)?.use { true } }.getOrNull() ?: false
 
     /** Where the parts of a stream are collected. */
-    fun streamFolder(item: DownloadItem): File = File(appContext.externalCacheDir ?: appContext.cacheDir, "streams/${item.id}")
+    fun streamFolder(item: DownloadItem): File = File(streams(), item.id)
+
+    private fun streams() = File(appContext.externalCacheDir ?: appContext.cacheDir, "streams")
+
+    /**
+     * Deletes parts of downloads that are no longer listed. That happens when Android ends
+     * the app in the moment a download is deleted.
+     */
+    fun removeLeftovers(listed: (id: String) -> Boolean) {
+        for (folder in listOf(streams(), torrents())) {
+            folder.listFiles()?.filter { it.isDirectory && !listed(it.name) }?.forEach { runCatching { it.deleteRecursively() } }
+        }
+    }
 
     fun contentUri(item: DownloadItem): Uri? {
         if (!item.storageUri.isNullOrBlank()) return Uri.parse(item.storageUri)
