@@ -5,7 +5,8 @@ import com.khalsatorrent.amazedlr.core.ProxyCandidate
 /**
  * What the app has learned about proxies, shared by all downloads.
  *
- * Proxies that worked are remembered with the speed they really delivered. Others rest for
+ * Proxies that worked are remembered with the speed they really delivered, and are only
+ * forgotten after three failures in a row, each a few minutes apart. Others rest for
  * a while, depending on what was wrong: a dead one longest, a slow one shorter, and one
  * that a file server turned away only for that server. A proxy at work is not handed out
  * a second time.
@@ -48,8 +49,12 @@ class ProxyBook(private val now: () -> Long = System::currentTimeMillis) {
     @Synchronized
     fun answered() {
         if (doubtful.isEmpty()) return
-        val until = now() + DEAD_MS
-        doubtful.forEach { resting[it] = until; known.remove(it) }
+        for (url in doubtful) {
+            // One that has worked before may only be busy, or not reach this one server.
+            val before = known[url]?.takeIf { it.failures < SECOND_CHANCES }
+            if (before != null) known[url] = before.copy(failures = before.failures + 1) else known.remove(url)
+            resting[url] = now() + if (before != null) BUSY_MS else DEAD_MS
+        }
         doubtful.clear()
     }
 
@@ -102,6 +107,8 @@ class ProxyBook(private val now: () -> Long = System::currentTimeMillis) {
     companion object {
         const val KEEP_MS = 24 * 3_600_000L
         const val MAX_KNOWN = 300
+        private const val SECOND_CHANCES = 2
+        private const val BUSY_MS = 5 * 60_000L
         private const val DEAD_MS = 30 * 60_000L
         private const val SLOW_MS = 15 * 60_000L
         private const val REFUSED_MS = 20 * 60_000L

@@ -205,7 +205,7 @@ All clients use HTTP/1.1, because HTTP/2 would squeeze every direct lane into on
 | `OkHttpProxyProber` | The requests |
 | `SampleProber` (download) | Measures on missing parts of the file instead of throwaway data |
 
-**`ProxyBook`** remembers up to 300 working proxies for a day with a running average of the speed they really delivered. A dead proxy rests 30 minutes, a slow one 15, and one that a server refused rests 20 minutes for that server only. Dead ones are only believed once something else has answered, since without a network everything looks dead. A proxy at work is reserved, so two downloads never share it.
+**`ProxyBook`** remembers up to 300 working proxies for a day with a running average of the speed they really delivered. One that has worked before is forgotten only after three failures in a row, resting 5 minutes after the first two. A dead proxy rests 30 minutes, a slow one 15, and one that a server refused rests 20 minutes for that server only. Dead ones are only believed once something else has answered, since without a network everything looks dead. A proxy at work is reserved, so two downloads never share it.
 
 **`CandidateQueue`** groups candidates by protocol, by list, and by whether they use port 80 or 443 (mostly ordinary web servers). Groups are picked at random, weighted by the square of their estimated success rate, which follows the results of the current search. Hosts are capped at 2 ports and /24 networks at 4 addresses.
 

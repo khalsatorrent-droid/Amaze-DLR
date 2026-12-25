@@ -33,7 +33,6 @@ class ProxyBookTest {
 
     @Test
     fun withoutANetworkNothingIsDeclaredDead() {
-        book.worked(proxy("a"), 2.0)
         book.dead(proxy("a").url)
         assertFalse(book.rests(proxy("a").url, "x"))
         book.answered()
@@ -51,6 +50,24 @@ class ProxyBookTest {
         book.release(proxy("a").url)
         assertEquals(1, book.candidates("x").size)
         minutes(24 * 60 + 1)
+        assertTrue(book.candidates("x").isEmpty() && book.snapshot().isEmpty())
+    }
+
+    @Test
+    fun aGoodProxyIsForgottenOnlyAfterFailingAgainAndAgain() {
+        fun fails() { book.dead(proxy("a").url); book.answered() }
+        book.worked(proxy("a"), 2.0)
+        fails()
+        assertTrue("not again right away", book.candidates("x").isEmpty())
+        assertEquals("but still known", 1, book.snapshot().size)
+        minutes(6)
+        assertEquals(1, book.candidates("x").size)
+        fails()
+        book.worked(proxy("a"), 2.0) // it was only busy
+        repeat(2) { fails(); minutes(6) }
+        assertEquals(1, book.candidates("x").size)
+        fails()
+        minutes(31)
         assertTrue(book.candidates("x").isEmpty() && book.snapshot().isEmpty())
     }
 }

@@ -341,19 +341,19 @@ def lanes():
     shot("new-download")
     adb("shell", "input", "keyevent", "BACK")
     time.sleep(1)
+    tap("^Settings$")
+    see("Use proxies")
+    shot("settings-lanes")
+    tap("^Use proxies$")
     began = time.time()
     send(SITE + "/slow/big.bin")
-    tap("^Downloads$")
-    tap("More for big.bin")
-    tap("Continue without proxies")
-    see("Continues without proxies", 5)
-    time.sleep(5)
+    time.sleep(12)
+    # Android cannot list what is on a screen that never stands still, so there are only pictures until it is done.
     shot("lanes")
-    done = False
-    while time.time() - began < 150 and not done:
+    while time.time() - began < 150 and "big.bin" not in adb("shell", "ls", "/sdcard/Download/AmazeDLR/"):
         time.sleep(1)
-        done = "Done" in words().split("big.bin")[1][:12] if "big.bin" in words() else False
     print(f"   60 MB at 3 Mbps per connection: {time.time() - began:.0f} s, up to {Slow.most} connections (8 would take 20 s, 1 would take 160 s)")
+    tap("^Downloads$")
     tap("More for big.bin")
     shot("lanes-done")
     adb("shell", "input", "keyevent", "BACK")
@@ -362,8 +362,7 @@ def lanes():
     if Slow.most <= 9:
         failures.append("no extra lanes were opened")
     tap("^Settings$")
-    see("Use proxies")
-    shot("settings-lanes")
+    tap("^Use proxies$")
 
 
 def scroll_to(what):
@@ -442,11 +441,9 @@ def private_things():
     see("Backup saved")
     tap("^Restore$")
     time.sleep(4)
-    tap("AmazeDLR backup")
-    tile = find("AmazeDLR backup")
-    if tile:  # in Android's grid the picture above the name opens the file, the name does not always
-        x1, y1, x2, _ = map(int, re.findall(r"\d+", tile["bounds"]))
-        adb("shell", "input", "tap", str((x1 + x2) // 2), str(y1 - 200))
+    print("   Films: " + adb("shell", "ls", "-a", "/sdcard/Films/").replace("\n", " ") + "| phone: " + adb("shell", "ls", "/sdcard/").replace("\n", " "))
+    scroll_to("^AmazeDLR backup")  # the name, not the button above it that opens a preview
+    tap("^AmazeDLR backup")
     see("Backup restored")
     shot("restored")
 
