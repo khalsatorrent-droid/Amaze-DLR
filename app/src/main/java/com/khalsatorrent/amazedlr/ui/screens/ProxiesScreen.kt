@@ -174,21 +174,21 @@ fun ProxiesScreen(
                     InfoRow(
                         icon = Icons.Rounded.CloudQueue,
                         title = "1 · Live Proxifly + IPLocate feeds",
-                        subtitle = "Proxifly contributes HTTP, SOCKS5 and SOCKS4 entries with anonymity ratings; IPLocate adds a larger HTTP, SOCKS5 and SOCKS4 pool refreshed every 30 minutes. Every feed is reshuffled on each scan, so you never hammer the same dead list.",
+                        subtitle = "Proxifly contributes HTTP, SOCKS5 and SOCKS4 entries with anonymity ratings; IPLocate adds a larger HTTP, SOCKS5 and SOCKS4 pool refreshed every 30 minutes. Each scan tries every kind of proxy and quickly shifts towards the lists that are working best right now.",
                         tint = palette.accentMint
                     )
                     Spacer(Modifier.height(13.dp))
                     InfoRow(
                         icon = Icons.Rounded.Bolt,
                         title = "2 · Real Range speed test",
-                        subtitle = "Each candidate must return HTTP 206 with the exact byte range and sustain at least ${Format.formatMbps(gate)} over a 256 KiB test against the file you are downloading.",
+                        subtitle = "First a one-byte check weeds out dead proxies, 96 at a time. The ones that answer must then return the exact byte range and sustain at least ${Format.formatMbps(gate)} over a 256 KiB test against the file you are downloading.",
                         tint = palette.accentCyan
                     )
                     Spacer(Modifier.height(13.dp))
                     InfoRow(
                         icon = Icons.Rounded.Shield,
                         title = "3 · Freshness and diversity",
-                        subtitle = "Warm results are re-tested first, never trusted blindly. Lanes are spread across different /16 subnets so one flaky host cannot take down several lanes at once.",
+                        subtitle = "Proxies that worked in the last 24 hours are re-tested first, never trusted blindly. Lanes are spread across different /16 subnets so one flaky host cannot take down several lanes at once.",
                         tint = palette.accentViolet
                     )
                     Spacer(Modifier.height(13.dp))
@@ -512,7 +512,7 @@ private fun ProxyCard(
                     maxLines = 1
                 )
                 Text(
-                    text = "${proxy.latencyMs} ms for 256 KiB",
+                    text = "${proxy.latencyMs} ms to first byte",
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp).merge(TnumStyle),
                     color = palette.textTertiary,
                     maxLines = 1
@@ -534,11 +534,6 @@ private fun ProxyCard(
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 0.2.sp),
                 color = palette.textTertiary,
                 modifier = Modifier.weight(1f)
-            )
-            Text(
-                text = "score ${proxy.score}",
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp).merge(TnumStyle),
-                color = palette.textTertiary
             )
         }
     }

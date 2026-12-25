@@ -2,7 +2,6 @@ package com.khalsatorrent.amazedlr.network
 
 import com.khalsatorrent.amazedlr.core.ProxyCandidate
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -23,60 +22,6 @@ class ProxySelectionTest {
         speedMbps = speed,
         lastTestedAt = 1L
     )
-
-    @Test
-    fun buildCandidates_deduplicatesAndPrefersSocks5ForHttpsTargets() {
-        val client = ProxyListClient()
-        val socks = listOf(candidate("10.0.0.1", 1080, "socks5"), candidate("10.0.0.2", 1080, "socks5"))
-        val httpElite = listOf(candidate("20.0.0.1", 8080, "http", "elite"))
-        val httpTransparent = listOf(candidate("30.0.0.1", 8080, "http", "transparent"))
-        val socks4 = listOf(candidate("40.0.0.1", 1081, "socks4"))
-
-        val ordered = client.buildCandidates(
-            lists = listOf(httpTransparent, socks, httpElite, socks4),
-            targetIsHttps = true,
-            seed = 7L
-        )
-
-        assertEquals(5, ordered.size)
-        assertEquals(5, ordered.map { it.url }.distinct().size)
-        assertEquals(setOf("10.0.0.1", "10.0.0.2"), ordered.take(2).map { it.host }.toSet())
-        assertEquals("20.0.0.1", ordered[2].host)
-        assertEquals("30.0.0.1", ordered[3].host)
-        assertEquals("40.0.0.1", ordered[4].host)
-    }
-
-    @Test
-    fun buildCandidates_prefersHttpEliteForPlainHttpTargets() {
-        val client = ProxyListClient()
-        val lists = listOf(
-            listOf(candidate("10.0.0.1", 1080, "socks5")),
-            listOf(candidate("20.0.0.1", 8080, "http", "transparent")),
-            listOf(candidate("30.0.0.1", 8080, "http", "elite")),
-            listOf(candidate("10.0.0.1", 1080, "socks5"))
-        )
-
-        val ordered = client.buildCandidates(lists, targetIsHttps = false, seed = 3L)
-
-        assertEquals(3, ordered.size)
-        assertEquals("30.0.0.1", ordered[0].host)
-        assertEquals("20.0.0.1", ordered[1].host)
-        assertEquals("10.0.0.1", ordered[2].host)
-    }
-
-    @Test
-    fun buildCandidates_isDeterministicForSameSeedAndShufflesWithinTier() {
-        val client = ProxyListClient()
-        val socks = (0 until 12).map { candidate("10.1.0.$it", 1080 + it, "socks5") }
-        val lists = listOf(socks)
-
-        val first = client.buildCandidates(lists, targetIsHttps = true, seed = 99L)
-        val second = client.buildCandidates(lists, targetIsHttps = true, seed = 99L)
-        val different = client.buildCandidates(lists, targetIsHttps = true, seed = 100L)
-
-        assertEquals(first.map { it.url }, second.map { it.url })
-        assertNotEquals(first.map { it.url }, different.map { it.url })
-    }
 
     @Test
     fun parsePlainFeed_parsesIpLocateLinesAndRejectsJunk() {
@@ -110,20 +55,6 @@ class ProxySelectionTest {
         val client = ProxyListClient()
         assertTrue(client.parsePlainFeed("1.2.3.4:8080\n", "https").isEmpty())
         assertTrue(client.parsePlainFeed("", "http").isEmpty())
-    }
-
-    @Test
-    fun buildCandidates_mergesSourcesAndDeduplicatesByHostAndPort() {
-        val client = ProxyListClient()
-        val proxifly = client.parsePlainFeed("10.0.0.1:1080\n10.0.0.2:1080\n", "socks5", ProxyListClient.PROXIFLY_LABEL)
-        val ipLocate = client.parsePlainFeed("10.0.0.1:1080\n10.0.0.2:1080\n20.0.0.3:1080\n", "socks5")
-
-        val ordered = client.buildCandidates(listOf(proxifly, ipLocate), targetIsHttps = true, seed = 11L)
-
-        assertEquals(3, ordered.size)
-        assertEquals(2, ordered.count { it.source == ProxyListClient.PROXIFLY_LABEL })
-        assertEquals(1, ordered.count { it.source == ProxyListClient.IPLOCATE_LABEL })
-        assertEquals("20.0.0.3", ordered.single { it.source == ProxyListClient.IPLOCATE_LABEL }.host)
     }
 
     @Test

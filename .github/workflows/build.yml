@@ -1,0 +1,47 @@
+name: Build
+
+# Tests every change and makes sure the release APK builds. That APK is unsigned; the
+# Release workflow publishes the signed one.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+      - name: Test and build
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease
+      - name: Show the proxy simulation
+        if: always()
+        run: |
+          if [ -f app/build/reports/proxy-simulation.md ]; then
+            { echo "## Simulated proxy scans"; echo; cat app/build/reports/proxy-simulation.md; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v6
+        with:
+          name: unsigned-apk
+          path: app/build/outputs/apk/release/*.apk
+          retention-days: 3
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: test-report
+          path: app/build/reports/tests
+          retention-days: 3

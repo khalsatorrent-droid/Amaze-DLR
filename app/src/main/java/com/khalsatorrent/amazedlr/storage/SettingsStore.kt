@@ -31,7 +31,7 @@ class SettingsStore(context: Context) {
     fun sanitize(settings: AppSettings): AppSettings {
         val connections = settings.connections.coerceIn(8, 16)
         val minSpeed = ProxyGate.sanitize(settings.minProxySpeedMbps)
-        val scanLimit = (settings.scanLimit.coerceIn(100, 1500) / 100) * 100
+        val scanLimit = (settings.scanLimit.coerceIn(ProxyGate.MIN_SCAN_LIMIT, ProxyGate.MAX_SCAN_LIMIT) / 100) * 100
         val theme = settings.themeMode.takeIf { it == "dark" || it == "light" || it == "system" } ?: "dark"
         return settings.copy(
             connections = connections,

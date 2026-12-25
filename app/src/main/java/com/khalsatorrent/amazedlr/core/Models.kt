@@ -95,7 +95,9 @@ data class ProxyCandidate(
     val score: Int = 1,
     val speedMbps: Double = 0.0,
     val latencyMs: Long = 0,
-    val lastTestedAt: Long = 0
+    val lastTestedAt: Long = 0,
+    /** Failed re-tests since this proxy last passed; it leaves the pool after two. */
+    val failures: Int = 0
 ) {
     val displayHost: String
         get() = "$host:$port"
@@ -122,7 +124,7 @@ data class ProxyScanState(
 data class AppSettings(
     val connections: Int = 8,
     val minProxySpeedMbps: Double = ProxyGate.DEFAULT_MBPS,
-    val scanLimit: Int = 600,
+    val scanLimit: Int = ProxyGate.DEFAULT_SCAN_LIMIT,
     val directFallback: Boolean = true,
     val wifiOnly: Boolean = false,
     val themeMode: String = "dark",

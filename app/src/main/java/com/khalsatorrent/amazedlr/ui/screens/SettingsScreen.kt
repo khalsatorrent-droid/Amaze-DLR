@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.khalsatorrent.amazedlr.BuildConfig
 import com.khalsatorrent.amazedlr.core.AppSettings
 import com.khalsatorrent.amazedlr.core.Format
 import com.khalsatorrent.amazedlr.core.Links
@@ -193,7 +194,7 @@ fun SettingsScreen(
                             )
                             Spacer(Modifier.height(3.dp))
                             Text(
-                                text = "Up to ${settings.scanLimit} entries from Proxifly and IPLocate are shuffled and speed-tested in parallel batches of 48. Scanning stops early once enough fast proxies fill the proxy lanes.",
+                                text = "Up to ${settings.scanLimit} entries from Proxifly and IPLocate are checked, 96 at a time. Scanning stops as soon as enough fast proxies fill the proxy lanes, and never takes longer than 45 seconds.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.textSecondary
                             )
@@ -205,17 +206,17 @@ fun SettingsScreen(
                     Slider(
                         value = settings.scanLimit.toFloat(),
                         onValueChange = { raw ->
-                            val value = ((raw / 100f).roundToInt() * 100).coerceIn(100, 1500)
+                            val value = ((raw / 100f).roundToInt() * 100).coerceIn(ProxyGate.MIN_SCAN_LIMIT, ProxyGate.MAX_SCAN_LIMIT)
                             if (value != settings.scanLimit) onSettingsChange(settings.copy(scanLimit = value))
                         },
-                        valueRange = 100f..1500f,
-                        steps = 13,
+                        valueRange = ProxyGate.MIN_SCAN_LIMIT.toFloat()..ProxyGate.MAX_SCAN_LIMIT.toFloat(),
+                        steps = 28,
                         colors = sliderColors(palette)
                     )
-                    ScaleLabels("100", "800", "1,500", palette)
+                    ScaleLabels("100", "1,550", "3,000", palette)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "Deeper scans find more qualifying proxies when the free lists are healthy, at the cost of a longer scan before a download starts.",
+                        text = "This is only an upper limit. Most scans stop well before it; a higher limit helps on days when few free proxies work.",
                         style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.1.sp, lineHeight = 16.sp),
                         color = palette.textTertiary
                     )
@@ -310,7 +311,7 @@ fun SettingsScreen(
                                 color = palette.textPrimary
                             )
                             Text(
-                                text = "Version 1.0.1 · MIT License",
+                                text = "Version ${BuildConfig.VERSION_NAME} · MIT License",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.textSecondary
                             )

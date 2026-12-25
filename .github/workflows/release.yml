@@ -1,0 +1,115 @@
+name: Release
+
+# Publishes a new version with one tap:
+#   Actions tab -> Release -> Run workflow -> choose patch, minor or major -> Run workflow
+#
+# It raises the version, runs the tests, builds a signed APK, and only when all of that
+# worked commits the new version, tags it and publishes the GitHub release. A failed run
+# therefore changes nothing and can simply be started again.
+#
+# Release notes are the "Unreleased" part of CHANGELOG.md plus the optional text below.
+# Signing: needs the secret ANDROID_KEYSTORE_BASE64, see docs/RELEASING.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "patch: 1.1.0 → 1.1.1, minor: 1.1.0 → 1.2.0, major: 1.1.0 → 2.0.0"
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      notes:
+        description: "What's new (optional, added to the release notes)"
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+
+      - name: Prepare the signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::The signing key is missing. Add the repository secret ANDROID_KEYSTORE_BASE64 (see docs/RELEASING.md), then run this again."
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 -di > "$RUNNER_TEMP/release-key"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release-key" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Raise the version
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          version="$(scripts/prepare-release.sh "$BUMP" "$NOTES")"
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            echo "::error::v$version already exists."; exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Test and build the signed APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'amazedlr' }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || 'release' }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD || 'amazedlr' }}
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease
+
+      - name: Check the APK
+        run: |
+          set -euo pipefail
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          apk="AmazeDLR-$VERSION.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$apk"
+          "$tools/apksigner" verify --print-certs "$apk"
+          "$tools/aapt2" dump badging "$apk" | grep -F "versionName='$VERSION'"
+          {
+            scripts/release-notes.sh "$VERSION"
+            echo
+            echo "---"
+            echo "Requires Android 8.0 or newer. SHA-256: \`$(sha256sum "$apk" | cut -d' ' -f1)\`"
+          } > "$RUNNER_TEMP/notes.md"
+
+      - name: Commit and tag the new version
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add version.properties CHANGELOG.md
+          git commit -m "Release v$VERSION"
+          git tag "v$VERSION"
+          git push --atomic origin "HEAD:refs/heads/$BRANCH" "refs/tags/v$VERSION"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "v$VERSION" "AmazeDLR-$VERSION.apk" --title "Amaze DLR v$VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md" --verify-tag
+          echo "Published [v$VERSION]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/v$VERSION)" >> "$GITHUB_STEP_SUMMARY"

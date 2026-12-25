@@ -5,17 +5,19 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
+import java.io.IOException
 import java.util.Locale
-import java.util.Random
+import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Pulls the live Proxifly and IPLocate free-proxy feeds and turns them into a
- * prioritized, de-duplicated candidate queue. We only use protocols OkHttp can
- * tunnel through: HTTP (CONNECT), SOCKS5 and SOCKS4. TLS-to-proxy (`https://`
+ * Pulls the live Proxifly and IPLocate free-proxy feeds. [CandidateQueue] decides
+ * the order they are tried in. We only use protocols the app can tunnel through:
+ * HTTP (CONNECT), SOCKS5 and SOCKS4. TLS-to-proxy (`https://`
  * entries) are skipped because OkHttp does not support HTTPS proxies.
  *
  * - Proxifly: JSON feeds with protocol, host, port, anonymity, score and geo.
@@ -24,33 +26,41 @@ import java.util.Random
  */
 class ProxyListClient(
     private val client: OkHttpClient = NetworkClients.listClient()
-) {
-    suspend fun fetchAll(targetIsHttps: Boolean, seed: Long = System.nanoTime()): List<ProxyCandidate> = coroutineScope {
-        val protocols = listOf("http", "socks5", "socks4")
-        val requests = protocols.flatMap { protocol ->
-            listOf(
-                async(Dispatchers.IO) { fetchSafely { fetchProxifly(protocol) } },
-                async(Dispatchers.IO) { fetchSafely { fetchIpLocate(protocol) } }
+) : ProxyFeeds {
+    /**
+     * Fetches all lists at once and emits each one as it arrives, so one slow list
+     * never holds up a scan. Lists are kept for a few minutes because they only
+     * change every half hour or so.
+     */
+    override fun lists(): Flow<List<ProxyCandidate>> = channelFlow {
+        val outcomes = PROTOCOLS.flatMap { protocol ->
+            listOf<Pair<String, suspend () -> List<ProxyCandidate>>>(
+                "$PROXIFLY_LABEL/$protocol" to { fetchProxifly(protocol) },
+                "$IPLOCATE_LABEL/$protocol" to { fetchIpLocate(protocol) }
             )
-        }
-        val outcomes = requests.awaitAll()
-        if (outcomes.all { it.isFailure }) {
-            throw outcomes.firstNotNullOfOrNull { it.exceptionOrNull() }
-                ?: IllegalStateException("Unable to fetch proxy feeds")
-        }
-        buildCandidates(outcomes.mapNotNull { it.getOrNull() }, targetIsHttps, seed)
+        }.map { (key, fetch) ->
+            async {
+                try {
+                    val list = recentOr(key, fetch)
+                    if (list.isNotEmpty()) send(list)
+                    null
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    e
+                }
+            }
+        }.awaitAll()
+        if (outcomes.all { it != null }) throw IOException(outcomes.first()?.message ?: "Unable to fetch proxy feeds")
     }
 
-    private fun fetchSafely(block: () -> List<ProxyCandidate>): Result<List<ProxyCandidate>> =
-        try {
-            Result.success(block())
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+    private suspend fun recentOr(key: String, fetch: suspend () -> List<ProxyCandidate>): List<ProxyCandidate> {
+        val now = System.nanoTime()
+        recent[key]?.let { if (now - it.fetchedAt < KEEP_NS) return it.list }
+        return fetch().also { if (it.isNotEmpty()) recent[key] = Recent(now, it) }
+    }
 
-    private fun fetchProxifly(protocol: String): List<ProxyCandidate> = fetchFeed(
+    private suspend fun fetchProxifly(protocol: String): List<ProxyCandidate> = fetchFeed(
         urls = listOf(
             "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/$protocol/data.json",
             "https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/$protocol/data.json"
@@ -58,7 +68,7 @@ class ProxyListClient(
         accept = "application/json"
     ) { body -> parseProxiflyFeed(body) }
 
-    private fun fetchIpLocate(protocol: String): List<ProxyCandidate> = fetchFeed(
+    private suspend fun fetchIpLocate(protocol: String): List<ProxyCandidate> = fetchFeed(
         urls = listOf(
             "https://raw.githubusercontent.com/iplocate/free-proxy-list/main/protocols/$protocol.txt",
             "https://cdn.jsdelivr.net/gh/iplocate/free-proxy-list@main/protocols/$protocol.txt"
@@ -66,29 +76,24 @@ class ProxyListClient(
         accept = "text/plain"
     ) { body -> parsePlainFeed(body, protocol) }
 
-    private fun fetchFeed(
+    private suspend fun fetchFeed(
         urls: List<String>,
         accept: String,
         parse: (String) -> List<ProxyCandidate>
     ): List<ProxyCandidate> {
-        var lastError: Exception? = null
+        var lastError: Throwable? = null
         for (url in urls) {
-            try {
-                val request = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", NetworkClients.USER_AGENT)
-                    .header("Accept", accept)
-                    .build()
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) error("HTTP ${response.code}")
-                    val body = response.body?.string() ?: error("Empty proxy feed")
-                    return parse(body)
-                }
-            } catch (e: Exception) {
-                lastError = e
-            }
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", NetworkClients.USER_AGENT)
+                .header("Accept", accept)
+                .build()
+            client.newCall(request).executeCancellable(Dispatchers.IO) { response ->
+                if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+                parse(response.body?.string() ?: throw IOException("Empty proxy feed"))
+            }.onSuccess { return it }.onFailure { lastError = it }
         }
-        throw lastError ?: IllegalStateException("Unable to fetch proxy feed")
+        throw IOException(lastError?.message ?: "Unable to fetch proxy feed", lastError)
     }
 
     /** Parses a Proxifly `data.json` feed. */
@@ -170,35 +175,14 @@ class ProxyListClient(
         }
     }
 
-    fun buildCandidates(
-        lists: List<List<ProxyCandidate>>,
-        targetIsHttps: Boolean,
-        seed: Long = System.nanoTime()
-    ): List<ProxyCandidate> {
-        val seen = HashSet<String>()
-        val all = ArrayList<ProxyCandidate>()
-        for (list in lists) {
-            for (candidate in list) {
-                val key = "${candidate.host}:${candidate.port}"
-                if (seen.add(key)) all.add(candidate)
-            }
-        }
-        val random = Random(seed)
-        val socks5 = all.filter { it.protocol == "socks5" }.shuffled(random)
-        val httpElite = all.filter { it.protocol == "http" && it.anonymity == "elite" }.shuffled(random)
-        val httpOther = all.filter { it.protocol == "http" && it.anonymity != "elite" }.shuffled(random)
-        val socks4 = all.filter { it.protocol == "socks4" }.shuffled(random)
-        val ordered = if (targetIsHttps) {
-            listOf(socks5, httpElite, httpOther, socks4)
-        } else {
-            listOf(httpElite, httpOther, socks5, socks4)
-        }
-        return ordered.flatten()
-    }
-
     companion object {
         const val PROXIFLY_LABEL = "Proxifly"
         const val IPLOCATE_LABEL = "IPLocate"
-        const val SOURCE_LABEL = "Proxifly + IPLocate free-proxy-lists"
+        private val PROTOCOLS = listOf("http", "socks5", "socks4")
+        private const val KEEP_NS = 10L * 60L * 1_000_000_000L
+
+        private class Recent(val fetchedAt: Long, val list: List<ProxyCandidate>)
+
+        private val recent = ConcurrentHashMap<String, Recent>()
     }
 }
