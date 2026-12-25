@@ -174,21 +174,21 @@ fun ProxiesScreen(
                     InfoRow(
                         icon = Icons.Rounded.CloudQueue,
                         title = "1 · Live Proxifly + IPLocate feeds",
-                        subtitle = "Proxifly contributes HTTP, SOCKS5 and SOCKS4 entries with anonymity ratings; IPLocate adds a larger HTTP, SOCKS5 and SOCKS4 pool refreshed every 30 minutes. Each scan tries every kind of proxy and quickly shifts towards the lists that are working best right now.",
+                        subtitle = "Proxifly contributes HTTP, HTTPS, SOCKS5 and SOCKS4 entries with anonymity ratings; IPLocate adds a larger HTTP, SOCKS5 and SOCKS4 pool refreshed every 30 minutes. Each scan tries every kind of proxy and quickly shifts towards the lists that are working best right now.",
                         tint = palette.accentMint
                     )
                     Spacer(Modifier.height(13.dp))
                     InfoRow(
                         icon = Icons.Rounded.Bolt,
                         title = "2 · Real Range speed test",
-                        subtitle = "First a one-byte check weeds out dead proxies, 96 at a time. The ones that answer must then return the exact byte range and sustain at least ${Format.formatMbps(gate)} over a 256 KiB test against the file you are downloading.",
+                        subtitle = "The app knocks at 100 addresses at a time. Those that answer must then deliver a real part of your file at ${Format.formatMbps(gate)} or more. Test and download are one, so nothing is wasted.",
                         tint = palette.accentCyan
                     )
                     Spacer(Modifier.height(13.dp))
                     InfoRow(
                         icon = Icons.Rounded.Shield,
                         title = "3 · Freshness and diversity",
-                        subtitle = "Proxies that worked in the last 24 hours are re-tested first, never trusted blindly. Lanes are spread across different /16 subnets so one flaky host cannot take down several lanes at once.",
+                        subtitle = "Proxies are remembered for a day with the speed they really delivered, and tried first. Slow ones make room for faster ones during a download. Lanes are spread across different /16 subnets so one flaky host cannot take down several lanes at once.",
                         tint = palette.accentViolet
                     )
                     Spacer(Modifier.height(13.dp))
@@ -243,7 +243,7 @@ private fun ScannerHeroCard(
     } else if (foundCount > 0) {
         "$foundCount validated prox${if (foundCount == 1) "y" else "ies"} ready. Each one clears the ${Format.formatMbps(gate)} gate and is re-tested before a download uses it."
     } else {
-        "Pull free proxies from Proxifly and IPLocate and keep only the ones that sustain ${Format.formatMbps(gate)} against a real file with a 256 KiB Range request."
+        "Pull free proxies from Proxifly and IPLocate and keep only the ones that sustain ${Format.formatMbps(gate)} on a real file."
     }
     val shape = RoundedCornerShape(28.dp)
 

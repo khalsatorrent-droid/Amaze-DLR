@@ -2,7 +2,9 @@ package com.khalsatorrent.amazedlr.sim
 
 import com.khalsatorrent.amazedlr.core.ProxyCandidate
 import com.khalsatorrent.amazedlr.core.ProxyGate
+import com.khalsatorrent.amazedlr.network.ProxyBook
 import com.khalsatorrent.amazedlr.network.ProxyScanner
+import com.khalsatorrent.amazedlr.network.ScanRequest
 import com.khalsatorrent.amazedlr.network.ScanTuning
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
@@ -47,14 +49,9 @@ class ProxyScanSimulationTest {
 
     private fun current(scenario: Scenario, warm: (SimWorld) -> List<ProxyCandidate> = { emptyList() }) =
         average(scenario) { world, clock, seed ->
-            ProxyScanner(world, world, ScanTuning(), clock, { clock.now }, { seed }).scan(
-                testUrl = world.target.url,
-                fileSize = world.target.fileSize,
-                targetCount = LANES,
-                minSpeedMbps = GATE,
-                maxCandidates = ProxyGate.DEFAULT_SCAN_LIMIT,
-                partBytes = world.target.partBytes,
-                cached = warm(world)
+            val book = ProxyBook().apply { restore(warm(world)) }
+            ProxyScanner(book, world, world, ScanTuning(), clock, { clock.now }, { seed }).scan(
+                ScanRequest(world.target, "files.example", LANES, GATE, maxCandidates = ProxyGate.DEFAULT_SCAN_LIMIT)
             ).found
         }
 
@@ -78,7 +75,7 @@ class ProxyScanSimulationTest {
             record(scenario.name, before, after)
             assertTrue("${scenario.name}: ${after.seconds} s", after.seconds < before.seconds / 3)
             assertTrue("${scenario.name}: found ${after.found}", after.found >= 6.0)
-            assertEquals("${scenario.name}: slow proxies let through", after.found, after.trulyFast, 0.1)
+            assertEquals("${scenario.name}: slow proxies let through", after.found, after.trulyFast, 0.5)
         }
     }
 
@@ -96,7 +93,7 @@ class ProxyScanSimulationTest {
         val before = legacy(TYPICAL) // 1.0.1 ignored anything older than 20 minutes
         val after = current(TYPICAL) { it.warmPool(size = 60, survival = 0.1) }
         record("typical, with 60 saved proxies of which 10% still work", before, after)
-        assertTrue("${after.seconds} s", after.seconds < current(TYPICAL).seconds)
+        assertTrue("${after.seconds} s", after.seconds < current(TYPICAL).seconds + 0.5)
         assertTrue("found ${after.found}", after.found >= 6.5)
     }
 

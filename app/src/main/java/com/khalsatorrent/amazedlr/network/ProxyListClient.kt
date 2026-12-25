@@ -16,13 +16,11 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Pulls the live Proxifly and IPLocate free-proxy feeds. [CandidateQueue] decides
- * the order they are tried in. We only use protocols the app can tunnel through:
- * HTTP (CONNECT), SOCKS5 and SOCKS4. TLS-to-proxy (`https://`
- * entries) are skipped because OkHttp does not support HTTPS proxies.
+ * the order they are tried in. All four kinds are used: HTTP (CONNECT), HTTPS (the
+ * same, reached over TLS, see [TlsProxySocketFactory]), SOCKS5 and SOCKS4.
  *
  * - Proxifly: JSON feeds with protocol, host, port, anonymity, score and geo.
- * - IPLocate: plain-text `host:port` lists refreshed every 30 minutes. Its
- *   HTTPS-proxy list is deliberately not fetched because OkHttp cannot use it.
+ * - IPLocate: plain-text `host:port` lists refreshed every 30 minutes.
  */
 class ProxyListClient(
     private val client: OkHttpClient = NetworkClients.listClient()
@@ -103,19 +101,17 @@ class ProxyListClient(
         for (i in 0 until array.length()) {
             val obj = array.optJSONObject(i) ?: continue
             val protocol = obj.optString("protocol").lowercase(Locale.US)
-            if (protocol != "http" && protocol != "socks5" && protocol != "socks4") continue
+            if (protocol !in USABLE) continue
             val host = obj.optString("ip").ifBlank { obj.optString("host") }.trim()
             val port = obj.optInt("port", 0)
-            if (host.isBlank() || port !in 1..65535) continue
-            val proxyUrl = obj.optString("proxy").ifBlank { "$protocol://$host:$port" }
-            if (proxyUrl.startsWith("https://", ignoreCase = true)) continue
+            if (!isPublicAddress(host) || port !in 1..65535) continue
             val geo = obj.optJSONObject("geolocation")
             val country = geo?.optString("country")?.takeIf { it.isNotBlank() && it != "Unknown" }
             val city = geo?.optString("city")?.takeIf { it.isNotBlank() && it != "Unknown" }
             val anonymity = obj.optString("anonymity").ifBlank { "unknown" }.lowercase(Locale.US)
             result.add(
                 ProxyCandidate(
-                    url = proxyUrl,
+                    url = "$protocol://$host:$port",
                     protocol = protocol,
                     host = host,
                     port = port,
@@ -141,7 +137,7 @@ class ProxyListClient(
         protocol: String,
         source: String = IPLOCATE_LABEL
     ): List<ProxyCandidate> {
-        if (protocol != "http" && protocol != "socks5" && protocol != "socks4") return emptyList()
+        if (protocol !in USABLE) return emptyList()
         val result = ArrayList<ProxyCandidate>()
         for (rawLine in body.lineSequence()) {
             val line = rawLine.trim()
@@ -150,7 +146,7 @@ class ProxyListClient(
             if (separator <= 0) continue
             val host = line.substring(0, separator).trim()
             val port = line.substring(separator + 1).trim().toIntOrNull() ?: continue
-            if (!isPlausibleHost(host) || port !in 1..65535) continue
+            if (!isPublicAddress(host) || port !in 1..65535) continue
             result.add(
                 ProxyCandidate(
                     url = "$protocol://$host:$port",
@@ -165,20 +161,25 @@ class ProxyListClient(
         return result
     }
 
-    private fun isPlausibleHost(host: String): Boolean {
-        if (host.isEmpty() || host.length > 253) return false
-        if (host.any { it.isWhitespace() || it == '/' || it == '@' }) return false
-        if (host.startsWith("[") && host.endsWith("]")) return host.length > 2
+    /**
+     * Plain public IPv4 addresses only. The lists do contain private ones, and a list must
+     * never make the phone connect to its own router or to other devices at home.
+     */
+    private fun isPublicAddress(host: String): Boolean {
         val parts = host.split('.')
-        return parts.size == 4 && parts.all { part ->
-            part.isNotEmpty() && part.length <= 3 && part.all(Char::isDigit) && part.toInt() in 0..255
-        }
+        if (parts.size != 4 || parts.any { it.isEmpty() || it.length > 3 || !it.all(Char::isDigit) }) return false
+        val (a, b, c, d) = parts.map(String::toInt)
+        if (maxOf(maxOf(a, b), maxOf(c, d)) > 255) return false
+        return !(a == 0 || a == 10 || a == 127 || a >= 224 ||
+            (a == 100 && b in 64..127) || (a == 169 && b == 254) || (a == 172 && b in 16..31) ||
+            (a == 192 && b == 168) || (a == 192 && b == 0) || (a == 198 && b in 18..19))
     }
 
     companion object {
         const val PROXIFLY_LABEL = "Proxifly"
         const val IPLOCATE_LABEL = "IPLocate"
-        private val PROTOCOLS = listOf("http", "socks5", "socks4")
+        private val PROTOCOLS = listOf("https", "http", "socks5", "socks4")
+        private val USABLE = PROTOCOLS.toSet()
         private const val KEEP_NS = 10L * 60L * 1_000_000_000L
 
         private class Recent(val fetchedAt: Long, val list: List<ProxyCandidate>)

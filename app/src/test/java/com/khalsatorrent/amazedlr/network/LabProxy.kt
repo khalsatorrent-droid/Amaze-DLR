@@ -12,13 +12,17 @@ import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 import kotlin.concurrent.thread
 
 /** A small proxy server for tests, well behaved or not. */
 class LabProxy(
     private val protocol: String,
     private val behavior: Behavior = Behavior.GOOD,
-    private val address: String = "127.0.0.1"
+    private val address: String = "127.0.0.1",
+    /** Needed for the "https" kind, which is reached over TLS. */
+    private val tls: SSLSocketFactory? = null
 ) : Closeable {
     enum class Behavior {
         GOOD, STALLS, SLOW, LOGIN_PAGE, ALTERS_CONTENT,
@@ -58,7 +62,10 @@ class LabProxy(
         sockets.forEach { runCatching { it.close() } }
     }
 
-    private fun serve(client: Socket) {
+    private fun serve(plain: Socket) {
+        val client = if (protocol != "https") plain else {
+            (tls!!.createSocket(plain, null, plain.port, true) as SSLSocket).apply { useClientMode = false; startHandshake() }
+        }
         client.tcpNoDelay = true
         val input = DataInputStream(client.getInputStream())
         val output = client.getOutputStream()

@@ -38,6 +38,7 @@ class PartBoard(
     private val fresh = ArrayDeque<Int>()
     private val left = HashMap<Int, Long>()
     private val active = LinkedHashSet<Piece>()
+    private var missingBytes = 0L
 
     init {
         val done = completed.toHashSet()
@@ -45,6 +46,7 @@ class PartBoard(
             if (chunk in done) continue
             fresh.add(chunk)
             left[chunk] = endOf(chunk) - startOf(chunk)
+            missingBytes += endOf(chunk) - startOf(chunk)
         }
     }
 
@@ -54,10 +56,23 @@ class PartBoard(
     private fun endOf(chunk: Int) = min(totalBytes, startOf(chunk) + chunkSize)
 
     fun next(lane: Int, now: Long): Piece? = synchronized(lock) {
-        val gap = returned.removeFirstOrNull()
-        if (gap != null) return activate(lane, gap.chunk, gap.from, gap.end, now)
+        val gap = nextGap() ?: return null
+        activate(lane, gap.chunk, gap.from, gap.end, now)
+    }
+
+    /** A small piece to try a new proxy on, or null when so little is left that this would delay the end. */
+    fun sample(bytes: Long, now: Long): Piece? = synchronized(lock) {
+        if (missingBytes < bytes * SAMPLES_LEFT) return null
+        val gap = nextGap() ?: return null
+        val end = min(gap.end, gap.from + bytes)
+        if (end < gap.end) returned.addFirst(Missing(gap.chunk, end, gap.end))
+        activate(SAMPLE_LANE, gap.chunk, gap.from, end, now)
+    }
+
+    private fun nextGap(): Missing? {
+        returned.removeFirstOrNull()?.let { return it }
         val chunk = fresh.removeFirstOrNull() ?: return null
-        activate(lane, chunk, startOf(chunk), endOf(chunk), now)
+        return Missing(chunk, startOf(chunk), endOf(chunk))
     }
 
     /**
@@ -111,6 +126,7 @@ class PartBoard(
                 piece.closed = true
                 active.remove(piece)
             }
+            missingBytes -= counted
             val remaining = left.getValue(piece.chunk) - counted
             if (remaining <= 0L) {
                 left.remove(piece.chunk)
@@ -142,6 +158,10 @@ class PartBoard(
 
     companion object {
         const val MIN_SPLIT = 256L * 1024L
+
+        /** Lane number of pieces that belong to a speed test. */
+        const val SAMPLE_LANE = -1
+        private const val SAMPLES_LEFT = 24
         private const val STALLED_MS = 3_000L
         private const val WORTH_HELPING_MS = 2_000.0
 

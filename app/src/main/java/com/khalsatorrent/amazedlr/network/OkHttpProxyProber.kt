@@ -2,6 +2,7 @@ package com.khalsatorrent.amazedlr.network
 
 import com.khalsatorrent.amazedlr.core.Format
 import com.khalsatorrent.amazedlr.core.ProxyCandidate
+import com.khalsatorrent.amazedlr.core.SpeedMeter
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -28,6 +29,9 @@ class OkHttpProxyProber(
     private var referenceLoaded = false
     private var reference: ByteArray? = null
 
+    override suspend fun knock(candidate: ProxyCandidate): Boolean =
+        Knocker.knock(candidate.host, candidate.port, KNOCK_MS)
+
     override suspend fun check(candidate: ProxyCandidate, target: ProbeTarget): ProxyCheck {
         val started = System.nanoTime()
         val problem = request(candidate, target, lastByte = 0L) { response ->
@@ -47,7 +51,7 @@ class OkHttpProxyProber(
         // An http:// response is not protected in transit, so compare it with the real bytes.
         val expected = if (target.isHttps) null else referenceDigest(target)
         var result: ProxyMeasure = ProxyMeasure.Rejected("No response")
-        val asked = System.nanoTime()
+        val asked = nowMs()
         val limitMs = FIRST_BYTE_ALLOWANCE_MS + (target.testBytes * 8.0 / 1000.0 / gateMbps * 1.15).toLong()
         val problem = request(candidate, target, lastByte = target.testBytes - 1L, limitMs = limitMs) { response ->
             response.problemWith(target) ?: run {
@@ -55,30 +59,17 @@ class OkHttpProxyProber(
                 result = body.byteStream().use { input ->
                     val digest = expected?.let { MessageDigest.getInstance("SHA-256") }
                     val buffer = ByteArray(16 * 1024)
-                    var total = 0L
-                    var firstRead = 0
-                    var firstAt = asked
-                    while (total < target.testBytes) {
-                        val read = input.read(buffer, 0, min(buffer.size.toLong(), target.testBytes - total).toInt())
+                    val meter = SpeedMeter(target.testBytes, asked)
+                    while (meter.bytes < target.testBytes) {
+                        val read = input.read(buffer, 0, min(buffer.size.toLong(), target.testBytes - meter.bytes).toInt())
                         if (read == -1) break
                         digest?.update(buffer, 0, read)
-                        total += read
-                        val now = System.nanoTime()
-                        if (firstRead == 0) {
-                            firstRead = read
-                            firstAt = now
-                        } else if (hopeless(total - firstRead, now - firstAt, gateMbps)) {
-                            return@run "Too slow"
-                        }
+                        meter.add(read, nowMs())
+                        if (meter.runningMs > HOPELESS_AFTER_MS && meter.mbps() < gateMbps / 3) return@run "Too slow"
                     }
-                    if (total < target.testBytes) return@run "Short body"
+                    if (meter.bytes < target.testBytes) return@run "Short body"
                     if (digest != null && !digest.digest().contentEquals(expected)) return@run "Altered content"
-                    val transferNs = (System.nanoTime() - firstAt).coerceAtLeast(1_000_000L)
-                    // Bytes that arrived with the first read were already on their way: do not count them.
-                    ProxyMeasure.Measured(
-                        rateMbps = (total - firstRead) * 8.0 * 1000.0 / transferNs,
-                        firstByteMs = (firstAt - asked) / 1_000_000L
-                    )
+                    ProxyMeasure.Measured(rateMbps = meter.mbps(), firstByteMs = meter.firstByteMs)
                 }
                 null
             }
@@ -86,9 +77,7 @@ class OkHttpProxyProber(
         return if (problem == null) result else ProxyMeasure.Rejected(problem)
     }
 
-    /** After a second of data, a rate under half the gate will not recover. */
-    private fun hopeless(bytes: Long, elapsedNs: Long, gateMbps: Double): Boolean =
-        elapsedNs > 1_000_000_000L && bytes * 8.0 * 1000.0 / elapsedNs < gateMbps / 2
+    private fun nowMs() = System.nanoTime() / 1_000_000L
 
     private fun Response.problemWith(target: ProbeTarget): String? {
         if (code != 206) return "HTTP $code"
@@ -144,6 +133,10 @@ class OkHttpProxyProber(
 
     private companion object {
         const val MAX_THREADS = 128
-        const val FIRST_BYTE_ALLOWANCE_MS = 2_000L
+        const val FIRST_BYTE_ALLOWANCE_MS = 3_000L
+        const val KNOCK_MS = 2_000L
+
+        /** A new connection gets this long to pick up speed. */
+        const val HOPELESS_AFTER_MS = 2_000L
     }
 }

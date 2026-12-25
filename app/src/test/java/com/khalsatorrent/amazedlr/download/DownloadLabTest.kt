@@ -4,7 +4,9 @@ import com.khalsatorrent.amazedlr.core.ProxyCandidate
 import com.khalsatorrent.amazedlr.network.LabProxy
 import com.khalsatorrent.amazedlr.network.LabProxy.Behavior
 import com.khalsatorrent.amazedlr.network.ProxyFeeds
+import com.khalsatorrent.amazedlr.network.ProxyBook
 import com.khalsatorrent.amazedlr.network.ProxyScanner
+import com.khalsatorrent.amazedlr.network.ScanRequest
 import com.khalsatorrent.amazedlr.network.ScanTuning
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
@@ -66,10 +68,14 @@ class DownloadLabTest {
         val retired = ArrayList<String>()
         val served = ConcurrentHashMap.newKeySet<String>()
         val control = DownloadControl()
-        val finder = ProxyFinder(4, { request ->
-            ProxyScanner(feeds, tuning = ScanTuning(checkers = 24)).scan(
-                url, file.size.toLong(), request.count, maxOf(1.0, request.minSpeedMbps), 600, chunk,
-                skip = request.skip, onFound = request.onFound
+        val book = ProxyBook()
+        val finder = ProxyFinder(4, book, { request ->
+            ProxyScanner(book, feeds, tuning = ScanTuning(checkers = 24)).scan(
+                ScanRequest(
+                    ProxyScanner.target(url, file.size.toLong(), chunk), "localhost", request.count, 1.0,
+                    request.minSpeedMbps, 600, request.skip
+                ),
+                onFound = request.onFound
             )
         }, { _, reason, _ -> synchronized(retired) { retired += reason } })
         val board = PartBoard(file.size.toLong(), chunk, 10, emptyList())

@@ -64,6 +64,21 @@ class CandidateQueueTest {
     }
 
     @Test
+    fun webServerPortsComeLast() {
+        val queue = CandidateQueue(seed = 6L)
+        queue.offer((0 until 1000).map { candidate("10.${it / 250}.${it % 250}.1", port = 80, protocol = "http") })
+        queue.offer((0 until 1000).map { candidate("20.${it / 250}.${it % 250}.1", port = 3128, protocol = "http") })
+        assertTrue(queue.drain(100).count { it.port == 3128 } > 65)
+    }
+
+    @Test
+    fun restingProxiesAreSkipped() {
+        val queue = CandidateQueue(seed = 6L) { it.host == "1.1.1.1" }
+        queue.offer(listOf(candidate("1.1.1.1"), candidate("2.2.2.2")))
+        assertEquals(listOf("2.2.2.2"), queue.drain().map { it.host })
+    }
+
+    @Test
     fun excludedAddressesAreNotOfferedAgain() {
         val queue = CandidateQueue(seed = 3L)
         queue.exclude(candidate("1.1.1.1"))

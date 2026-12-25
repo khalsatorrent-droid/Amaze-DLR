@@ -35,6 +35,9 @@ sealed interface ProxyMeasure {
  * calling coroutine is cancelled.
  */
 interface ProxyProber {
+    /** Cheapest: does anything answer at this address? Sends nothing. */
+    suspend fun knock(candidate: ProxyCandidate): Boolean
+
     /** Cheap: connect through the proxy and fetch one byte of the file. */
     suspend fun check(candidate: ProxyCandidate, target: ProbeTarget): ProxyCheck
 

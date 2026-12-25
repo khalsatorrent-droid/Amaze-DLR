@@ -1,11 +1,14 @@
 package com.khalsatorrent.amazedlr.sim
 
 import com.khalsatorrent.amazedlr.core.ProxyCandidate
+import com.khalsatorrent.amazedlr.core.SpeedMeter
+import com.khalsatorrent.amazedlr.network.HttpStatusException
 import com.khalsatorrent.amazedlr.network.ProbeTarget
 import com.khalsatorrent.amazedlr.network.ProxyCheck
 import com.khalsatorrent.amazedlr.network.ProxyFeeds
 import com.khalsatorrent.amazedlr.network.ProxyMeasure
 import com.khalsatorrent.amazedlr.network.ProxyProber
+import com.khalsatorrent.amazedlr.network.ProxyScanner
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
@@ -34,7 +37,14 @@ data class Scenario(
     val trouble: Trouble = Trouble(),
     /** What the file server allows per direct connection, and in total for one address. */
     val directPerConnection: Double = 6.0,
-    val directTotal: Double = 100.0
+    val directTotal: Double = 100.0,
+    /** Many servers are fast for a few seconds and slow down then: [directTotal] from that moment on. */
+    val burstSeconds: Double = 1e9,
+    val directTotalAfterBurst: Double = 100.0,
+    /** The link only works from the address that asked for it. */
+    val addressBound: Boolean = false,
+    /** Busy proxies take their time to open a connection: typical extra wait in milliseconds. */
+    val startupMs: Double = 1_100.0
 )
 
 /** What goes wrong with proxies that passed the speed test. Averages over the population. */
@@ -65,6 +75,13 @@ class SimWorld(private val scenario: Scenario, seed: Long, private val clock: Vi
         var firstUsed = -1L
         var idleSince = 0L
         var carried = 0.0
+
+        /** Extra time this proxy needs to open a connection. */
+        var startup = 0.0
+
+        /** True while a connection is open; bytes that may be on their way at once (TCP slow start). */
+        var connected = false
+        var window = FIRST_WINDOW
     }
 
     private val random = Random(seed)
@@ -86,7 +103,7 @@ class SimWorld(private val scenario: Scenario, seed: Long, private val clock: Vi
         addProtocol("socks4", proxifly = 685, ipLocate = 65, overlap = 41, elite = 0.0)
     }
 
-    val target = ProbeTarget("https://files.example/100MB.bin", 104_857_600L, 262_144L, 1_638_400L)
+    val target = ProbeTarget("https://files.example/100MB.bin", 104_857_600L, ProxyScanner.TEST_BYTES, 1_638_400L)
 
     private fun logNormal(median: Double, sigma: Double) = median * exp(sigma * random.nextGaussian())
 
@@ -127,6 +144,7 @@ class SimWorld(private val scenario: Scenario, seed: Long, private val clock: Vi
             rate = logNormal(scenario.medianMbps, 0.9)
         ).also { made ->
             if (made.kind != Kind.WORKS) return@also
+            made.startup = logNormal(scenario.startupMs, 1.0)
             val trouble = scenario.trouble
             if (random.nextDouble() < trouble.cuts) made.cutAfter = logNormal(trouble.cutAfterBytes, 0.8)
             if (random.nextDouble() < trouble.throttles) made.burst = 300_000.0 + random.nextInt(600_000)
@@ -188,7 +206,7 @@ class SimWorld(private val scenario: Scenario, seed: Long, private val clock: Vi
             "socks5" -> 2 * host.toProxy + host.toOrigin + host.queue // greeting, then connect
             else -> round
         }
-        return (tunnel + round /* TLS 1.3 */).toLong()
+        return (tunnel + round /* TLS 1.3 */ + host.startup).toLong()
     }
 
     /** Opens a connection. Returns true when it is ready for requests. */
@@ -216,6 +234,8 @@ class SimWorld(private val scenario: Scenario, seed: Long, private val clock: Vi
             }
             else -> {
                 delay(setupMs(candidate, host))
+                host.connected = true
+                host.window = FIRST_WINDOW
                 true
             }
         }
@@ -227,11 +247,14 @@ class SimWorld(private val scenario: Scenario, seed: Long, private val clock: Vi
     private class Pipe(val limit: Double?)
 
     private val flows = LinkedHashSet<Pipe>()
+    private var directSince = -1L
 
     /** Max-min fair share of the phone's link for [flow]. */
     private fun share(flow: Pipe): Double {
         val directs = flows.count { it.limit == null }
-        val direct = min(scenario.directPerConnection, scenario.directTotal / directs.coerceAtLeast(1))
+        val throttled = directSince >= 0 && clock.now - directSince > scenario.burstSeconds * 1000
+        val total = if (throttled) scenario.directTotalAfterBurst else scenario.directTotal
+        val direct = min(scenario.directPerConnection, total / directs.coerceAtLeast(1))
         val limits = flows.map { it.limit ?: direct }.sorted()
         var capacity = scenario.linkMbps
         var level = 0.0
@@ -248,17 +271,22 @@ class SimWorld(private val scenario: Scenario, seed: Long, private val clock: Vi
     private suspend fun transfer(host: Host?, count: Long, moved: (Int) -> Boolean = { true }): Long {
         val flow = Pipe(host?.let { if (it.carried > it.burst) it.rate * 0.08 else it.rate })
         flows.add(flow)
+        if (host == null && directSince < 0) directSince = clock.now
         try {
             var done = 0L
             while (done < count) {
-                val rate = share(flow)
+                val ramp = if (host == null) Double.MAX_VALUE else host.window * 8 / 1000.0 / host.toProxy
+                val rate = min(share(flow), ramp)
                 val room = count - done
                 val step = min(room * 8 / 1000.0 / rate, 50.0).coerceAtLeast(1.0).toLong()
                 delay(step)
                 val now = min(room, (rate * step * 125).toLong().coerceAtLeast(1L))
                 done += now
                 bytes += now
-                if (host != null) host.carried += now
+                if (host != null) {
+                    host.carried += now
+                    host.window += now // doubles about once per round trip
+                }
                 if (!moved(now.toInt())) break
             }
             return done
@@ -287,8 +315,20 @@ class SimWorld(private val scenario: Scenario, seed: Long, private val clock: Vi
         // A connection left idle for a while has usually been closed by the proxy.
         if (host.idleSince > 0 && clock.now - host.idleSince > 6_000L) {
             host.idleSince = clock.now
+            host.connected = false
             delay(host.toProxy.toLong())
             throw IOException("unexpected end of stream")
+        }
+        if (!host.connected) {
+            val setup = setupMs(proxy, host)
+            delay(min(setup, readTimeout))
+            if (setup > readTimeout) throw IOException("read timed out")
+            host.connected = true
+            host.window = FIRST_WINDOW
+        }
+        if (scenario.addressBound) {
+            delay(firstByte(host))
+            throw HttpStatusException(403)
         }
         delay(firstByte(host))
         var left = if (host.cutAfter == Double.MAX_VALUE) Long.MAX_VALUE else (host.cutAfter * (0.5 + random.nextDouble())).toLong()
@@ -301,10 +341,21 @@ class SimWorld(private val scenario: Scenario, seed: Long, private val clock: Vi
             moved(n) && !broken
         }
         host.idleSince = clock.now
+        if (received < count) host.connected = false
         if (broken) {
             if (random.nextDouble() < scenario.trouble.hangs) delay(readTimeout)
             throw IOException("connection closed")
         }
+    }
+
+    override suspend fun knock(candidate: ProxyCandidate): Boolean {
+        val host = hostOf(candidate)
+        if (host.kind == Kind.SILENT || host.toProxy > 2_000) {
+            delay(2_000L)
+            return false
+        }
+        delay(host.toProxy.toLong())
+        return host.kind != Kind.REFUSED
     }
 
     override suspend fun check(candidate: ProxyCandidate, target: ProbeTarget): ProxyCheck = connection {
@@ -312,20 +363,22 @@ class SimWorld(private val scenario: Scenario, seed: Long, private val clock: Vi
         val ready = kotlinx.coroutines.withTimeoutOrNull(CHECK_TIMEOUT) {
             openTunnel(candidate, CHECK_CONNECT, CHECK_READ) && true.also { delay(firstByte(hostOf(candidate))) }
         }
-        if (ready == true) ProxyCheck.Usable(clock.now - started) else ProxyCheck.Rejected("no")
+        when {
+            ready != true -> ProxyCheck.Rejected("no")
+            scenario.addressBound -> ProxyCheck.Rejected("HTTP 403")
+            else -> ProxyCheck.Usable(clock.now - started)
+        }
     }
 
     override suspend fun measure(candidate: ProxyCandidate, target: ProbeTarget, gateMbps: Double): ProxyMeasure = connection {
         val host = hostOf(candidate)
-        val limit = 2_000L + (target.testBytes * 8 / 1e6 / gateMbps * 1150).toLong()
+        val limit = 3_000L + (target.testBytes * 8 / 1e6 / gateMbps * 1150).toLong()
         kotlinx.coroutines.withTimeoutOrNull(limit) {
-            val asked = clock.now
+            val meter = SpeedMeter(target.testBytes, clock.now)
             delay(firstByte(host))
-            val first = clock.now
-            transfer(host, target.testBytes)
+            transfer(host, target.testBytes) { count -> meter.add(count, clock.now); true }
             host.idleSince = clock.now
-            val seconds = (clock.now - first).coerceAtLeast(1L) / 1000.0
-            ProxyMeasure.Measured(target.testBytes * 8 / 1e6 / seconds, first - asked)
+            ProxyMeasure.Measured(meter.mbps(), meter.firstByteMs)
         } ?: ProxyMeasure.Rejected("too slow")
     }
 
@@ -345,9 +398,10 @@ class SimWorld(private val scenario: Scenario, seed: Long, private val clock: Vi
     }
 
     companion object {
-        var CHECK_CONNECT = 2_000L
-        var CHECK_READ = 3_500L
-        var CHECK_TIMEOUT = 5_000L
+        private const val FIRST_WINDOW = 14_600.0
+        var CHECK_CONNECT = 4_000L
+        var CHECK_READ = 6_000L
+        var CHECK_TIMEOUT = 10_000L
     }
 }
 

@@ -33,10 +33,10 @@ class DownloadSimulationTest {
 
     @Test
     fun replacingFailedProxiesKeepsTheLanesBusy() {
-        for (scenario in listOf(BAD_LIMITED, BAD_PER_CONNECTION, FEW_BAD_LIMITED, GOOD_LIMITED)) {
+        for (scenario in listOf(BAD_LIMITED, BAD_PER_CONNECTION, FEW_BAD_LIMITED, GOOD_LIMITED, THROTTLES_LATER)) {
             val (before, after) = compare(scenario)
             assertTrue("${scenario.name}: ${before[0]} s -> ${after[0]} s", after[0] < before[0] * 0.8)
-            assertTrue("${scenario.name}: lanes on proxies ${after[1]}", after[1] > 0.6)
+            assertTrue("${scenario.name}: lanes on proxies ${after[1]}", after[1] > before[1])
         }
     }
 
@@ -59,6 +59,9 @@ class DownloadSimulationTest {
         private val BAD_LIMITED = LIMITED.copy(name = "bad proxies, server limits each address to 4 Mbps", trouble = BAD)
         private val FEW_BAD_LIMITED = BAD_LIMITED.copy(name = "the same, with few working proxies", proxifly = 0.002, ipLocate = 0.012, both = 0.03)
         private val GOOD_LIMITED = LIMITED.copy(name = "better proxies, server limits each address to 4 Mbps", trouble = GOOD)
+        private val THROTTLES_LATER = BASE.copy(
+            name = "better proxies, server fast for 10 s and limited then", trouble = GOOD, burstSeconds = 10.0, directTotalAfterBurst = 4.0
+        )
         private val BAD_PER_CONNECTION = BASE.copy(name = "bad proxies, 1 Mbps per connection", trouble = BAD, directPerConnection = 1.0)
         private val BAD_UNLIMITED = BASE.copy(name = "bad proxies, server without limits", trouble = BAD)
         private val GOOD_SLOW_PHONE = BASE.copy(name = "better proxies, phone on 10 Mbps", trouble = GOOD, linkMbps = 10.0)
