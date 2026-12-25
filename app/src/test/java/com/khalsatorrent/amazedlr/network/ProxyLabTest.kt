@@ -1,8 +1,6 @@
 package com.khalsatorrent.amazedlr.network
 
-import com.khalsatorrent.amazedlr.core.ProxyCandidate
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -17,6 +15,7 @@ import okhttp3.tls.HeldCertificate
 import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -50,11 +49,11 @@ class ProxyLabTest {
         server.start()
         cleanup += AutoCloseable { server.shutdown() }
         val scheme = if (https) "https" else "http"
-        return ProbeTarget("$scheme://localhost:${server.port}/file.bin", file.size.toLong(), 262_144L, 262_144L)
+        return ProbeTarget("$scheme://localhost:${server.port}/file.bin", file.size.toLong(), 524_288L, 524_288L)
     }
 
     private fun proxy(protocol: String, behavior: LabProxy.Behavior = LabProxy.Behavior.GOOD, address: String = "127.0.0.1") =
-        LabProxy(protocol, behavior, address).also { cleanup += it }
+        LabProxy(protocol, behavior, address, serverTls.sslSocketFactory()).also { cleanup += it }
 
     private fun OkHttpClient.trusting(): OkHttpClient =
         newBuilder().sslSocketFactory(tlsFactory, clientTls.trustManager).build()
@@ -68,7 +67,7 @@ class ProxyLabTest {
     fun everyProtocolWorks_andTheSpeedTestReusesTheCheckedConnection() = runBlocking {
         for (https in listOf(true, false)) {
             val target = origin(https)
-            for (protocol in listOf("http", "socks5", "socks4")) {
+            for (protocol in if (https) listOf("http", "https", "socks5", "socks4") else listOf("http", "socks5", "socks4")) {
                 val label = "$protocol, https=$https"
                 val proxy = proxy(protocol)
                 val prober = prober()
@@ -123,45 +122,68 @@ class ProxyLabTest {
         assertTrue((System.nanoTime() - started) / 1e9 < 2.5)
     }
 
+    private fun scan(lists: ProxyFeeds, target: ProbeTarget, book: ProxyBook = ProxyBook(), count: Int = 3, stop: () -> Boolean = { false }) =
+        runBlocking {
+            val started = System.nanoTime()
+            val outcome = ProxyScanner(book, lists, prober()).scan(
+                ScanRequest(target, "localhost", count, 1.0, maxCandidates = 600), shouldStop = stop
+            )
+            outcome to (System.nanoTime() - started) / 1e9
+        }
+
     @Test
-    fun fullScanFindsTheWorkingProxies_withoutWaitingForStalledOnesOrASlowList() = runBlocking {
+    fun fullScanFindsTheWorkingProxies_withoutWaitingForStalledOnesOrASlowList() {
         val target = origin(https = true)
-        val good = listOf("http", "socks5", "socks4").mapIndexed { i, protocol -> proxy(protocol, address = "127.${10 + i}.0.1") }
-        val stalled = (0 until 40).map { proxy("socks5", LabProxy.Behavior.STALLS, "127.${50 + it}.0.1") }
-        val lists = object : ProxyFeeds {
-            override fun lists(): Flow<List<ProxyCandidate>> = flow {
-                emit((good + stalled).map { it.candidate })
+        val good = listOf("http", "https", "socks5", "socks4").mapIndexed { i, protocol -> proxy(protocol, address = "127.${10 + i}.0.1") }
+        val stalled = (0 until 15).map { proxy("socks5", LabProxy.Behavior.STALLS, "127.${50 + it}.0.1") }
+        val closed = (0 until 40).map { proxy("http", address = "127.${100 + it}.0.1").also { p -> p.close() } }
+        val lists = ProxyFeeds {
+            flow {
+                emit((good + stalled + closed).map { it.candidate })
                 awaitCancellation() // the other lists never answer
             }
         }
-        val started = System.nanoTime()
-        val outcome = ProxyScanner(lists, prober()).scan(target.url, target.fileSize, 3, 1.0, 600, target.partBytes)
-        val seconds = (System.nanoTime() - started) / 1e9
+        val book = ProxyBook()
+        val (outcome, seconds) = scan(lists, target, book, count = 4)
         assertEquals(good.map { it.candidate.url }.toSet(), outcome.found.map { it.url }.toSet())
-        assertTrue("took $seconds s", seconds < 3.0)
+        assertTrue("took $seconds s", seconds < 4.0)
+        assertEquals(good.map { it.candidate.url }.toSet(), book.candidates("localhost").map { it.url }.toSet())
+        assertTrue(closed.all { book.rests(it.candidate.url, "localhost") })
     }
 
     @Test
-    fun stopsAtOnceWhenTheDownloadIsPaused() = runBlocking {
-        val target = origin(https = true)
+    fun stopsAtOnceWhenTheDownloadIsPaused() {
         val stalled = (0 until 20).map { proxy("http", LabProxy.Behavior.STALLS, "127.${50 + it}.0.1").candidate }
         val started = System.nanoTime()
-        val outcome = ProxyScanner({ flowOf(stalled) }, prober()).scan(
-            target.url, target.fileSize, 3, 1.0, 600, target.partBytes,
-            shouldStop = { System.nanoTime() - started > 500_000_000L }
-        )
+        val (outcome, seconds) = scan({ flowOf(stalled) }, origin(https = true), stop = { System.nanoTime() - started > 500_000_000L })
         assertTrue(outcome.found.isEmpty())
-        assertTrue((System.nanoTime() - started) / 1e9 < 1.5)
+        assertTrue("took $seconds s", seconds < 1.5)
     }
 
     @Test
-    fun reportsWhichSavedProxiesStoppedWorking() = runBlocking {
-        val target = origin(https = true)
-        val alive = proxy("http", address = "127.10.0.1").candidate
-        val gone = proxy("http", address = "127.11.0.1").also { it.close() }.candidate
-        val outcome = ProxyScanner({ flowOf(emptyList()) }, prober())
-            .scan(target.url, target.fileSize, 3, 1.0, 600, target.partBytes, cached = listOf(gone, alive))
-        assertEquals(listOf(alive.url), outcome.found.map { it.url })
-        assertEquals(setOf(gone.url), outcome.failedWarm)
+    fun noticesALinkThatOnlyWorksFromThisAddress() {
+        val server = MockWebServer()
+        server.useHttps(serverTls.sslSocketFactory(), false)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = MockResponse().setResponseCode(403)
+        }
+        server.start()
+        cleanup += AutoCloseable { server.shutdown() }
+        val proxies = (0 until 12).map { proxy("http", address = "127.${10 + it}.0.1").candidate }
+        val target = ProbeTarget("https://localhost:${server.port}/file.bin", 5_000_000L, 524_288L, 524_288L)
+        val book = ProxyBook()
+        val (outcome, _) = scan({ flowOf(proxies) }, target, book)
+        assertTrue(outcome.addressBound)
+        // The proxies themselves are fine for other servers.
+        assertTrue(proxies.any { book.rests(it.url, "localhost") } && proxies.none { book.rests(it.url, "other.example") })
+    }
+
+    @Test
+    fun knockingTellsOpenFromClosedPorts() = runBlocking {
+        val open = proxy("http")
+        val closed = proxy("http").also { it.close() }
+        assertTrue(Knocker.knock("127.0.0.1", open.port, 1_000))
+        assertFalse(Knocker.knock("127.0.0.1", closed.port, 1_000))
+        assertFalse(Knocker.knock("not an address", 80, 1_000))
     }
 }

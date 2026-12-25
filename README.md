@@ -27,7 +27,7 @@ Most "turbo downloader" apps quietly mix slow proxies into every connection, hid
 | Principle | What you get |
 |---|---|
 | **8–16 real parallel lanes** | Lane 1 is always a direct connection. The remaining lanes are filled with speed-tested free proxies from [proxifly/free-proxy-list](https://github.com/proxifly/free-proxy-list) and [iplocate/free-proxy-list](https://github.com/iplocate/free-proxy-list). |
-| **A strict ≥ 1 Mbps proxy gate by default** | A proxy only earns a lane after a 256 KiB `Range` speed test against the **actual file URL** returns HTTP `206`, the correct byte range, all bytes, and a speed of at least **1.0 Mbps** for a download part. The gate is configurable from **500 Kbps (0.5 Mbps) to 10.0 Mbps** in 0.5 Mbps steps; the 500 Kbps floor is an explicit opt-in if 1 Mbps yields too few free proxies. |
+| **A strict ≥ 1 Mbps proxy gate by default** | A proxy only earns a lane after a `Range` speed test against the **actual file URL** returns HTTP `206`, the correct byte range, all bytes, and a speed of at least **1.0 Mbps** for a download part. The gate is configurable from **500 Kbps (0.5 Mbps) to 10.0 Mbps** in 0.5 Mbps steps; the 500 Kbps floor is an explicit opt-in if 1 Mbps yields too few free proxies. |
 | **No fake speed** | Proxies below the gate are rejected immediately. Fallback lanes are direct connections and are always shown in amber as **Direct fallback** — never disguised as proxies. |
 | **Written straight into the final file** | Every part is written at its final byte offset with positional file writes. No `.part` copies, no merge step. On Android 10+ the file lands in `Downloads/AmazeDLR` via MediaStore while pending. |
 | **Resumable by design** | Completed chunks are persisted. Pause, app restart or a dead proxy picks up from what is already on disk. |
@@ -52,11 +52,11 @@ Most "turbo downloader" apps quietly mix slow proxies into every connection, hid
 
 1. **Probe once, directly.** A one-byte `Range: bytes=0-0` request finds the final URL, file name, MIME type, total size and whether the server supports ranges. Redirects are followed.
 2. **Multipart only when it is safe.** The file must be at least 1 MiB, have a known size and answer `206 Partial Content`. Small files, unknown-size streams and servers without range support use a resumable single stream.
-3. **Read the free proxy lists.** Live HTTP, SOCKS5 and SOCKS4 lists come from [Proxifly](https://github.com/proxifly/free-proxy-list) and [IPLocate](https://github.com/iplocate/free-proxy-list), each from GitHub raw with a jsDelivr fallback. Each list is used as soon as it arrives. Proxies that passed in the last 24 hours are re-tested first. Every kind of proxy gets a share of the tests, and the share shifts towards the lists that work best during the scan. TLS-to-proxy (`https://`) entries are skipped because the app cannot tunnel through them.
-4. **Check, then measure.** Up to 96 proxies at a time are asked for a single byte of your file, which weeds out dead ones cheaply. Those that answer correctly are timed over a 256 KiB range, 6 at a time, and must deliver a download part at the configured gate (default **1.0 Mbps**; 500 Kbps is an explicit opt-in floor). The scan stops the moment enough proxies qualify, and never takes longer than 45 seconds.
+3. **Read the free proxy lists.** Live HTTP, HTTPS, SOCKS5 and SOCKS4 lists come from [Proxifly](https://github.com/proxifly/free-proxy-list) and [IPLocate](https://github.com/iplocate/free-proxy-list), each from GitHub raw with a jsDelivr fallback. Private addresses in the lists are ignored. Proxies that worked in the last day go first, fastest first. Every kind of proxy gets a share of the tests, and the share shifts towards the lists that work best.
+4. **Knock, check, measure.** The app knocks at 100 addresses at a time without sending anything. Those that answer get up to 10 seconds to fetch one byte of your file, because busy proxies start slowly and are often fine afterwards. Then they fetch a real missing part of the file, so the test moves the download forward, and must reach the gate (default **1.0 Mbps**; 500 Kbps is an explicit opt-in floor).
 5. **Start at once.** The download does not wait for the search. Lane 1 starts alone, a few seconds later all lanes download directly, and proxies take lanes over as they are found.
-6. **Use proxies where they help.** Those first seconds show what one more direct lane is worth on this server. Only proxies faster than that are used, so a server without limits is not slowed down by proxies, and a server that limits each address gets as many as possible.
-7. **Replace what fails.** When a proxy breaks, stalls or falls below half the required speed, its lane takes the next one, preferably from another network. Three spares are kept ready, and the search resumes in the background whenever they run low.
+6. **Use proxies where they help.** Those first seconds show what one more direct lane is worth on this server, and the app keeps checking, because many servers slow down after a while. Only proxies faster than that are used, so a server without limits is not slowed down by proxies, and a server that limits each address gets as many as possible.
+7. **Replace what fails.** When a proxy breaks, stalls or falls below half the required speed, its lane takes the next one, preferably from another network. Three spares are kept ready, and the search resumes in the background whenever they run low. While lanes run below 4 Mbps, it also looks for faster proxies and lets them take the slowest places.
 8. **Lose nothing.** Lanes take small parts from a shared queue. If a connection breaks, only the missing bytes of that part are fetched again. Near the end, idle lanes take over part of the slowest remaining work.
 
 ### Chunking and resume
@@ -100,7 +100,8 @@ These are simulations, not field measurements. List sizes and overlap match the 
 - The default gate is **1.0 Mbps**. If that yields too few proxies on the live lists, you can explicitly lower it to the **500 Kbps** floor in Settings; the app never lowers the gate on its own.
 - With **Direct fallback lanes** enabled (the default), unused lanes become amber direct-fallback lanes so the download still has 8–16 parallel connections and finishes.
 - With Direct fallback disabled, the download runs on lane 1 plus only the proxies that actually passed. If none pass, it runs on lane 1 alone.
-- Proxies that passed are remembered for 24 hours, always re-tested before use, and dropped after failing twice in a row.
+- Proxies are remembered for 24 hours with the speed they really delivered. Dead and slow ones rest for 15 to 30 minutes; one that a server turned away is only avoided for that server.
+- If a link only works from your own address, the app notices, says so, and stops looking for proxies.
 
 If you need guaranteed proxy throughput, free public proxies are the wrong tool — bring a paid proxy/VPN on the device or leave direct fallback on. Amaze DLR will not pretend otherwise.
 
@@ -124,7 +125,7 @@ If you need guaranteed proxy throughput, free public proxies are the wrong tool 
 ### Proxy pool
 - **Live Proxifly + IPLocate feeds** for HTTP, SOCKS5 and SOCKS4; no proxies bundled or hard-coded.
 - **256 KiB real-file Range test** requiring HTTP 206, correct range start, every byte and the configured speed gate (1.0 Mbps default, 500 Kbps opt-in floor).
-- **Continuous scanning**, 96 checks and 6 speed tests at a time, with live tested/found progress.
+- **Continuous scanning**, 100 knocks, 24 checks and 6 speed tests at a time, with live tested/found progress.
 - **Automatic replacement** of failed proxies during a download, with spares from other networks.
 - **Warm-pool re-testing**.
 - **Persistent warm pool** (up to 80 entries, kept for 24 hours) in internal app storage.
@@ -332,7 +333,6 @@ Settings → **Log** keeps a record of every search and lane: which proxies pass
 
 - **Direct links only.** No HLS/DASH manifest stitching, YouTube/social extractors, BitTorrent, login/cookie jars, or DRM.
 - **No proxy authentication.** The Proxifly and IPLocate free feeds are unauthenticated; authenticated proxies are not supported.
-- **No TLS-to-proxy (`https://` proxies).** Only HTTP `CONNECT`, SOCKS5 and SOCKS4 are supported, so IPLocate's `https.txt` is skipped.
 - **Free-proxy throughput is not guaranteed.** The default 1.0 Mbps gate may legitimately yield zero qualifying proxies; the 500 Kbps floor is available as an explicit opt-in, and direct fallback is the transparent alternative.
 - **Android 8–9 files are app-specific** and removed when the app is uninstalled. Android 10+ public Downloads copies survive uninstall.
 - **Single-stream files without range support cannot resume mid-file**; pausing keeps the partial file, but resuming restarts from byte 0 (the UI says so).

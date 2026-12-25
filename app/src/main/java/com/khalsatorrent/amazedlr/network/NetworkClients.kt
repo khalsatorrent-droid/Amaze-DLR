@@ -55,10 +55,11 @@ object NetworkClients {
 
     fun proxyTestClient(candidate: ProxyCandidate): OkHttpClient = baseClient.newBuilder()
         .through(candidate)
-        .connectTimeout(2_000, TimeUnit.MILLISECONDS)
-        .readTimeout(3_500, TimeUnit.MILLISECONDS)
-        .writeTimeout(3_500, TimeUnit.MILLISECONDS)
-        .callTimeout(5, TimeUnit.SECONDS)
+        // It has answered a knock already. Busy proxies need patience, and turn out fine.
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
+        .writeTimeout(6, TimeUnit.SECONDS)
+        .callTimeout(10, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false)
         .build()
 
@@ -73,7 +74,10 @@ object NetworkClients {
         .build()
 
     private fun OkHttpClient.Builder.through(candidate: ProxyCandidate): OkHttpClient.Builder =
-        if (candidate.protocol.equals("socks4", ignoreCase = true)) {
+        if (candidate.protocol.equals("https", ignoreCase = true)) {
+            proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress(candidate.host, candidate.port)))
+                .socketFactory(TlsProxySocketFactory)
+        } else if (candidate.protocol.equals("socks4", ignoreCase = true)) {
             proxy(Proxy.NO_PROXY)
                 .socketFactory(Socks4SocketFactory(InetSocketAddress(candidate.host, candidate.port)))
                 .dns(Socks4Dns(candidate.url))

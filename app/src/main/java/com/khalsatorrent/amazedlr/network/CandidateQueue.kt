@@ -18,7 +18,11 @@ import java.util.Random
  *
  * Not thread-safe: confined to the scanner's scheduler.
  */
-class CandidateQueue(seed: Long = System.nanoTime()) {
+class CandidateQueue(
+    seed: Long = System.nanoTime(),
+    /** Proxies that must not be offered, for example because they rest. */
+    private val skip: (ProxyCandidate) -> Boolean = { false }
+) {
     private class Entry(var candidate: ProxyCandidate, var group: Group, var taken: Boolean = false)
 
     private class Group(val key: String, val prior: Double) {
@@ -42,16 +46,9 @@ class CandidateQueue(seed: Long = System.nanoTime()) {
     var size: Int = 0
         private set
 
-    private var skipped: Set<String> = emptySet()
-
-    /** Proxy URLs that must not be offered again. */
-    fun skip(urls: Set<String>) {
-        skipped = urls
-    }
-
     fun offer(list: List<ProxyCandidate>) {
         for (candidate in list) {
-            if (candidate.url in skipped) continue
+            if (skip(candidate)) continue
             val key = keyOf(candidate)
             val existing = entries[key]
             if (existing == null) {
@@ -156,15 +153,24 @@ class CandidateQueue(seed: Long = System.nanoTime()) {
     }
 
     private fun groupFor(candidate: ProxyCandidate, listedTwice: Boolean): Group {
-        val kind = if (candidate.protocol == "http" && candidate.anonymity == "elite") "http-elite" else candidate.protocol
+        // Ports 80 and 443 are mostly ordinary web servers that somebody took for a proxy.
+        val web = candidate.port == 80 || candidate.port == 443
         val origin = if (listedTwice) BOTH else candidate.source
-        val key = "$kind/$origin"
-        return groups.getOrPut(key) { Group(key, if (listedTwice) PRIOR_BOTH else PRIOR) }
+        val key = "${candidate.protocol}${if (web) "-web" else ""}/$origin"
+        return groups.getOrPut(key) {
+            val prior = when {
+                listedTwice -> PRIOR_BOTH
+                candidate.source == ProxyListClient.IPLOCATE_LABEL -> PRIOR_CHECKED // re-checked every 30 minutes
+                else -> PRIOR
+            }
+            Group(key, if (web) prior / 2 else prior)
+        }
     }
 
     companion object {
         private const val BOTH = "both"
         private const val PRIOR = 0.02
+        private const val PRIOR_CHECKED = 0.03
         private const val PRIOR_BOTH = 0.04
         private const val PRIOR_WEIGHT = 40.0
         const val MAX_PER_HOST = 2

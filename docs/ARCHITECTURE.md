@@ -115,7 +115,7 @@ PROBING ── DirectProbe (direct, 1-byte Range) ──► metadata, Range supp
        finalize / persist / notify
 ```
 
-- A multipart download starts at once. `ProxyFinder` runs beside the engine and searches through `ProxyScanner`; one search runs at a time across all downloads. The first search re-tests the warm pool (max 80, kept for 24 h). A proxy that is dropped before it delivered 1 MB is removed from the pool.
+- A multipart download starts at once. `ProxyFinder` runs beside the engine and searches through `ProxyScanner`; one search runs at a time across all downloads. The first search re-tests the warm pool (max 80, kept for 24 h). A proxy that breaks during a download is forgotten.
 - `LanePlanner` is a pure mapping from live lane state to the stored and displayed `LaneInfo`. On resume, lane totals are kept and proxies are searched anew.
 - Wi-Fi-only gating happens before probe/scan/engine and sets `PAUSED` with a clear "Waiting for Wi-Fi" status message.
 
@@ -135,6 +135,8 @@ PROBING ── DirectProbe (direct, 1-byte Range) ──► metadata, Range supp
 - **Pieces.** A piece starts as a whole part. When a connection breaks, `giveBack` returns only the bytes still missing. When nothing is left to hand out, an idle lane helps: it takes over a piece that has not moved for 3 seconds, or a share of the slowest piece in proportion to its speed.
 - **Direct or proxy.** Lane 0 is always direct. The scheduler measures lane 0 alone for 2 seconds, then all lanes direct for 3 seconds (each after a 1 second warm-up). `(all − one) / (lanes − 1)` is what one more direct lane is worth; proxies must beat both that and the gate. Without direct fallback there is no measurement and lanes wait for proxies.
 - **Dropping a proxy.** At once when the server or proxy answers with an error status, when the lane stalls, or when 5 seconds run below half the required speed. Otherwise after two failures in a row that each delivered less than 512 KB.
+- **Measuring again.** Every 4 seconds the direct lanes are compared with the first measurement. If they bring much less twice in a row, proxies only have to beat the new speed.
+- **Swapping.** While the slowest lane runs below 4 Mbps, the finder looks for proxies at least 1.3 times as fast; the slowest lane then trades its proxy.
 - **Replacing it.** `take` prefers the fastest ready proxy on a /16 network no other lane uses. Three spares are kept ready. Searches after the first use fewer connections, skip every address already tried, and pause for 15 to 120 seconds when they find nothing.
 - **Failing.** Proxies can never fail a download. It fails when no lane received a byte for 25 seconds (6 seconds when the server answers but refuses), or at once when the file cannot be written.
 - **Progress.** A 500 ms ticker reports lane state and throughput. Pause aborts all calls through `DownloadControl`; completed parts are kept.
@@ -170,44 +172,40 @@ One shared base client owns the connection pool (64 idle, 60 s) and dispatcher (
 | `directDownloadClient` | 15 s / 20 s / none | none | on connection failure |
 | `directProbeClient` | 15 s / 15 s / 25 s | none | on connection failure |
 | `listClient` | 15 s / 30 s / 45 s | none | on connection failure |
-| `proxyTestClient` | 2 s / 3.5 s / 5 s (speed test: 2 s plus 1.15 × the time allowed by the gate) | candidate | off |
+| `proxyTestClient` | 4 s / 6 s / 10 s | candidate | off |
 | `proxyDownloadClient` | 5 s / 8 s / none | candidate | off |
 
 All clients use HTTP/1.1, because HTTP/2 would squeeze every direct lane into one connection.
 
 ### 4.2 Free-proxy feeds (`ProxyListClient`)
 
-- Fetches Proxifly and IPLocate in parallel, one task per protocol and source (six feeds):
+- Fetches Proxifly and IPLocate in parallel, one task per protocol and source (eight feeds):
   - **Proxifly:** `proxies/protocols/{http,socks5,socks4}/data.json` from `raw.githubusercontent.com/proxifly/free-proxy-list/main/...`, falling back to `cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/...`. JSON entries carry protocol, host, port, anonymity, score and geolocation.
-  - **IPLocate:** `protocols/{http,socks5,socks4}.txt` from `raw.githubusercontent.com/iplocate/free-proxy-list/main/...`, falling back to `cdn.jsdelivr.net/gh/iplocate/free-proxy-list@main/...`. Plain-text `host:port` lines, refreshed upstream every 30 minutes; entries are labelled `IPLocate` with anonymity `anonymous` because the list provides no per-proxy rating. `protocols/https.txt` is skipped because OkHttp cannot tunnel through TLS-to-proxy endpoints.
+  - **IPLocate:** `protocols/{http,socks5,socks4}.txt` from `raw.githubusercontent.com/iplocate/free-proxy-list/main/...`, falling back to `cdn.jsdelivr.net/gh/iplocate/free-proxy-list@main/...`. Plain-text `host:port` lines, refreshed upstream every 30 minutes; entries are labelled `IPLocate` with anonymity `anonymous` because the list provides no per-proxy rating.
 - A failed source/feed is ignored while another feed succeeds; if every feed fails, `lists()` throws so the scanner reports `Feed unavailable`.
-- Skips entries with protocols not supported by OkHttp, invalid host/port, or TLS proxy URLs (`https://`), because OkHttp has no HTTPS-proxy transport.
+- Skips invalid entries and private or reserved addresses, so a list can never point the phone at its own router.
 - Emits each list as soon as it arrives and keeps it in memory for 10 minutes.
 
-### 4.3 Proxy scanner
-
-Three pieces, so that scheduling can be simulated without a network:
+### 4.3 Finding proxies
 
 | Piece | Responsibility |
 |---|---|
-| `CandidateQueue` | Which proxy to try next |
-| `ProxyScanner` | Scheduling: workers, stop conditions, progress |
-| `ProxyProber` / `OkHttpProxyProber` | The actual requests |
+| `ProxyBook` | What is known about proxies, shared by all downloads |
+| `CandidateQueue` | Which unknown proxy to try next |
+| `ProxyScanner` | One search: knock, check, measure |
+| `Knocker` | Tests with one thread whether addresses answer |
+| `OkHttpProxyProber` | The requests |
+| `SampleProber` (download) | Measures on missing parts of the file instead of throwaway data |
 
-**Order (`CandidateQueue`).** Candidates are de-duplicated by `host:port` and grouped by protocol and by the list(s) they appear on. Groups are picked at random, weighted by the square of their estimated success rate. The estimate starts almost equal for all groups and follows the results of the current scan. Hosts are capped at 2 ports and /24 networks at 4 addresses, because some hosts list dozens of ports that accept connections and never deliver.
+**`ProxyBook`** remembers up to 80 working proxies for a day with a running average of the speed they really delivered. A dead proxy rests 30 minutes, a slow one 15, and one that a server refused rests 20 minutes for that server only. Dead ones are only believed once something else has answered, since without a network everything looks dead. A proxy at work is reserved, so two downloads never share it.
 
-**Pipeline (`ProxyScanner`).** All state lives on a single-threaded dispatcher.
+**`CandidateQueue`** groups candidates by protocol, by list, and by whether they use port 80 or 443 (mostly ordinary web servers). Groups are picked at random, weighted by the square of their estimated success rate, which follows the results of the current search. Hosts are capped at 2 ports and /24 networks at 4 addresses.
 
-1. Up to 80 warm proxies from the last 24 hours are queued first; the lists load at the same time.
-2. 96 check workers request `bytes=0-0` through each proxy. It must answer `206` with a `Content-Range` that starts at 0 and, when stated, the right total size.
-3. 6 speed workers request the first 256 KiB on the connection the check opened. The number is low so that tests do not compete for the phone's bandwidth.
-4. The gate is applied to `ProxyGate.deliveredMbps`: the speed of one download part, including the wait for its first byte but not the one-off connection setup, which a lane pays only once.
+**`ProxyScanner`** keeps all state on a single-threaded dispatcher. 100 knocks (2 s), 24 checks (`bytes=0-0`, up to 10 s) and 6 speed tests run at a time; knocking pauses while 64 proxies wait for their check. Known proxies whose speed is fresh skip the speed test. The gate applies to `ProxyGate.deliveredMbps`: the speed of one download part including the wait for its first byte. `SpeedMeter` lets the second half of a test count when it was faster, because a new connection needs time to reach full speed. A search ends when enough proxies pass, when `shouldStop()` turns true, when candidates run out, or after 45 seconds. When an https server turns away eight working proxies without accepting one, the link is taken to be bound to the phone's address.
 
-The scan ends when enough proxies pass, `shouldStop()` turns true (polled every 200 ms), candidates run out, or 45 seconds are over. Requests in flight are then aborted. `ScanOutcome.failedWarm` lets `DownloadManager` drop pool entries that fail twice in a row; failures are not counted when nothing passed, since the phone's own connection may be down.
+**HTTPS proxies (`TlsProxy.kt`).** Android's TLS may write directly to the file descriptor below it, so OkHttp gets a plain local socket whose bytes two threads pass through the TLS connection to the proxy. The proxy's own certificate is not checked. The TLS connection to the file server runs inside and is checked as always; therefore these proxies are only used for https links.
 
-**Requests (`OkHttpProxyProber`).** A speed test is abandoned when it runs below half the gate after a second. For `http://` targets the bytes are compared with a direct download of the same range, because nothing else would reveal a proxy that alters content.
-
-**SOCKS4 (`Socks4.kt`).** OkHttp passes SOCKS proxies an unresolved host name, which Java refuses to send to a SOCKS4 server. The app therefore performs the SOCKS4 handshake in its own socket. OkHttp's connection pool ignores the socket factory when comparing addresses, so a per-proxy `Dns` object keeps the connections of different proxies apart.
+**SOCKS4 (`Socks4.kt`).** OkHttp passes SOCKS proxies an unresolved host name, which Java refuses to send to a SOCKS4 server. The app performs the handshake in its own socket. OkHttp's connection pool ignores the socket factory when comparing addresses, so a per-proxy `Dns` object keeps connections of different proxies apart.
 
 ### 4.4 Direct probe (`DirectProbe`)
 
@@ -283,6 +281,7 @@ Unit tests avoid Android framework classes and cover pure logic:
 - `core/FormatTest` — URL extraction/validation, file-name sanitization, `Content-Disposition` and `Content-Range` parsing, MIME/extension mapping, human-readable formatting (including 500 Kbps / 1.0 Mbps gate labels), adaptive chunk math/coverage, file-kind classification, host parsing.
 - `core/ProxyGateTest` — 1.0 Mbps default and 0.5 Mbps opt-in floor, slider step coverage, half-step snapping and clamping, NaN/infinite guards, settings migration that preserves explicit choices, and the delivered-speed rule.
 - `network/ProxyListClientTest` — IPLocate plain-text parsing and junk rejection.
+- `network/ProxyBookTest` — remembered speeds, resting, reservations.
 - `network/FailuresTest` — short failure reasons that never contain links or addresses.
 - `download/PartBoardTest` — byte ranges are assigned exactly once under random failures, take-overs and splits.
 - `download/LaneSchedulerTest` — replacement, back-off, patience and the direct-lane measurement with scripted transports.

@@ -197,7 +197,7 @@ fun SettingsScreen(
                             )
                             Spacer(Modifier.height(3.dp))
                             Text(
-                                text = "Up to ${settings.scanLimit} entries from Proxifly and IPLocate are checked, 96 at a time. Scanning stops as soon as enough fast proxies fill the proxy lanes, and never takes longer than 45 seconds.",
+                                text = "Up to ${settings.scanLimit} entries from Proxifly and IPLocate are tried, 100 at a time. Scanning stops as soon as enough fast proxies fill the proxy lanes, and never takes longer than 45 seconds.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.textSecondary
                             )

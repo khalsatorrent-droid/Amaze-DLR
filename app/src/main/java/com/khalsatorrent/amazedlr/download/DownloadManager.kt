@@ -9,14 +9,15 @@ import com.khalsatorrent.amazedlr.core.DownloadItem
 import com.khalsatorrent.amazedlr.core.DownloadStatus
 import com.khalsatorrent.amazedlr.core.Format
 import com.khalsatorrent.amazedlr.core.LaneInfo
-import com.khalsatorrent.amazedlr.core.ProxyCandidate
 import com.khalsatorrent.amazedlr.core.ProxyGate
 import com.khalsatorrent.amazedlr.core.ProxyScanState
 import com.khalsatorrent.amazedlr.network.DirectProbe
 import com.khalsatorrent.amazedlr.network.NetworkMonitor
 import com.khalsatorrent.amazedlr.network.ProbeException
+import com.khalsatorrent.amazedlr.network.ProxyBook
+import com.khalsatorrent.amazedlr.network.ProxyProber
 import com.khalsatorrent.amazedlr.network.ProxyScanner
-import com.khalsatorrent.amazedlr.network.ScanOutcome
+import com.khalsatorrent.amazedlr.network.ScanRequest
 import com.khalsatorrent.amazedlr.network.ScanTuning
 import com.khalsatorrent.amazedlr.storage.DownloadStore
 import com.khalsatorrent.amazedlr.storage.LogStore
@@ -49,7 +50,6 @@ class DownloadManager private constructor(context: Context) {
     private val network = NetworkMonitor(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
-    private val poolLock = Any()
 
     /** One proxy search at a time, however many downloads run. */
     private val scanLock = Mutex()
@@ -66,8 +66,8 @@ class DownloadManager private constructor(context: Context) {
 
     private val activeJobs = ConcurrentHashMap<String, ActiveJob>()
 
-    @Volatile
-    private var proxyPool: List<ProxyCandidate> = poolStore.load()
+    /** What is known about proxies, shared by all downloads. */
+    private val book = ProxyBook().apply { restore(poolStore.load()) }
 
     private val _proxyScan = MutableStateFlow(initialScanState())
     val proxyScan: StateFlow<ProxyScanState> = _proxyScan.asStateFlow()
@@ -81,8 +81,7 @@ class DownloadManager private constructor(context: Context) {
     private val manualScanRunning = AtomicBoolean(false)
 
     private fun initialScanState(): ProxyScanState {
-        val now = System.currentTimeMillis()
-        val fresh = proxyPool.filter { now - it.lastTestedAt in 0..POOL_MAX_AGE_MS }
+        val fresh = book.snapshot()
         if (fresh.isEmpty()) return ProxyScanState()
         return ProxyScanState(
             active = false,
@@ -96,29 +95,7 @@ class DownloadManager private constructor(context: Context) {
         )
     }
 
-    /** Keeps what passed, and drops a pooled proxy after two failed re-tests in a row. */
-    private fun rememberProxies(outcome: ScanOutcome) {
-        if (outcome.found.isEmpty() && outcome.failedWarm.isEmpty()) return
-        val now = System.currentTimeMillis()
-        // If nothing at all passed, the phone's own connection may be the problem.
-        val countFailures = outcome.found.isNotEmpty()
-        synchronized(poolLock) {
-            val older = proxyPool.mapNotNull { proxy ->
-                when {
-                    !countFailures || proxy.url !in outcome.failedWarm -> proxy
-                    proxy.failures >= 1 -> null
-                    else -> proxy.copy(failures = proxy.failures + 1)
-                }
-            }
-            val merged = (outcome.found + older)
-                .filter { now - it.lastTestedAt in 0..POOL_MAX_AGE_MS }
-                .distinctBy { it.url }
-                .sortedWith(compareBy<ProxyCandidate> { it.failures }.thenByDescending { it.lastTestedAt })
-                .take(POOL_MAX_SIZE)
-            proxyPool = merged
-            poolStore.save(merged)
-        }
-    }
+    private fun saveBook() = poolStore.save(book.snapshot())
 
     fun item(id: String): DownloadItem? = _downloads.value.firstOrNull { it.id == id }
 
@@ -188,17 +165,23 @@ class DownloadManager private constructor(context: Context) {
         scope.launch {
             try {
                 val s = _settings.value
-                val outcome = scanLock.withLock { ProxyScanner().scan(
-                    testUrl = ProxyScanner.POOL_TEST_URL,
-                    fileSize = ProxyScanner.POOL_TEST_SIZE,
-                    targetCount = (s.connections - 1).coerceAtLeast(1),
-                    minSpeedMbps = s.minProxySpeedMbps,
-                    maxCandidates = s.scanLimit,
-                    partBytes = Format.computeChunkSize(ProxyScanner.POOL_TEST_SIZE, s.connections),
-                    cached = proxyPool,
-                    onState = { state -> _proxyScan.value = state }
-                ) }
-                rememberProxies(outcome)
+                scanLock.withLock {
+                    ProxyScanner(book).scan(
+                        ScanRequest(
+                            target = ProxyScanner.target(
+                                ProxyScanner.POOL_TEST_URL,
+                                ProxyScanner.POOL_TEST_SIZE,
+                                Format.computeChunkSize(ProxyScanner.POOL_TEST_SIZE, s.connections)
+                            ),
+                            server = Format.hostOf(ProxyScanner.POOL_TEST_URL),
+                            count = (s.connections - 1).coerceAtLeast(1),
+                            gateMbps = s.minProxySpeedMbps,
+                            maxCandidates = s.scanLimit
+                        ),
+                        onState = { state -> _proxyScan.value = state }
+                    )
+                }
+                saveBook()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -467,7 +450,7 @@ class DownloadManager private constructor(context: Context) {
                     statusMessage = if (resumable && current.downloadedBytes > 0L) "Resuming…" else "Starting download…"
                 )
             } ?: return
-            runEngine(item, control, finder = null)
+            runEngine(item, control, useProxies = false)
             return
         }
 
@@ -482,25 +465,27 @@ class DownloadManager private constructor(context: Context) {
                 statusMessage = null
             )
         } ?: return
-        runEngine(item, control, finderFor(item, control))
+        runEngine(item, control, useProxies = true)
     }
 
-    private fun finderFor(item: DownloadItem, control: DownloadControl): ProxyFinder {
+    private fun finderFor(item: DownloadItem, control: DownloadControl, prober: ProxyProber): ProxyFinder {
         val searched = AtomicLong(0L)
-        val useless = ConcurrentHashMap.newKeySet<String>()
+        val url = item.resolvedUrl ?: item.url
         return ProxyFinder(
             lanes = item.lanes.size - 1,
+            book = book,
             search = { request ->
                 scanLock.withLock {
-                    ProxyScanner(tuning = ScanTuning.background(request.round)).scan(
-                        testUrl = item.resolvedUrl ?: item.url,
-                        fileSize = item.totalBytes,
-                        targetCount = request.count,
-                        minSpeedMbps = maxOf(item.minProxySpeedMbps, request.minSpeedMbps),
-                        maxCandidates = _settings.value.scanLimit,
-                        partBytes = item.chunkSize,
-                        cached = if (request.round == 0) proxyPool else emptyList(),
-                        skip = request.skip,
+                    ProxyScanner(book, prober = prober, tuning = ScanTuning.background(request.round)).scan(
+                        ScanRequest(
+                            target = ProxyScanner.target(url, item.totalBytes, item.chunkSize),
+                            server = Format.hostOf(url),
+                            count = request.count,
+                            gateMbps = item.minProxySpeedMbps,
+                            neededMbps = request.minSpeedMbps,
+                            maxCandidates = _settings.value.scanLimit,
+                            skip = request.skip
+                        ),
                         shouldStop = { control.shouldStop },
                         onFound = request.onFound,
                         onState = { state ->
@@ -510,25 +495,12 @@ class DownloadManager private constructor(context: Context) {
                             updateItem(item.id) { it.copy(scanTested = total.toInt(), scanTotal = if (state.active) state.totalCandidates else 0) }
                         }
                     )
-                }.also { outcome -> rememberProxies(outcome.copy(found = outcome.found.filter { it.url !in useless })) }
+                }.also { saveBook() }
             },
             onRetired = { proxy, reason, bytes ->
                 AppLog.log { "dl ${item.id.take(4)} dropped ${proxy.url} \"$reason\" delivered=$bytes" }
-                // It passed the test but was no good for downloading: do not try it first next time.
-                if (bytes < WORTH_REMEMBERING_BYTES) {
-                    useless += proxy.url
-                    forgetProxy(proxy.url)
-                }
             }
         )
-    }
-
-    private fun forgetProxy(url: String) {
-        synchronized(poolLock) {
-            if (proxyPool.none { it.url == url }) return
-            proxyPool = proxyPool.filterNot { it.url == url }
-            poolStore.save(proxyPool)
-        }
     }
 
     /** One line about the proxy lanes while a download runs. */
@@ -537,6 +509,7 @@ class DownloadManager private constructor(context: Context) {
         val active = finder.activeCount
         val fastDirect = finder.minSpeedMbps > item.minProxySpeedMbps
         return when {
+            finder.addressBound -> "This link only works from your own address, so proxies can't help"
             active >= lanes -> "All $lanes proxy lanes running"
             fastDirect -> "$active of $lanes lanes on proxies · direct is fast here, so proxies must beat ${Format.formatMbps(finder.minSpeedMbps)}"
             item.scanTotal > 0 -> "$active of $lanes lanes on proxies · finding more (${item.scanTested} tested)"
@@ -544,13 +517,14 @@ class DownloadManager private constructor(context: Context) {
         }
     }
 
-    private suspend fun runEngine(item: DownloadItem, control: DownloadControl, finder: ProxyFinder?) {
+    private suspend fun runEngine(item: DownloadItem, control: DownloadControl, useProxies: Boolean) {
         val id = item.id
+        var finder: ProxyFinder? = null
         val engine = DownloadEngine(
             item = item,
             control = control,
             storageManager = storage,
-            finder = finder,
+            finderFor = if (useProxies) { prober -> finderFor(item, control, prober).also { finder = it } } else null,
             onProgress = { snapshot ->
                 updateItem(id) { current ->
                     if (current.status != DownloadStatus.QUEUED && current.status != DownloadStatus.DOWNLOADING) {
@@ -592,6 +566,7 @@ class DownloadManager private constructor(context: Context) {
         }
         notifyProgress()
         val outcome = engine.run()
+        if (useProxies) saveBook()
         if (control.cancelled) {
             item(id)?.let { storage.deletePartial(it) } ?: run {
                 // The record is already gone; the engine has deleted its own handle.
@@ -688,9 +663,6 @@ class DownloadManager private constructor(context: Context) {
     companion object {
         private const val PERSIST_INTERVAL_MS = 1_200L
         private const val NOTIFY_INTERVAL_MS = 900L
-        private const val POOL_MAX_AGE_MS = 24L * 60L * 60L * 1000L
-        private const val POOL_MAX_SIZE = 80
-        private const val WORTH_REMEMBERING_BYTES = 1_000_000L
 
         @Volatile
         private var instance: DownloadManager? = null

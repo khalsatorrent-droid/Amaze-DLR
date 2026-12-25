@@ -4,6 +4,17 @@ Write what is new under "Unreleased". The Release workflow turns it into the not
 
 ## Unreleased
 
+**Smarter proxies.** The app now handles proxies the way CNCVerse Bridge does, and adds to it.
+
+- **Finds more.** It knocks at 100 addresses at a time and gives those that answer plenty of time. Before, proxies that start slowly were thrown away although they work well.
+- **Tests on real parts of your file,** so testing moves the download forward and wastes no data. The speed is judged once the connection is up to speed, which is fairer to distant proxies.
+- **Replaces slow ones.** While lanes run below 4 Mbps it keeps looking and lets faster proxies take the slowest places.
+- **Remembers** for a day how fast each proxy really was, and leaves dead, slow and refused ones alone for a while.
+- **Notices when a server slows down.** Many are fast for a few seconds only. Proxies are now called in when that happens.
+- **Notices links that only work from your own address** and tells you, instead of searching for nothing.
+- **Uses HTTPS proxies** as well.
+- **Ignores private addresses in the lists,** so a list can never make your phone contact your own router.
+
 ## 1.2.0
 
 **Failed proxies are replaced while a download runs.**

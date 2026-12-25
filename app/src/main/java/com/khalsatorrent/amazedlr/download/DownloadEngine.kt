@@ -5,6 +5,8 @@ import com.khalsatorrent.amazedlr.core.DownloadItem
 import com.khalsatorrent.amazedlr.core.Format
 import com.khalsatorrent.amazedlr.core.ProxyCandidate
 import com.khalsatorrent.amazedlr.network.HttpRangeReader
+import com.khalsatorrent.amazedlr.network.OkHttpProxyProber
+import com.khalsatorrent.amazedlr.network.ProxyProber
 import com.khalsatorrent.amazedlr.storage.StorageHandle
 import com.khalsatorrent.amazedlr.storage.StorageManager
 import kotlinx.coroutines.CancellationException
@@ -55,8 +57,8 @@ class DownloadEngine(
     private val item: DownloadItem,
     private val control: DownloadControl,
     private val storageManager: StorageManager,
-    /** Supplies the proxy lanes; not needed for single-stream downloads. */
-    private val finder: ProxyFinder?,
+    /** Creates the finder that supplies the proxy lanes; null for single-stream downloads. */
+    private val finderFor: ((ProxyProber) -> ProxyFinder)?,
     private val onProgress: (ProgressSnapshot) -> Unit,
     private val onChunkCompleted: (chunkIndex: Int) -> Unit,
     private val onStorageReady: (storageUri: String?, localPath: String?) -> Unit
@@ -65,7 +67,7 @@ class DownloadEngine(
     private val tag = "dl ${item.id.take(4)}"
 
     suspend fun run(): EngineOutcome {
-        return if (finder != null) runMultipart(finder) else runSingle()
+        return if (finderFor != null) runMultipart(finderFor) else runSingle()
     }
 
     // ------------------------------------------------------------ multipart
@@ -113,12 +115,22 @@ class DownloadEngine(
         override fun onDirectMeasured(extraMbps: Double, oneLaneMbps: Double, allLanesMbps: Double) {
             AppLog.log {
                 "$tag direct oneLane=${Format.round1(oneLaneMbps)} allLanes=${Format.round1(allLanesMbps)} " +
-                    "extraLaneWorth=${Format.round1(extraMbps)} Mbps, proxies must reach ${Format.round1(finder!!.minSpeedMbps)}"
+                    "oneMoreLaneBrings=${Format.round1(extraMbps)} Mbps"
             }
         }
 
+        override fun onDirectSlower(eachMbps: Double) {
+            AppLog.log { "$tag direct slowed down to ${Format.round1(eachMbps)} Mbps per lane" }
+        }
+
+        /** Bytes that a proxy brought while it was being tested. */
+        fun onSample(count: Int) {
+            received.addAndGet(count.toLong())
+            viaProxies.addAndGet(count.toLong())
+        }
+
         fun chunkDone(lane: Int) {
-            chunks[lane].incrementAndGet()
+            if (lane >= 0) chunks[lane].incrementAndGet()
         }
 
         fun totals() = LongArray(count) { bytes[it].get() }
@@ -128,7 +140,7 @@ class DownloadEngine(
         }
     }
 
-    private suspend fun runMultipart(finder: ProxyFinder): EngineOutcome {
+    private suspend fun runMultipart(finderFor: (ProxyProber) -> ProxyFinder): EngineOutcome {
         val totalBytes = item.totalBytes
         val handle = try {
             storageManager.open(item, totalBytes)
@@ -143,9 +155,11 @@ class DownloadEngine(
             lanes.chunkDone(lane)
             onChunkCompleted(chunk)
         }
+        val transport = HttpPartTransport(sourceUrl, handle::writeAt, control)
+        val finder = finderFor(SampleProber(OkHttpProxyProber(), board, transport, lanes::onSample))
         val scheduler = LaneScheduler(
             board = board,
-            transport = HttpPartTransport(sourceUrl, handle::writeAt, control),
+            transport = transport,
             supply = finder,
             laneCount = lanes.count,
             directFallback = item.directFallback,
@@ -165,6 +179,7 @@ class DownloadEngine(
                 val ticker = launch {
                     var lastTime = System.nanoTime()
                     var last = lanes.totals()
+                    var lastReceived = lanes.received.get()
                     var ticks = 0
                     while (isActive) {
                         delay(500)
@@ -172,10 +187,13 @@ class DownloadEngine(
                         val seconds = (now - lastTime).coerceAtLeast(1L) / 1e9
                         val totals = lanes.totals()
                         val speeds = LongArray(totals.size) { ((totals[it] - last[it]).coerceAtLeast(0L) / seconds).toLong() }
-                        onProgress(ProgressSnapshot(before + lanes.received.get(), speeds.sum(), lanes.viaProxies.get(), lanes.live(speeds)))
+                        val received = lanes.received.get()
+                        val total = ((received - lastReceived) / seconds).toLong()
+                        lastReceived = received
+                        onProgress(ProgressSnapshot(before + received, total, lanes.viaProxies.get(), lanes.live(speeds)))
                         if (++ticks % LOG_EVERY_TICKS == 0) {
                             AppLog.log {
-                                "$tag progress ${(before + lanes.received.get()) * 100 / totalBytes}% speed=${Format.formatSpeed(speeds.sum())} " +
+                                "$tag progress ${(before + lanes.received.get()) * 100 / totalBytes}% speed=${Format.formatSpeed(total)} " +
                                     "proxyLanes=${finder.activeCount}/${lanes.count - 1} ready=${finder.readyCount}"
                             }
                         }
