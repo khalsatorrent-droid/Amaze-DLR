@@ -4,7 +4,7 @@
 Needs a booted emulator with the debug APK installed. A small web server on this machine
 stands in for a website; the emulator reaches it at 10.0.2.2.
 """
-import base64, hashlib, http.server, io, json, os, re, subprocess, sys, threading, time, zipfile
+import base64, hashlib, http.server, io, json, os, random, re, subprocess, sys, threading, time, zipfile
 import xml.etree.ElementTree as ET
 
 PACKAGE = "com.khalsatorrent.amazedlr"
@@ -27,6 +27,43 @@ def torrent_file():
     text = lambda b: b"%d:%s" % (len(b), b)
     info = b"d6:lengthi%de4:name%s12:piece lengthi%de6:pieces%se" % (len(FILE), text(b"from-torrent.bin"), piece, text(hashes))
     return b"d4:info" + info + b"8:url-list" + text(f"{SITE}/seed/".encode()) + b"e"
+
+
+SLOW = random.Random(5).randbytes(60_000_000)
+
+
+class Slow:
+    """A file from a server that gives each connection only 3 Mbps."""
+    lock = threading.Lock()
+    now = most = 0
+
+    @classmethod
+    def serve(cls, site):
+        wanted = re.match(r"bytes=(\d+)-(\d*)", site.headers.get("Range", ""))
+        start, end = (int(wanted[1]), int(wanted[2] or len(SLOW) - 1)) if wanted else (0, len(SLOW) - 1)
+        with cls.lock:
+            cls.now += 1
+            cls.most = max(cls.most, cls.now)
+        try:
+            site.send_response(206 if wanted else 200)
+            site.send_header("Content-Type", "application/octet-stream")
+            site.send_header("Accept-Ranges", "bytes")
+            if wanted:
+                site.send_header("Content-Range", f"bytes {start}-{end}/{len(SLOW)}")
+            site.send_header("Content-Length", str(end - start + 1))
+            site.end_headers()
+            at = start
+            due = time.time()
+            while site.command != "HEAD" and at <= end:
+                site.wfile.write(SLOW[at:min(at + 37_500, end + 1)])
+                at += 37_500
+                due += 0.1
+                time.sleep(max(0.0, due - time.time()))
+        except OSError:
+            site.close_connection = True
+        finally:
+            with cls.lock:
+                cls.now -= 1
 
 
 class Site(http.server.BaseHTTPRequestHandler):
@@ -66,6 +103,8 @@ class Site(http.server.BaseHTTPRequestHandler):
             file = os.path.join(MEDIA, path[len("/media/"):])
             if os.path.isfile(file):
                 return self.reply(200, open(file, "rb").read(), {"Content-Type": "text/plain"})
+        if path == "/slow/big.bin":
+            return Slow.serve(self)
         if path == "/files":
             return self.reply(200, b"<html><head><title>Files</title><meta name=viewport content='width=device-width'></head><body style='font-size:22px'><p><a href='/small.torrent'>Small torrent</a></p>"
                               b"<p><a href='/books/one.pdf'>One</a> <a href='/books/two.pdf'>Two</a> <a href='/pack.zip'>Pack</a> <a href='/second'>No file</a></p><p><button onclick='make()'>Make a file</button> <button onclick='copy()'>Copy a link</button></p><script>function copy(){var i=document.createElement(\"input\");i.value=location.origin+\"/books/copied.pdf\";document.body.appendChild(i);i.select();document.execCommand(\"copy\");i.remove()}function make(){var a=document.createElement(\"a\");"
@@ -290,6 +329,41 @@ def files():
     print("   unpacked: " + listing.replace("\n", " "))
     if "AmazeDLR/pack/notes/first.txt" not in listing or "AmazeDLR/pack/outside.txt" not in listing:
         failures.append("the archive was not unpacked correctly")
+
+
+def lanes():
+    """A server that is slow per connection: more lanes have to open, and proxies can be switched off."""
+    tap("^Downloads$")
+    tap("New download")
+    see("With proxies")
+    tap("Without proxies")
+    see("Only direct connections")
+    shot("new-download")
+    adb("shell", "input", "keyevent", "BACK")
+    time.sleep(1)
+    began = time.time()
+    send(SITE + "/slow/big.bin")
+    tap("^Downloads$")
+    tap("More for big.bin")
+    tap("Continue without proxies")
+    see("Continues without proxies", 5)
+    time.sleep(5)
+    shot("lanes")
+    done = False
+    while time.time() - began < 150 and not done:
+        time.sleep(1)
+        done = "Done" in words().split("big.bin")[1][:12] if "big.bin" in words() else False
+    print(f"   60 MB at 3 Mbps per connection: {time.time() - began:.0f} s, up to {Slow.most} connections (8 would take 20 s, 1 would take 160 s)")
+    tap("More for big.bin")
+    shot("lanes-done")
+    adb("shell", "input", "keyevent", "BACK")
+    if hashlib.sha1(adb("exec-out", "cat", "/sdcard/Download/AmazeDLR/big.bin", binary=True)).digest() != hashlib.sha1(SLOW).digest():
+        failures.append("the file over many lanes was not saved correctly")
+    if Slow.most <= 9:
+        failures.append("no extra lanes were opened")
+    tap("^Settings$")
+    see("Use proxies")
+    shot("settings-lanes")
 
 
 def scroll_to(what):
@@ -540,7 +614,7 @@ def main():
     sys.exit(1 if failures else 0)
 
 
-EXTRA = [streams, files, private_things, youtube, other_sites]
+EXTRA = [lanes, streams, files, private_things, youtube, other_sites]
 
 if __name__ == "__main__":
     main()
