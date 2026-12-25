@@ -238,18 +238,7 @@ def update():
         return "".join(re.findall(r"versionName=(\S+)", adb("shell", "dumpsys", "package", PACKAGE))[:1])
 
     print("before the update: " + version())
-    adb("shell", "am", "force-stop", PACKAGE)
-    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
-    # "Later" was tapped at the start, so the offer now waits in the settings.
-    tap("^Settings$", 40)
-    for _ in range(6):
-        if find("Update to 99.0.0"):
-            break
-        adb("shell", "input", "swipe", "500", "1700", "500", "500", "300")
-        time.sleep(1)
-    shot("settings")
-    tap("Update to 99.0.0")
-    see("Version 99.0.0 is here")
+    see("Version 99.0.0 is here", 40)
     see("A newer version")
     shot("update")
     adb("shell", "appops", "set", PACKAGE, "REQUEST_INSTALL_PACKAGES", "allow")
@@ -267,7 +256,7 @@ def update():
         shot("not-updated")
         return
     adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
-    see("report-2026.bin", 30)
+    see("New download", 30)
     shot("updated")
 
 
@@ -277,9 +266,8 @@ def main():
     adb("shell", "pm", "grant", PACKAGE, "android.permission.POST_NOTIFICATIONS")
     adb("logcat", "-c")
     adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
-    # The offer to update comes first; it is taken up at the end.
-    tap("^Later$", 40)
-    see("Amaze")
+    # Everything after this runs in the updated app.
+    update()
     shot("start")
 
     tap("^Browser$")
@@ -327,7 +315,6 @@ def main():
     see("Settings")
     for extra in EXTRA:
         extra()
-    update()
     crashed()
     stored = adb("shell", "ls", "-l", "/sdcard/Download/AmazeDLR/")
     print(stored)
