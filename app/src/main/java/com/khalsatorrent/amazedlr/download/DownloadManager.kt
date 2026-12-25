@@ -3,6 +3,7 @@ package com.khalsatorrent.amazedlr.download
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.webkit.CookieManager
 import androidx.core.content.ContextCompat
 import com.khalsatorrent.amazedlr.core.AppLog
@@ -494,6 +495,8 @@ class DownloadManager private constructor(context: Context) {
         val item = item(id) ?: throw IOException("The file is no longer there")
         val folder = item.fileName.substringBeforeLast('.').ifBlank { "Archive" }
         var count = 0
+        // Android refuses archives with names like "../file" altogether. Here such names are made harmless below.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) dalvik.system.ZipPathValidator.clearCallback()
         ZipInputStream(storage.read(item) ?: throw IOException("The file is no longer there")).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break

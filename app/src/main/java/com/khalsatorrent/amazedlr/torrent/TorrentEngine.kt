@@ -15,7 +15,10 @@ import kotlinx.coroutines.withContext
 import org.libtorrent4j.Priority
 import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.TorrentStatus
-import org.libtorrent4j.swig.torrent_flags_t
+import org.libtorrent4j.Vectors
+import org.libtorrent4j.swig.add_torrent_params
+import org.libtorrent4j.swig.byte_vector
+import org.libtorrent4j.swig.error_code
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -44,8 +47,7 @@ class TorrentEngine(
             val session = TorrentSession.acquire()
             acquired = true
             folder.mkdirs()
-            val priorities = Array(files.numFiles()) { if (it in chosen) Priority.DEFAULT else Priority.IGNORE }
-            session.download(info, folder, null, priorities, null, torrent_flags_t())
+            session.swig().async_add_torrent(parameters(files.numFiles(), chosen.toSet()))
             var handle: TorrentHandle? = null
             for (attempt in 0 until 100) {
                 handle = session.find(info.infoHash())
@@ -79,6 +81,18 @@ class TorrentEngine(
         } finally {
             if (acquired) TorrentSession.release()
         }
+    }
+
+    /** Reads the whole description: the part about the files alone does not name the servers that know others. */
+    private fun parameters(count: Int, chosen: Set<Int>): add_torrent_params {
+        val problem = error_code()
+        val parameters = add_torrent_params.load_torrent_buffer(Vectors.bytes2byte_vector(torrent), problem)
+        if (problem.value() != 0) throw StreamRefused("This is not a torrent file")
+        parameters.setSave_path(folder.absolutePath)
+        parameters.set_file_priorities(byte_vector().apply {
+            for (index in 0 until count) add((if (index in chosen) Priority.DEFAULT else Priority.IGNORE).swig().toByte())
+        })
+        return parameters
     }
 
     /** True when everything wanted is there, false when the user stopped it. */
