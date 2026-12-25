@@ -169,7 +169,7 @@ class MobileData(context: Context, private val scope: CoroutineScope, private va
         val wanted = NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .apply { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING) }
+            // Android refuses a request that asks for "not roaming", so that is checked once it is up.
             .build()
         runCatching { connectivity.requestNetwork(wanted, callback) }
             .onSuccess { request = callback }
