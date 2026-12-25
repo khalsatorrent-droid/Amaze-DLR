@@ -10,7 +10,13 @@ import java.security.cert.CertificateException
 import javax.net.ssl.SSLException
 
 /** The server or proxy answered, but not with the requested bytes. */
-class HttpStatusException(val code: Int) : IOException("HTTP $code")
+/** [retryAfterMs] is what the server asks to wait, or 0. */
+class HttpStatusException(val code: Int, val retryAfterMs: Long = 0L) : IOException("HTTP $code") {
+    companion object {
+        /** Reads a Retry-After header; dates are rare and not worth the trouble. */
+        fun retryAfter(header: String?): Long = (header?.trim()?.toLongOrNull() ?: 0L).coerceIn(0L, 3_600L) * 1000L
+    }
+}
 
 /** A problem that no other connection can solve, such as a full disk. */
 class FatalTransferException(message: String) : IOException(message)

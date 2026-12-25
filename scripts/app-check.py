@@ -103,7 +103,7 @@ class Site(http.server.BaseHTTPRequestHandler):
             file = os.path.join(MEDIA, path[len("/media/"):])
             if os.path.isfile(file):
                 return self.reply(200, open(file, "rb").read(), {"Content-Type": "text/plain"})
-        if path == "/slow/big.bin":
+        if path in ("/slow/big.bin", "/slow/boosted.bin", "/slow/patient.bin"):
             return Slow.serve(self)
         if path == "/files":
             return self.reply(200, b"<html><head><title>Files</title><meta name=viewport content='width=device-width'></head><body style='font-size:22px'><p><a href='/small.torrent'>Small torrent</a></p>"
@@ -228,6 +228,85 @@ def crashed():
     if PACKAGE in log:
         failures.append("the app crashed")
         print("CRASH\n" + log[:6000])
+
+
+def applog():
+    return adb("shell", "run-as", PACKAGE, "sh", "-c", "'cat files/log/*'").splitlines()
+
+
+def mobile_state():
+    """What Android says about mobile data."""
+    print("   mobile data on: " + adb("shell", "settings", "get", "global", "mobile_data").strip())
+    for line in adb("shell", "dumpsys", "connectivity").splitlines():
+        if "CELLULAR" in line and ("NetworkAgentInfo" in line or PACKAGE in line):
+            print("   " + line.strip()[:420])
+
+
+def boost():
+    """Wi-Fi and mobile data together. The emulator has both."""
+    print("   networks: " + " ".join(re.findall(r"type: \w+", adb("shell", "dumpsys", "connectivity", "networks")))[:200])
+    tap("^Settings$")
+    scroll_to("Wi-Fi and mobile data together")
+    tap("Wi-Fi and mobile data together")
+    # The rest of the card is further down.
+    adb("shell", "input", "swipe", "500", "1500", "500", "900", "400")
+    time.sleep(1)
+    see("Mobile data limit")
+    see("Starts with the next download|Using Wi-Fi")
+    shot("boost")
+    Slow.most = 0
+    began = time.time()
+    send(SITE + "/slow/boosted.bin")
+    time.sleep(12)
+    shot("boosting")
+    mobile_state()
+    while time.time() - began < 150 and "boosted.bin" not in adb("shell", "ls", "/sdcard/Download/AmazeDLR/"):
+        time.sleep(1)
+    print(f"   60 MB with Boost: {time.time() - began:.0f} s, up to {Slow.most} connections")
+    if hashlib.sha1(adb("exec-out", "cat", "/sdcard/Download/AmazeDLR/boosted.bin", binary=True)).digest() != hashlib.sha1(SLOW).digest():
+        failures.append("the file over Wi-Fi and mobile data was not saved correctly")
+    log = [line for line in applog() if "boost" in line.lower() or "obile" in line]
+    print("   " + "\n   ".join(line[:220] for line in log[-14:]))
+    if not any("uses mobile data" in line for line in log):
+        failures.append("mobile data was not used")
+    tap("^Settings$")
+    scroll_to("Used today|used today")
+    see("Used today|used today")
+    shot("boost-used")
+    tap("Wi-Fi and mobile data together")
+
+
+def charging():
+    """Only while charging: a download waits, starts with the cable, stops without it, and "Start now" overrules it."""
+    saved = lambda: "patient.bin" in adb("shell", "ls", "/sdcard/Download/AmazeDLR/")
+    adb("shell", "dumpsys", "battery", "unplug")
+    tap("^Settings$")
+    scroll_to("Only while charging")
+    tap("Only while charging")
+    send(SITE + "/slow/patient.bin")
+    time.sleep(3)
+    tap("^Downloads$")
+    see("Starts when the phone charges")
+    shot("waits-for-charging")
+    adb("shell", "dumpsys", "battery", "set", "ac", "1")
+    time.sleep(8)
+    if Slow.now < 1:
+        failures.append("plugging in did not start the download")
+    adb("shell", "dumpsys", "battery", "unplug")
+    see("Starts when the phone charges", 30)
+    if saved() or Slow.now > 0:
+        failures.append("unplugging did not stop the download")
+    tap("^Start now$")
+    end = time.time() + 150
+    while time.time() < end and not saved():
+        time.sleep(1)
+    print(f"   Start now without a charger: {'saved' if saved() else 'not saved'}")
+    if hashlib.sha1(adb("exec-out", "cat", "/sdcard/Download/AmazeDLR/patient.bin", binary=True)).digest() != hashlib.sha1(SLOW).digest():
+        failures.append("the interrupted download was not saved correctly")
+    adb("shell", "dumpsys", "battery", "reset")
+    tap("^Settings$")
+    scroll_to("Only while charging")
+    tap("Only while charging")
 
 
 def streams():
@@ -542,17 +621,43 @@ def update():
         failures.append("the update was not installed")
         shot("not-updated")
         return
-    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
-    see("New download", 30)
+    # The installer's "App installed" screen can come late, on top of the app that was just opened.
+    end = time.time() + 90
+    while time.time() < end:
+        if wait("App installed", 6):
+            opened = find("^Open$")
+            if opened:
+                press(opened)
+        else:
+            adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+        time.sleep(3)
+        if find("New download") and not find("App installed"):
+            break
+    if not see("New download", 30):
+        # Without the app on screen, every later step would only repeat this failure.
+        print("\nFAILED: the updated app did not open")
+        sys.exit(1)
     shot("updated")
 
 
 def main():
+    part = os.environ.get("PART", "1")
     server = http.server.ThreadingHTTPServer(("0.0.0.0", 8123), Site)
+    # The app often closes connections early, and that is fine.
+    server.handle_error = lambda *_: None
     threading.Thread(target=server.serve_forever, daemon=True).start()
     adb("shell", "pm", "grant", PACKAGE, "android.permission.POST_NOTIFICATIONS")
     adb("logcat", "-c")
     adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+    if part in globals():
+        # Only one thing, to look into it.
+        if wait("^Later$", 30):
+            tap("^Later$")
+        globals()[part]()
+        crashed()
+        print("\n".join(applog()[-60:]))
+        print("\nFAILED: " + ", ".join(failures) if failures else "\nEverything worked")
+        sys.exit(1 if failures else 0)
     # Everything after this runs in the updated app.
     update()
     shot("start")
@@ -600,7 +705,7 @@ def main():
     shot("downloads")
     tap("^Settings$")
     see("Settings")
-    for extra in EXTRA[os.environ.get("PART", "1")]:
+    for extra in EXTRA[part]:
         extra()
     crashed()
     stored = adb("shell", "ls", "-l", "/sdcard/Download/AmazeDLR/")
@@ -612,7 +717,7 @@ def main():
 
 
 # Two halves, which run side by side on two emulators.
-EXTRA = {"1": [lanes, streams, files], "2": [private_things, youtube, other_sites]}
+EXTRA = {"1": [lanes, boost, streams, files], "2": [charging, private_things, youtube, other_sites]}
 
 if __name__ == "__main__":
     main()

@@ -244,4 +244,83 @@ class LaneSchedulerTest {
         assertEquals(16, open.max())
         assertTrue("mostly the usual lanes", open.count { it <= 8 } > open.size / 2)
     }
+
+    private val data = ProxyCandidate("mobile://data", "mobile", "mobile data", 0)
+
+    private inner class Mobile(var on: Boolean = true, val limit: Long = Long.MAX_VALUE) : MobileRoute {
+        var used = 0L
+        override val maxLanes = 12
+        override fun route() = data.takeIf { on && used < limit }
+        override fun spend(bytes: Int): Boolean { used += bytes; return used < limit }
+    }
+
+    private fun boosted(mobile: Mobile, parts: Int = 80, fetch: suspend (ProxyCandidate?, PartSink, VirtualTime) -> Unit): Pair<String?, Double> {
+        val clock = VirtualTime()
+        val board = PartBoard(parts * 1024L * 1024, 1024 * 1024, parts, emptyList())
+        val transport = object : PartTransport {
+            override suspend fun fetch(proxy: ProxyCandidate?, sink: PartSink) = fetch(proxy, sink, clock)
+        }
+        val error = clock.run {
+            LaneScheduler(board, transport, Supply(proxies(0)), 8, true, 1.0, { false }, nowMs = { clock.now }, maxLanes = 32, mobile = mobile).run()
+        }
+        assertTrue(error != null || board.isDone)
+        return error to clock.now / 1000.0
+    }
+
+    @Test
+    fun mobileDataAddsItsSpeed_andTheLimitIsKept() {
+        // Each address gets 20 Mbps, however many connections it has.
+        val lanes = HashMap<Boolean, Int>()
+        suspend fun shared(proxy: ProxyCandidate?, sink: PartSink) {
+            val mobile = proxy != null
+            lanes.merge(mobile, 1, Int::plus)
+            try {
+                while (sink.room() > 0) {
+                    delay(100)
+                    sink.stored(minOf(sink.room(), 250_000L / lanes.getValue(mobile)).toInt())
+                }
+            } finally { lanes.merge(mobile, -1, Int::plus) }
+        }
+        val (_, alone) = boosted(Mobile(on = false)) { proxy, sink, _ -> shared(proxy, sink) }
+        val (_, both) = boosted(Mobile()) { proxy, sink, _ -> shared(proxy, sink) }
+        assertTrue("$alone s, $both s with mobile data", both < alone * 0.6)
+
+        val limited = Mobile(limit = 10_000_000)
+        boosted(limited) { proxy, sink, _ -> shared(proxy, sink) }
+        assertTrue("${limited.used}", limited.used in 10_000_000L..11_000_000L)
+    }
+
+    @Test
+    fun aLinkForOneAddressStaysOnWifi() {
+        var asked = 0
+        val (error, _) = boosted(Mobile()) { proxy, sink, _ -> if (proxy != null) { asked++; throw HttpStatusException(403) } else flow(sink) }
+        assertNull(error)
+        assertTrue("$asked", asked in 1..4)
+    }
+
+    @Test
+    fun aServerThatAcceptsFewConnectionsIsNotAskedAgainAndAgain() {
+        var open = 0
+        var refused = 0
+        val (error, _) = boosted(Mobile(on = false), parts = 160) { _, sink, _ ->
+            if (open >= 5) { delay(200); refused++; throw HttpStatusException(503) }
+            open++
+            try { flow(sink) } finally { open-- }
+        }
+        assertNull(error)
+        assertTrue("$refused refusals", refused <= 15)
+    }
+
+    @Test
+    fun aPauseTheServerAsksForIsRespected() {
+        var open = 0
+        val refusals = ArrayList<Long>()
+        val (error, _) = boosted(Mobile(on = false), parts = 160) { _, sink, clock ->
+            if (open >= 5) { refusals += clock.now; throw HttpStatusException(429, retryAfterMs = 60_000) }
+            open++
+            try { flow(sink) } finally { open-- }
+        }
+        assertNull(error)
+        assertTrue("$refusals", refusals.count { it in 1_000L..55_000L } <= 1)
+    }
 }

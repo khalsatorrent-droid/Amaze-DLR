@@ -12,29 +12,35 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReferenceArray
 
 /** Live counters of the lanes, starting from what an earlier run of this download reached. */
-class LaneMeter(item: DownloadItem, private val tag: String, maxLanes: Int) : LaneListener {
+class LaneMeter(item: DownloadItem, private val tag: String, maxLanes: Int, mobileLanes: Int = 0) : LaneListener {
     /** Usual lanes, and with the extra direct ones that open when they add speed. */
     val usual = item.lanes.size
     val count = maxOf(usual, maxLanes)
-    private val bytes = Array(count) { AtomicLong(item.lanes.getOrNull(it)?.bytesDownloaded ?: 0L) }
-    private val chunks = Array(count) { AtomicInteger(item.lanes.getOrNull(it)?.chunksCompleted ?: 0) }
-    private val used = Array(count) { AtomicInteger(item.lanes.getOrNull(it)?.proxiesUsed ?: 0) }
-    private val closed = AtomicIntegerArray(count)
+
+    /** All of them, with those over mobile data at the end. */
+    private val all = count + mobileLanes
+    private val bytes = Array(all) { AtomicLong(item.lanes.getOrNull(it)?.bytesDownloaded ?: 0L) }
+    private val chunks = Array(all) { AtomicInteger(item.lanes.getOrNull(it)?.chunksCompleted ?: 0) }
+    private val used = Array(all) { AtomicInteger(item.lanes.getOrNull(it)?.proxiesUsed ?: 0) }
+    private val closed = AtomicIntegerArray(all)
 
     /** Lanes shown: extra ones from the moment they first open. */
-    private val shown = AtomicInteger(usual)
-    private val proxies = AtomicReferenceArray<ProxyCandidate?>(count)
-    private val waiting = AtomicIntegerArray(count)
+    private val shown = AtomicIntegerArray(all).also { list -> repeat(usual) { list.set(it, 1) } }
+    private val proxies = AtomicReferenceArray<ProxyCandidate?>(all)
+    private val waiting = AtomicIntegerArray(all)
     val problems = ConcurrentHashMap<String, AtomicInteger>()
     val received = AtomicLong()
     val viaProxies = AtomicLong(item.proxyBytes)
+    val viaMobile = AtomicLong()
 
     override fun onRoute(lane: Int, proxy: ProxyCandidate?) {
         proxies.set(lane, proxy)
         waiting.set(lane, 0)
         closed.set(lane, 0)
-        shown.accumulateAndGet(lane + 1, ::maxOf)
-        if (proxy != null) {
+        shown.set(lane, 1)
+        if (lane >= count) {
+            AppLog.log { "$tag lane=${lane + 1} uses mobile data" }
+        } else if (proxy != null) {
             used[lane].incrementAndGet()
             AppLog.log { "$tag lane=${lane + 1} uses ${proxy.url} mbps=${Format.round1(proxy.speedMbps)}" }
         } else if (lane in 1 until usual) {
@@ -50,11 +56,11 @@ class LaneMeter(item: DownloadItem, private val tag: String, maxLanes: Int) : La
     override fun onBytes(lane: Int, count: Int) {
         bytes[lane].addAndGet(count.toLong())
         received.addAndGet(count.toLong())
-        if (proxies.get(lane) != null) viaProxies.addAndGet(count.toLong())
+        if (lane >= this.count) viaMobile.addAndGet(count.toLong()) else if (proxies.get(lane) != null) viaProxies.addAndGet(count.toLong())
     }
 
     override fun onProblem(lane: Int, proxy: ProxyCandidate?, reason: String, bytes: Long, millis: Long) {
-        val who = if (proxy == null) "direct" else "proxy"
+        val who = if (lane >= count) "mobile" else if (proxy == null) "direct" else "proxy"
         problems.computeIfAbsent("$who: $reason") { AtomicInteger() }.incrementAndGet()
         AppLog.log { "$tag lane=${lane + 1} problem ${proxy?.url ?: "direct"} \"$reason\" got=$bytes ms=$millis" }
     }
@@ -85,10 +91,13 @@ class LaneMeter(item: DownloadItem, private val tag: String, maxLanes: Int) : La
         if (lane >= 0) chunks[lane].incrementAndGet()
     }
 
-    fun totals() = LongArray(count) { bytes[it].get() }
+    fun totals() = LongArray(all) { bytes[it].get() }
 
-    fun live(speeds: LongArray, wantsProxies: Boolean) = List(shown.get()) {
-        LaneLive(proxies.get(it), waiting.get(it) == 1, bytes[it].get(), chunks[it].get(), speeds[it], used[it].get(), it >= usual, closed.get(it) == 1, !wantsProxies)
+    fun live(speeds: LongArray, wantsProxies: Boolean) = (0 until all).filter { shown.get(it) == 1 }.map {
+        LaneLive(
+            index = it, proxy = proxies.get(it), waiting = waiting.get(it) == 1, bytes = bytes[it].get(), chunks = chunks[it].get(), speedBps = speeds[it],
+            proxiesUsed = used[it].get(), extra = it in usual until count, closed = closed.get(it) == 1, mobile = it >= count, direct = !wantsProxies
+        )
     }
 
     /** Direct lanes at work and their speed together, for the log. */
@@ -117,6 +126,7 @@ class LaneMeter(item: DownloadItem, private val tag: String, maxLanes: Int) : La
                 AppLog.log {
                     "$tag progress ${percent()}% speed=${Format.formatSpeed(speed)} " +
                         direct(speeds).let { (count, together) -> "directLanes=$count bringing ${Format.formatSpeed(together)} " } +
+                        (count until all).filter { speeds[it] > 0L }.let { if (it.isEmpty()) "" else "mobileLanes=${it.size} bringing ${Format.formatSpeed(it.sumOf { lane -> speeds[lane] })} " } +
                         "proxyLanes=${finder.activeCount}/${usual - 1} ready=${finder.readyCount} resting=${finder.restingCount}"
                 }
             }
@@ -126,7 +136,7 @@ class LaneMeter(item: DownloadItem, private val tag: String, maxLanes: Int) : La
     }
 
     /** The lanes at a standstill. */
-    fun idle(finder: ProxyFinder) = live(LongArray(count), finder.wanted)
+    fun idle(finder: ProxyFinder) = live(LongArray(all), finder.wanted)
 
     fun logEnd(control: DownloadControl, error: String?, startedAt: Long) = AppLog.log {
         val seconds = (System.nanoTime() - startedAt) / 1e9
@@ -136,7 +146,7 @@ class LaneMeter(item: DownloadItem, private val tag: String, maxLanes: Int) : La
             error != null -> "failed \"$error\""
             else -> "finished"
         }
-        "$tag $result seconds=${Format.round1(seconds)} received=${received.get()} viaProxies=${viaProxies.get()} | " +
+        "$tag $result seconds=${Format.round1(seconds)} received=${received.get()} viaProxies=${viaProxies.get()} viaMobile=${viaMobile.get()} | " +
             problems.entries.sortedByDescending { it.value.get() }.joinToString { "${it.key}=${it.value.get()}" }
     }
 

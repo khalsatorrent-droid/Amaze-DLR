@@ -33,6 +33,8 @@ import com.khalsatorrent.amazedlr.stream.StreamRefused
 import com.khalsatorrent.amazedlr.torrent.Torrents
 import com.khalsatorrent.amazedlr.ui.screens.DownloadActions
 import com.khalsatorrent.amazedlr.update.Updater
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -49,6 +51,17 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
     val downloads = manager.downloads
     val settings = manager.settings
     val proxyScan = manager.proxyScan
+
+    /** Looks again every few seconds while someone watches, because the count goes on. */
+    val boostText = flow {
+        while (true) {
+            emit(manager.mobileData.let { it.state.value.text to it.budget.usedBytes })
+            delay(2_000L)
+        }
+    }.combine(manager.settings) { (state, used), settings ->
+        val limit = if (settings.boostLimitMb > 0) " of ${Format.formatBytes(settings.boostLimitMb * 1024L * 1024L)}" else ""
+        "$state. Used ${if (settings.boostMonthly) "this month" else "today"}: ${Format.formatBytes(used)}$limit."
+    }
 
     private val _messages = Channel<String>(Channel.BUFFERED)
     val messages = _messages.receiveAsFlow()

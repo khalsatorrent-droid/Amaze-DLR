@@ -76,7 +76,7 @@ class LogStore(context: Context) {
                 out.appendLine(environment())
                 out.appendLine(
                     "settings lanes=${settings.connections} gate=${settings.minProxySpeedMbps} scanLimit=${settings.scanLimit} " +
-                        "proxies=${settings.useProxies} directFallback=${settings.directFallback} wifiOnly=${settings.wifiOnly}"
+                        "boost=${settings.boost} proxies=${settings.useProxies} directFallback=${settings.directFallback} wifiOnly=${settings.wifiOnly}"
                 )
                 for (file in listOf(previous, current)) {
                     if (file.exists()) file.bufferedReader().use { it.copyTo(out) }

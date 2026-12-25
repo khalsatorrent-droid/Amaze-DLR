@@ -74,10 +74,15 @@ object DownloadNotifier {
                     .setProgress(0, 0, true)
                     .build()
             }
-            val wifi = waiting.any { it.wait == WaitReason.WIFI }
+            val text = when {
+                waiting.any { it.wait == WaitReason.WIFI } -> "Starts when Wi-Fi is connected"
+                waiting.any { it.wait == WaitReason.CHARGING } -> "Starts when the phone charges"
+                waiting.any { it.wait == WaitReason.HOURS } -> "Starts in your download hours"
+                else -> "Trying again shortly"
+            }
             return builder
                 .setContentTitle(if (waiting.size == 1) waiting.first().fileName else "${waiting.size} downloads are waiting")
-                .setContentText(if (wifi) "Starts when Wi-Fi is connected" else "Trying again shortly")
+                .setContentText(text)
                 .addAction(android.R.drawable.ic_media_pause, "Pause all", serviceAction(context, DownloadService.ACTION_PAUSE_ALL, null, 4))
                 .build()
         }

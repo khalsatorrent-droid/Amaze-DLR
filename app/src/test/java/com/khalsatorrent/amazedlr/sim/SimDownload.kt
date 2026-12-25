@@ -36,6 +36,14 @@ class DownloadResult(
 internal const val LANES = 8
 private const val GATE = 1.0
 
+/** Mobile data without a limit. */
+object SimMobile : com.khalsatorrent.amazedlr.download.MobileRoute {
+    private val data = ProxyCandidate("mobile://data", "mobile", "data", 0)
+    override fun route() = data
+    override fun spend(bytes: Int) = true
+    override val maxLanes = 12
+}
+
 /** Runs the app's real scheduler, proxy finder and scanner against [SimWorld]. */
 class SimDownload(
     private val world: SimWorld,
@@ -45,7 +53,8 @@ class SimDownload(
     private val finder: FinderTuning = FinderTuning(),
     private val fallback: Boolean = true,
     private val book: ProxyBook = ProxyBook { clock.now },
-    private val maxLanes: Int = 32
+    private val maxLanes: Int = 32,
+    private val boost: Boolean = false
 ) {
     suspend fun run(seed: Long): DownloadResult = coroutineScope {
         val chunk = Format.computeChunkSize(fileSize, LANES)
@@ -53,7 +62,7 @@ class SimDownload(
         var proxyBytes = 0L
         var laneTime = 0.0
         var retired = 0
-        val onProxySince = LongArray(maxLanes) { -1L }
+        val onProxySince = LongArray(maxLanes + 32) { -1L }
         val listener = object : LaneListener {
             override fun onRoute(lane: Int, proxy: ProxyCandidate?) {
                 if (onProxySince[lane] >= 0) laneTime += clock.now - onProxySince[lane]
@@ -68,7 +77,7 @@ class SimDownload(
                     while (left > 0) {
                         val useful = min(left, sink.room())
                         if (useful <= 0) break
-                        if (proxy != null) proxyBytes += useful
+                        if (proxy != null && proxy.protocol != "mobile") proxyBytes += useful
                         sink.stored(useful.toInt())
                         left -= useful
                     }
@@ -93,7 +102,7 @@ class SimDownload(
         }, { _, _, _ -> retired++ }, finder, nowMs = { clock.now })
         val started = clock.now
         val search = launch { supply.run() }
-        val error = LaneScheduler(board, transport, supply, LANES, fallback, GATE, { false }, listener, lanes, { clock.now }, maxLanes).run()
+        val error = LaneScheduler(board, transport, supply, LANES, fallback, GATE, { false }, listener, lanes, { clock.now }, maxLanes, if (boost) SimMobile else null).run()
         search.cancel()
         check(error == null) { "download failed: $error" }
         check(board.isDone)

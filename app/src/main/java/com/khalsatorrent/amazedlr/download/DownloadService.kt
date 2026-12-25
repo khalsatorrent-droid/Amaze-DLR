@@ -78,7 +78,7 @@ class DownloadService : Service() {
     }
 
     /** Waiting for something that can happen any moment. Scheduled downloads have an alarm instead. */
-    private fun holdsService(item: DownloadItem) = item.status == DownloadStatus.WAITING && item.wait != WaitReason.TIME
+    private fun holdsService(item: DownloadItem) = item.status == DownloadStatus.WAITING && item.wait != WaitReason.TIME && item.wait != WaitReason.HOURS
 
     override fun onDestroy() {
         scope.cancel()

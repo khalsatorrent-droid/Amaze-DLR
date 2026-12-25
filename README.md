@@ -57,7 +57,8 @@ Most "turbo downloader" apps quietly mix slow proxies into every connection, hid
 5. **Start at once.** The download does not wait for the search. All lanes download directly, and proxies take lanes over as they are found.
 6. **Open as many direct lanes as help.** Many servers limit each connection. The app doubles the number of lanes, measures, and goes on up to 32 while each new one adds speed; otherwise it closes them again and tries later. A proxy must beat the direct lane it replaces, so a server without limits is not slowed down by proxies, and a server that limits each address gets as many as possible.
 7. **Replace what fails.** When a proxy breaks, goes silent for 3 seconds, or falls far below its own best or the required speed, its lane takes the next one, preferably from another network. One that had been useful rests for a while and comes back. Three good proxies for every proxy lane are kept at hand, and remembered for the next download. While lanes run below 4 Mbps, the app also looks for faster proxies and lets them take the slowest places.
-8. **Lose nothing.** Lanes start far apart in the file and run on from part to part over the same connection. If a connection breaks, only the missing bytes of that part are fetched again. Near the end, idle lanes take over part of the slowest remaining work.
+8. **Respect the server.** When a server refuses more connections or asks to wait, the app remembers how many it accepted, stays at that number and waits as asked, up to two minutes, before it tries more.
+9. **Lose nothing.** Lanes start far apart in the file and run on from part to part over the same connection. If a connection breaks, only the missing bytes of that part are fetched again. Near the end, idle lanes take over part of the slowest remaining work.
 
 ### Chunking and resume
 
@@ -119,6 +120,9 @@ If you need guaranteed proxy throughput, free public proxies are the wrong tool 
 - **Queue**: 1–10 downloads at a time, the rest wait in line. **Start later** at a chosen time, also after a restart of the phone.
 - **Automatic new attempts** after errors (four, over about 15 minutes) and when the network or Wi-Fi is back. A refusal such as "not found" is final.
 - **Speed limit** for all downloads together.
+- **Boost** (off by default): uses Wi-Fi and mobile data at the same time, with a limit per day or per month that you set. Only for files, and never while roaming, on a VPN, or with Data Saver or battery saver on.
+- **Only while charging** and **download hours**, for example 11 pm to 6 am. Downloads wait by themselves and go on when the time has come; "Start now" in a waiting one ignores the rule.
+- **Checks before it starts**: enough free space, and before a paused download goes on, whether the file behind the link is still the same.
 - **Many links at once**, one per line, with number ranges such as `photo[01-20].jpg`.
 - **New link for an expired one**: the download continues when the file is the same size.
 - **Any folder**, also on the SD card, chosen with Android's folder picker.
@@ -361,6 +365,7 @@ The repository does not contain a signing key. A local `./gradlew :app:assembleR
 | Permission | Why |
 |---|---|
 | `INTERNET`, `ACCESS_NETWORK_STATE` | Download files, fetch free proxy feeds, detect Wi-Fi/Ethernet for Wi-Fi-only mode |
+| `CHANGE_NETWORK_STATE` | Ask Android for mobile data next to Wi-Fi while Boost is on |
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC` | Keep active downloads running in a visible foreground notification |
 | `POST_NOTIFICATIONS` | Completion, failure and progress notifications on Android 13+ |
 | `REQUEST_INSTALL_PACKAGES` | Start the installation of an update of this app after you tap Update |
@@ -370,7 +375,7 @@ The repository does not contain a signing key. A local `./gradlew :app:assembleR
 - **No accounts, analytics, ads or tracking.** The browser keeps bookmarks, history and cookies on the phone only.
 - App data stays on-device: download records, settings and the warm proxy pool are stored in internal app storage. Backups are disabled.
 - Files are saved publicly to `Downloads/AmazeDLR` on Android 10+; on Android 8–9 they go to the app-specific external `Android/data/com.khalsatorrent.amazedlr/files/Download/AmazeDLR` folder.
-- **Proxy caution:** a proxy lane carries your HTTP request (and for plain `http://` URLs, the response bytes) through a third-party server from Proxifly's or IPLocate's public list. Only use it for content you are comfortable fetching that way. Lane 1 is always direct, and proxies only join after passing the gate; there is no separate "proxies off" switch in v1.0.x, so raise the gate and disable direct fallback to minimize proxy use. Prefer HTTPS links. No proxy binary or private proxy service is bundled.
+- **Proxy caution:** a proxy lane carries your HTTP request (and for plain `http://` URLs, the response bytes) through a third-party server from Proxifly's or IPLocate's public list. Only use it for content you are comfortable fetching that way. Lane 1 is always direct, and proxies only join after passing the gate. They can be switched off in Settings or for a single download. Prefer HTTPS links. No proxy binary or private proxy service is bundled.
 - **Clear-text traffic** is enabled in the manifest because many legitimate direct links are plain `http://`; HTTPS is used automatically whenever the link supports it.
 
 ---
@@ -384,6 +389,7 @@ Settings → **Log** keeps a record of every search and lane: which proxies pass
 ## Known limits
 
 - **No live streams, no DRM.**
+- **Boost counts what the app itself uses** and stops before your limit. Your provider may count slightly differently. It does not speed up MEGA, YouTube or a server that limits each file rather than each address.
 - **Torrents** need Android 9 or newer. An interrupted torrent is checked first when it continues, which takes a while for large ones.
 - **YouTube can stop working** when YouTube changes something, until an update of the app. Videos for logged-in users only cannot be saved.
 - **Google logins** are often refused inside other apps, so files on Google Drive that are only shared with you may not work.

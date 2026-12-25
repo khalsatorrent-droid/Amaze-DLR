@@ -65,6 +65,8 @@ class DownloadEngine(
     private val onChunkCompleted: (chunkIndex: Int) -> Unit,
     /** Direct lanes are opened up to this number while they add speed. */
     private val maxLanes: Int = 0,
+    /** Mobile data next to Wi-Fi, when this download may use it. */
+    private val mobile: MobileRoute? = null,
     /** For files that arrive encrypted. */
     private val transform: ((ByteBuffer, Long) -> ByteBuffer)? = null,
     private val onStorageReady: (storageUri: String?, localPath: String?) -> Unit
@@ -88,7 +90,7 @@ class DownloadEngine(
         onStorageReady(handle.uri, handle.localPath)
 
         val before = Format.completedBytes(item.completedChunks, item.chunkSize, totalBytes)
-        val lanes = LaneMeter(item, tag, maxLanes)
+        val lanes = LaneMeter(item, tag, maxLanes, mobile?.maxLanes ?: 0)
         val board = PartBoard(totalBytes, item.chunkSize, item.totalChunks, item.completedChunks) { lane, chunk ->
             lanes.chunkDone(lane)
             onChunkCompleted(chunk)
@@ -105,6 +107,7 @@ class DownloadEngine(
             shouldStop = { control.shouldStop },
             listener = lanes,
             maxLanes = lanes.count,
+            mobile = mobile,
             limited = { SpeedLimiter.bytesPerSecond > 0L }
         )
         val startedAt = System.nanoTime()

@@ -21,12 +21,14 @@ class NetworkMonitor(context: Context) {
             capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
     }
 
-    /** Calls [action] whenever a network becomes usable or changes its kind. */
+    /** Calls [action] whenever a network becomes usable, changes its kind or goes away. */
     fun onChange(action: () -> Unit) {
         connectivityManager.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network: android.net.Network, networkCapabilities: NetworkCapabilities) {
                 if (networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) action()
             }
+
+            override fun onLost(network: android.net.Network) = action()
         })
     }
 }

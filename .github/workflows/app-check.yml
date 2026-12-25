@@ -6,6 +6,9 @@ name: App check
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      only:
+        description: Try only one part of the app, by the name of its function in scripts/app-check.py
 
 permissions:
   contents: read
@@ -21,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2]
+        part: ${{ inputs.only && fromJSON(format('["{0}"]', inputs.only)) || fromJSON('["1", "2"]') }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-java@v5

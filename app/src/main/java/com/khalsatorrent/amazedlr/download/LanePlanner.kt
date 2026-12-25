@@ -15,8 +15,11 @@ data class LaneLive(
     /** Opened beyond the usual lanes because it adds speed, and closed again when it no longer did. */
     val extra: Boolean = false,
     val closed: Boolean = false,
+    /** Runs over mobile data. */
+    val mobile: Boolean = false,
     /** The user wants no proxies, so a direct lane is not a stopgap. */
-    val direct: Boolean = false
+    val direct: Boolean = false,
+    val index: Int = 0
 )
 
 /** Pure mapping between the engine's lanes and what is stored and shown for them. */
@@ -38,7 +41,7 @@ object LanePlanner {
 
     /** All lanes as they are now; [lanes] may be shorter, because extra lanes come and go. */
     fun showAll(lanes: List<LaneInfo>, live: List<LaneLive>): List<LaneInfo> =
-        live.mapIndexed { index, now -> show(lanes.getOrNull(index) ?: LaneInfo(index = index, label = ""), now) }
+        live.map { now -> show(lanes.firstOrNull { it.index == now.index } ?: LaneInfo(index = now.index, label = ""), now) }
 
     /** Updates [lane] with its live state. Totals are taken from [live] as they are. */
     fun show(lane: LaneInfo, live: LaneLive): LaneInfo {
@@ -58,6 +61,7 @@ object LanePlanner {
         )
         val proxy = live.proxy
         return when {
+            live.mobile -> base.copy(label = if (live.closed) "Mobile data · Closed" else "Mobile data", isDirect = true, isFallback = false)
             live.extra -> base.copy(label = if (live.closed) "$number · Closed" else "$number · Extra direct", isDirect = true, isFallback = false)
             lane.index == 0 || live.direct && proxy == null -> base.copy(label = "$number · Direct", isDirect = true, isFallback = false)
             proxy != null -> base.copy(
