@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Delay
 import kotlinx.coroutines.DisposableHandle
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
@@ -15,7 +16,7 @@ import kotlin.coroutines.CoroutineContext
  * A single-threaded dispatcher whose clock jumps straight to the next event, so a
  * 90-second scan runs in a few milliseconds and always gives the same result.
  */
-@OptIn(InternalCoroutinesApi::class)
+@OptIn(InternalCoroutinesApi::class, ExperimentalCoroutinesApi::class)
 class VirtualTime : CoroutineDispatcher(), Delay {
     private class Event(val at: Long, val order: Long, val block: Runnable) {
         var cancelled = false
@@ -54,7 +55,6 @@ class VirtualTime : CoroutineDispatcher(), Delay {
             now = event.at
             event.block.run()
         }
-        @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
         return result.getCompleted()
     }
 }

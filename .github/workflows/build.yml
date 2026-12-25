@@ -28,11 +28,19 @@ jobs:
           cache: gradle
       - name: Test and build
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease
-      - name: Show the proxy simulation
+      - name: Show the results
         if: always()
         run: |
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import glob, xml.etree.ElementTree as ET
+          suites = [ET.parse(f).getroot() for f in sorted(glob.glob("app/build/test-results/testDebugUnitTest/*.xml"))]
+          print("## Tests\n\n| Class | Tests | Failed | Seconds |\n|---|---|---|---|")
+          for s in suites:
+              failed = int(s.get("failures")) + int(s.get("errors"))
+              print(f"| {s.get('name').rsplit('.', 1)[-1]} | {s.get('tests')} | {failed} | {float(s.get('time')):.1f} |")
+          PY
           if [ -f app/build/reports/proxy-simulation.md ]; then
-            { echo "## Simulated proxy scans"; echo; cat app/build/reports/proxy-simulation.md; } >> "$GITHUB_STEP_SUMMARY"
+            { echo; echo "## Simulated proxy scans"; echo; cat app/build/reports/proxy-simulation.md; } >> "$GITHUB_STEP_SUMMARY"
           fi
       - uses: actions/upload-artifact@v6
         with:
