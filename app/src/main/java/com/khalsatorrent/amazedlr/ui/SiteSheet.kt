@@ -23,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -102,7 +103,12 @@ private fun Choices(offer: SiteOffer, onDownload: (List<DownloadRequest>) -> Uni
     var chosen by remember(offer) { mutableStateOf(if (offer.pickMany) offer.choices.indices.toSet() else emptySet()) }
     Text(offer.title, style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
     if (offer.detail.isNotBlank()) Text(offer.detail, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
-    Spacer(Modifier.height(10.dp))
+    if (offer.pickMany && offer.choices.size > 1) {
+        val all = chosen.size == offer.choices.size
+        TextButton({ chosen = if (all) emptySet() else offer.choices.indices.toSet() }) { Text(if (all) "Choose none" else "Choose all") }
+    } else {
+        Spacer(Modifier.height(10.dp))
+    }
     LazyColumn(Modifier.heightIn(max = 440.dp)) {
         itemsIndexed(offer.choices) { index, choice ->
             val pick = {

@@ -134,6 +134,12 @@ If you need guaranteed proxy throughput, free public proxies are the wrong tool 
 - **YouTube** videos and shorts, up to the best quality the phone can join, or only the sound. Read with the [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor).
 - Live broadcasts and copy-protected (DRM) videos cannot be saved.
 
+### Cloud storage
+Paste, share or open a link and choose files. The site is asked again at every start, so downloads continue after an address has expired.
+- **MEGA** files and folders, decrypted on the phone while they arrive. Direct lanes only: MEGA counts free downloads per address, and the app does not get around that.
+- **Google Drive** files and folders shared with everyone who has the link. Documents, tables and slides come as DOCX, XLSX and PPTX.
+- **TeraBox** with your own login, made once in the app's browser.
+
 ### Browser
 - **Takes over downloads** from any page, with the browser's login, browser type and referring page, and asks for name and size first.
 - **Finds media**: a small script watches what the page and the players embedded in it load, so videos are found even when their address says nothing. Each is listed with quality, length and size.
@@ -259,7 +265,7 @@ Amaze-DLR/
 │     │  │  ├─ browser/     Browser.kt  BrowserTab.kt  BrowserStore.kt
 │     │  │  │                HostBlocker.kt  MediaFinder.kt  PageWatcher.kt  WebAddress.kt
 │     │  │  ├─ stream/      StreamFetcher.kt  HlsPlaylist.kt  DashManifest.kt  MediaJoiner.kt …
-│     │  │  ├─ sites/       Site.kt  YouTube.kt
+│     │  │  ├─ sites/       Site.kt  YouTube.kt  Mega.kt  GoogleDrive.kt  TeraBox.kt  FileKey.kt
 │     │  │  ├─ platform/    DownloadIntents.kt
 │     │  │  ├─ update/      AppUpdate.kt  Updater.kt
 │     │  │  └─ ui/          AmazeApp.kt  AmazeViewModel.kt  NewDownloadSheet.kt
@@ -366,6 +372,8 @@ Settings → **Log** keeps a record of every search and lane: which proxies pass
 
 - **No BitTorrent, no live streams, no DRM.**
 - **YouTube can stop working** when YouTube changes something, until an update of the app. Videos for logged-in users only cannot be saved.
+- **Google logins** are often refused inside other apps, so files on Google Drive that are only shared with you may not work.
+- **TeraBox** changes its site often and sometimes asks to prove that a person is there. Then open the link in the app's browser and use the buttons there.
 - **No `blob:` downloads.** Files that a page creates itself in the browser cannot be saved.
 - **No proxy authentication.** The Proxifly and IPLocate free feeds are unauthenticated; authenticated proxies are not supported.
 - **Free-proxy throughput is not guaranteed.** The default 1.0 Mbps gate may legitimately yield zero qualifying proxies; the 500 Kbps floor is available as an explicit opt-in, and direct fallback is the transparent alternative.
