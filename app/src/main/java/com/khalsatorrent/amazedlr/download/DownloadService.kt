@@ -8,6 +8,9 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.ServiceCompat
+import com.khalsatorrent.amazedlr.core.DownloadItem
+import com.khalsatorrent.amazedlr.core.DownloadStatus
+import com.khalsatorrent.amazedlr.core.WaitReason
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,16 +30,21 @@ class DownloadService : Service() {
         val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AmazeDLR:downloads").apply {
             setReferenceCounted(false)
-            acquire(6L * 60L * 60L * 1000L)
         }
         scope.launch {
             DownloadManager.get(applicationContext).downloads
-                .map { list -> list.count { it.status.isActive } }
+                .map { list -> list.count { it.status.isActive } to list.filter(::holdsService).mapNotNull { it.wait }.toSet() }
                 .distinctUntilChanged()
-                .collect { active ->
-                    if (started && active == 0) {
+                .collect { (active, waits) ->
+                    // While waiting for Wi-Fi the phone may sleep; an automatic new attempt is due within minutes.
+                    when {
+                        active > 0 -> wakeLock?.acquire(6L * 60L * 60L * 1000L)
+                        WaitReason.RETRY in waits -> wakeLock?.acquire(12L * 60L * 1000L)
+                        else -> wakeLock?.let { if (it.isHeld) it.release() }
+                    }
+                    if (started && active == 0 && waits.isEmpty()) {
                         stopSelf()
-                    } else if (active > 0) {
+                    } else if (active > 0 || waits.isNotEmpty()) {
                         DownloadNotifier.updateProgress(applicationContext, DownloadManager.get(applicationContext).downloads.value)
                     }
                 }
@@ -55,18 +63,22 @@ class DownloadService : Service() {
         ServiceCompat.startForeground(this, DownloadNotifier.FOREGROUND_ID, notification, foregroundType)
 
         when (intent?.action) {
-            ACTION_START, ACTION_RESUME -> intent.getStringExtra(EXTRA_ID)?.let { manager.start(it) }
+            // ACTION_START only keeps the app alive; the manager has started the download already.
+            ACTION_RESUME -> intent.getStringExtra(EXTRA_ID)?.let { manager.start(it) }
             ACTION_PAUSE -> intent.getStringExtra(EXTRA_ID)?.let { manager.pause(it) }
             ACTION_CANCEL -> intent.getStringExtra(EXTRA_ID)?.let { manager.cancel(it) }
             ACTION_PAUSE_ALL -> manager.pauseAll()
             ACTION_RESUME_ALL -> manager.resumeAll()
             ACTION_CANCEL_ALL -> manager.cancelAllActive()
         }
-        if (manager.downloads.value.none { it.status.isActive }) {
+        if (manager.downloads.value.none { it.status.isActive || holdsService(it) }) {
             stopSelf()
         }
         return START_NOT_STICKY
     }
+
+    /** Waiting for something that can happen any moment. Scheduled downloads have an alarm instead. */
+    private fun holdsService(item: DownloadItem) = item.status == DownloadStatus.WAITING && item.wait != WaitReason.TIME
 
     override fun onDestroy() {
         scope.cancel()
@@ -76,6 +88,12 @@ class DownloadService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    /** Android 15 and newer allow six hours a day and crash apps that go on after that. */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        DownloadManager.get(applicationContext).pauseAll("Android stops long background downloads after 6 hours a day. Open the app and tap Resume.")
+        stopSelf()
+    }
 
     companion object {
         const val ACTION_START = "com.khalsatorrent.amazedlr.action.START"

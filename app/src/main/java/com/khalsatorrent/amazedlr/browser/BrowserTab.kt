@@ -6,8 +6,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import java.util.concurrent.ConcurrentHashMap
 
 /** One tab. An empty [url] is the start page. The page itself is only created when the tab is shown. */
 class BrowserTab(val id: Long, val private: Boolean, url: String = "", title: String = "") {
@@ -27,7 +29,29 @@ class BrowserTab(val id: Long, val private: Boolean, url: String = "", title: St
         internal set
     var blocked by mutableIntStateOf(0)
         internal set
-    val media = mutableStateListOf<MediaLink>()
+
+    /** Everything found on the page. The screen shows [offers]. */
+    internal val media = mutableStateListOf<MediaLink>()
+    val details = mutableStateMapOf<String, MediaDetail>()
+
+    /** Playlists that only are a quality or the sound of another stream in the list. */
+    internal val partsOfStreams = mutableStateListOf<String>()
+    internal val asked = HashSet<String>()
+
+    /** Which page loaded a media file. Written on the network thread. */
+    internal val referers = ConcurrentHashMap<String, String>()
+
+    /** Streams first, then what is playing, then the rest. */
+    val offers: List<MediaLink>
+        get() = media.filter { it.url !in partsOfStreams }.sortedBy { if (it.kind == MediaKind.STREAM) 0 else if (it.seconds > 0) 1 else 2 }
+
+    internal fun forgetMedia() {
+        media.clear()
+        details.clear()
+        partsOfStreams.clear()
+        asked.clear()
+        referers.clear()
+    }
 
     /** Matches of "find in page": current (from 1) to total. */
     var found by mutableStateOf(0 to 0)

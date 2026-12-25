@@ -8,7 +8,15 @@ data class DownloadRequest(
     /** Name to save under; null takes the server's. */
     val fileName: String? = null,
     /** Size if already known. */
-    val bytes: Long = -1L
+    val bytes: Long = -1L,
+    /** A video stream, even if the link does not look like one. */
+    val stream: Boolean = false,
+    val streamHeight: Int = 0,
+    /** For links to a page of a site the app knows, see [com.khalsatorrent.amazedlr.sites.Site]. */
+    val site: String? = null,
+    val choice: String = "",
+    /** Start at this time instead of now. */
+    val startAt: Long = 0L
 )
 
 /**

@@ -14,6 +14,7 @@ import com.khalsatorrent.amazedlr.R
 import com.khalsatorrent.amazedlr.core.DownloadItem
 import com.khalsatorrent.amazedlr.core.DownloadStatus
 import com.khalsatorrent.amazedlr.core.Format
+import com.khalsatorrent.amazedlr.core.WaitReason
 import com.khalsatorrent.amazedlr.storage.StorageManager
 
 object DownloadNotifier {
@@ -65,10 +66,19 @@ object DownloadNotifier {
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
 
         if (active.isEmpty()) {
+            val waiting = items.filter { it.status == DownloadStatus.WAITING && it.wait != WaitReason.TIME }
+            if (waiting.isEmpty()) {
+                return builder
+                    .setContentTitle("Amaze DLR")
+                    .setContentText("Preparing download…")
+                    .setProgress(0, 0, true)
+                    .build()
+            }
+            val wifi = waiting.any { it.wait == WaitReason.WIFI }
             return builder
-                .setContentTitle("Amaze DLR")
-                .setContentText("Preparing download…")
-                .setProgress(0, 0, true)
+                .setContentTitle(if (waiting.size == 1) waiting.first().fileName else "${waiting.size} downloads are waiting")
+                .setContentText(if (wifi) "Starts when Wi-Fi is connected" else "Trying again shortly")
+                .addAction(android.R.drawable.ic_media_pause, "Pause all", serviceAction(context, DownloadService.ACTION_PAUSE_ALL, null, 4))
                 .build()
         }
 
@@ -85,6 +95,7 @@ object DownloadNotifier {
                     "${Format.formatSpeed(item.speedBps)} • ${Format.formatBytes(item.downloadedBytes)}"
                 }
                 DownloadStatus.PAUSED -> "Paused • $percent%"
+                DownloadStatus.WAITING -> "Waiting"
                 DownloadStatus.COMPLETED -> "Complete"
                 DownloadStatus.FAILED -> item.error ?: "Failed"
             }

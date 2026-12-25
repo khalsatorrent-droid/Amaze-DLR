@@ -10,6 +10,7 @@ import android.provider.MediaStore
 import android.system.Os
 import androidx.core.content.FileProvider
 import com.khalsatorrent.amazedlr.core.DownloadItem
+import com.khalsatorrent.amazedlr.core.Format
 import java.io.Closeable
 import java.io.File
 import java.io.FileOutputStream
@@ -71,7 +72,11 @@ class StorageHandle internal constructor(
  * Android 8-9 uses the app's external Downloads directory, which needs no
  * storage permission.
  */
-class StorageManager(context: Context) {
+class StorageManager(
+    context: Context,
+    /** Whether files are sorted into folders by kind. */
+    private val sorted: () -> Boolean = { false }
+) {
     private val appContext = context.applicationContext
     private val resolver = appContext.contentResolver
 
@@ -84,6 +89,7 @@ class StorageManager(context: Context) {
     }
 
     fun deletePartial(item: DownloadItem) {
+        if (item.stream) runCatching { streamFolder(item).deleteRecursively() }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !item.storageUri.isNullOrBlank()) {
             runCatching { resolver.delete(Uri.parse(item.storageUri), null, null) }
         }
@@ -91,6 +97,25 @@ class StorageManager(context: Context) {
             runCatching { File(item.localPath).delete() }
         }
     }
+
+    /** Renames the file and returns its new path or address, or null when that is not possible. */
+    fun rename(item: DownloadItem, name: String): DownloadItem? = runCatching {
+        if (!item.storageUri.isNullOrBlank()) {
+            val values = ContentValues().apply { put(MediaStore.Downloads.DISPLAY_NAME, name) }
+            if (resolver.update(Uri.parse(item.storageUri), values, null, null) > 0) item.copy(fileName = name) else null
+        } else {
+            val from = File(item.localPath ?: return item.copy(fileName = name))
+            val to = uniqueLegacyFile(from.parentFile!!, name)
+            if (from.renameTo(to)) item.copy(fileName = to.name, localPath = to.absolutePath) else null
+        }
+    }.getOrNull()
+
+    fun read(item: DownloadItem): java.io.InputStream? = contentUri(item)?.let { uri ->
+        if (item.storageUri.isNullOrBlank()) item.localPath?.let { File(it).inputStream() } else resolver.openInputStream(uri)
+    }
+
+    /** Where the parts of a stream are collected. */
+    fun streamFolder(item: DownloadItem): File = File(appContext.externalCacheDir ?: appContext.cacheDir, "streams/${item.id}")
 
     fun contentUri(item: DownloadItem): Uri? {
         if (!item.storageUri.isNullOrBlank()) return Uri.parse(item.storageUri)
@@ -102,7 +127,7 @@ class StorageManager(context: Context) {
 
     private fun openMediaStore(item: DownloadItem, totalBytes: Long): StorageHandle {
         val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        val relativePath = Environment.DIRECTORY_DOWNLOADS + "/AmazeDLR/"
+        val relativePath = Environment.DIRECTORY_DOWNLOADS + "/" + Format.folderFor(item.fileName, sorted())
 
         // Resume an existing pending MediaStore entry when possible.
         val existingUri = item.storageUri?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
@@ -180,7 +205,7 @@ class StorageManager(context: Context) {
     private fun openLegacy(item: DownloadItem, totalBytes: Long): StorageHandle {
         val baseDir = appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
             ?: File(appContext.filesDir, "downloads")
-        val dir = File(baseDir, "AmazeDLR")
+        val dir = File(baseDir, Format.folderFor(item.fileName, sorted()))
         if (!dir.exists() && !dir.mkdirs()) throw IOException("Could not create download directory")
 
         val existing = item.localPath?.let { File(it) }?.takeIf { it.exists() }

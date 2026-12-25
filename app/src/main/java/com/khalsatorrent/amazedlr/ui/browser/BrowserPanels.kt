@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -68,6 +69,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -93,13 +95,19 @@ import com.khalsatorrent.amazedlr.browser.Browser
 import com.khalsatorrent.amazedlr.browser.BrowserPrompt
 import com.khalsatorrent.amazedlr.browser.BrowserTab
 import com.khalsatorrent.amazedlr.browser.FullScreenVideo
+import com.khalsatorrent.amazedlr.browser.MediaDetail
+import com.khalsatorrent.amazedlr.browser.MediaFinder
 import com.khalsatorrent.amazedlr.browser.MediaKind
+import com.khalsatorrent.amazedlr.browser.MediaLink
 import com.khalsatorrent.amazedlr.browser.SearchEngine
 import com.khalsatorrent.amazedlr.browser.WebAddress
 import com.khalsatorrent.amazedlr.core.AppSettings
 import com.khalsatorrent.amazedlr.core.DownloadRequest
 import com.khalsatorrent.amazedlr.core.Format
+import com.khalsatorrent.amazedlr.download.DownloadControl
 import com.khalsatorrent.amazedlr.network.DirectProbe
+import com.khalsatorrent.amazedlr.stream.StreamFetcher
+import com.khalsatorrent.amazedlr.stream.StreamQuality
 import com.khalsatorrent.amazedlr.ui.components.FilterPill
 import com.khalsatorrent.amazedlr.ui.components.GradientButton
 import com.khalsatorrent.amazedlr.ui.components.OutlinedActionButton
@@ -193,15 +201,17 @@ internal fun BrowserPanels(
             }
         }
         BrowserPanel.MEDIA -> Sheet("Found on this page", close) {
-            if (tab.media.isEmpty()) Hint("Nothing found yet. Start the video or music on the page, then look again.")
+            val offers = tab.offers
+            LaunchedEffect(offers.size) { browser.inspectMedia(tab) }
+            if (offers.isEmpty()) Hint("Nothing found yet. Start the video or music on the page, then look again.")
             LazyColumn(Modifier.heightIn(max = 460.dp)) {
-                items(tab.media, key = { it.url }) { link ->
-                    val stream = link.kind == MediaKind.STREAM
+                items(offers, key = { it.url }) { link ->
+                    val detail = tab.details[link.url]
                     ChoiceRow(
                         icon = if (link.kind == MediaKind.AUDIO) Icons.Rounded.MusicNote else Icons.Rounded.Movie,
                         title = link.name,
-                        detail = "${link.kind.label} · ${WebAddress.hostOf(link.url)}" + if (stream) " · saving streams comes with the next version" else "",
-                        enabled = !stream
+                        detail = describe(link, detail),
+                        enabled = detail?.problem == null
                     ) {
                         browser.offer(tab, link)
                         close()
@@ -243,8 +253,15 @@ internal fun BrowserPrompts(browser: Browser, onDownload: (DownloadRequest) -> U
         is BrowserPrompt.Download -> Sheet("Download this file?", close) {
             var name by remember(prompt) { mutableStateOf(prompt.name) }
             var bytes by remember(prompt) { mutableLongStateOf(prompt.request.bytes) }
+            val stream = prompt.request.stream || MediaFinder.kindOf(prompt.request.url) == MediaKind.STREAM
+            var qualities by remember(prompt) { mutableStateOf(emptyList<StreamQuality>()) }
+            var chosen by remember(prompt) { mutableIntStateOf(0) }
             LaunchedEffect(prompt) {
-                if (bytes <= 0L) {
+                if (stream) {
+                    qualities = withContext(Dispatchers.IO) {
+                        runCatching { StreamFetcher(prompt.request.headers, DownloadControl()).qualities(prompt.request.url) }.getOrDefault(emptyList())
+                    }.distinctBy { it.label }
+                } else if (bytes <= 0L) {
                     bytes = withContext(Dispatchers.IO) {
                         runCatching { DirectProbe.probe(prompt.request.url, prompt.request.headers).totalBytes }.getOrDefault(-1L)
                     }
@@ -252,13 +269,19 @@ internal fun BrowserPrompts(browser: Browser, onDownload: (DownloadRequest) -> U
             }
             OutlinedTextField(name, { name = it }, label = { Text("File name") }, maxLines = 2, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(8.dp))
-            Hint("${WebAddress.hostOf(prompt.request.url)} · ${if (bytes > 0L) Format.formatBytes(bytes) else "size not known"}")
+            Hint("${WebAddress.hostOf(prompt.request.url)} · ${if (stream) "video stream, saved as a video file" else if (bytes > 0L) Format.formatBytes(bytes) else "size not known"}")
+            if (qualities.size > 1) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                    qualities.forEachIndexed { index, quality -> FilterPill(quality.label, chosen == index, { chosen = index }) }
+                }
+            }
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GradientButton("Download", {
                     // An unchanged name is only a guess from the link; the server may know better.
-                    val chosen = name.trim().takeIf { it.isNotEmpty() && (it != prompt.name || prompt.request.fileName != null) }
-                    onDownload(prompt.request.copy(fileName = chosen))
+                    val height = qualities.getOrNull(chosen)?.height ?: 0
+                    val typed = name.trim().takeIf { it.isNotEmpty() && (it != prompt.name || prompt.request.fileName != null) }
+                    onDownload(prompt.request.copy(fileName = typed, stream = stream, streamHeight = height))
                     close()
                 }, icon = Icons.Rounded.Download, height = 48.dp)
                 OutlinedActionButton("Copy link", { copy(context, prompt.request.url); close() }, height = 48.dp)
@@ -308,6 +331,24 @@ internal fun BrowserPrompts(browser: Browser, onDownload: (DownloadRequest) -> U
             )
         }
     }
+}
+
+private fun describe(link: MediaLink, detail: MediaDetail?): String {
+    detail?.problem?.let { return it }
+    val seconds = detail?.seconds?.takeIf { it > 0 } ?: link.seconds
+    val heights = detail?.heights.orEmpty()
+    return listOfNotNull(
+        link.kind.label,
+        when {
+            heights.size > 1 -> "${heights.last()}p to ${heights.first()}p"
+            heights.size == 1 -> "${heights.first()}p"
+            link.height > 0 -> "${link.height}p"
+            else -> null
+        },
+        if (seconds > 0) Format.formatEta(seconds.toLong()) else null,
+        detail?.bytes?.takeIf { it > 0L }?.let(Format::formatBytes),
+        WebAddress.hostOf(link.url)
+    ).joinToString(" · ")
 }
 
 /** A video that the page shows in full screen. */

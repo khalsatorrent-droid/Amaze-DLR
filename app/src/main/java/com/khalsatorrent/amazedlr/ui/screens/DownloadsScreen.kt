@@ -84,6 +84,7 @@ fun DownloadsScreen(
     onRemove: (String) -> Unit,
     onOpen: (DownloadItem) -> Unit,
     onShare: (DownloadItem) -> Unit,
+    actions: DownloadActions,
     onPauseAll: () -> Unit,
     onResumeAll: () -> Unit,
     onNewDownload: () -> Unit,
@@ -115,13 +116,13 @@ fun DownloadsScreen(
             compareBy<DownloadItem> { item ->
                 when (item.status) {
                     DownloadStatus.PROBING, DownloadStatus.SCANNING, DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING -> 0
-                    DownloadStatus.PAUSED, DownloadStatus.FAILED -> 1
+                    DownloadStatus.WAITING, DownloadStatus.PAUSED, DownloadStatus.FAILED -> 1
                     DownloadStatus.COMPLETED -> 2
                 }
             }.thenByDescending { it.createdAt }
         )
         when (selectedFilter) {
-            "active" -> ordered.filter { it.status.isActive }
+            "active" -> ordered.filter { it.status.isActive || it.status == DownloadStatus.WAITING }
             "paused" -> ordered.filter { it.status == DownloadStatus.PAUSED }
             "failed" -> ordered.filter { it.status == DownloadStatus.FAILED }
             "done" -> ordered.filter { it.status == DownloadStatus.COMPLETED }
@@ -272,7 +273,8 @@ fun DownloadsScreen(
                         onCancel = { onCancel(item.id) },
                         onRemove = { onRemove(item.id) },
                         onOpen = { onOpen(item) },
-                        onShare = { onShare(item) }
+                        onShare = { onShare(item) },
+                        actions = actions
                     )
                 }
             }

@@ -3,6 +3,8 @@ package com.khalsatorrent.amazedlr.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,6 +54,7 @@ import com.khalsatorrent.amazedlr.core.Links
 import com.khalsatorrent.amazedlr.core.ProxyGate
 import com.khalsatorrent.amazedlr.ui.components.BrandMark
 import com.khalsatorrent.amazedlr.ui.components.GlassCard
+import com.khalsatorrent.amazedlr.ui.components.FilterPill
 import com.khalsatorrent.amazedlr.ui.components.InfoRow
 import com.khalsatorrent.amazedlr.ui.components.OutlinedActionButton
 import com.khalsatorrent.amazedlr.ui.components.PillSelector
@@ -306,6 +309,38 @@ fun SettingsScreen(
                 }
             }
 
+            item(key = "downloads") {
+                SettingsCard(kicker = "DOWNLOADS", tint = palette.accentMint) {
+                    Text("At the same time", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
+                    Spacer(Modifier.height(8.dp))
+                    PillRow(listOf(1, 2, 3, 5, 10), settings.maxActive, { it.toString() }) { onSettingsChange(settings.copy(maxActive = it)) }
+                    Spacer(Modifier.height(6.dp))
+                    Text("More downloads wait in line and start by themselves.", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    Spacer(Modifier.height(14.dp))
+                    Text("Speed limit for all downloads", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
+                    Spacer(Modifier.height(8.dp))
+                    PillRow(listOf(0, 256, 512, 1024, 2048, 5120, 10240), settings.speedLimitKb, {
+                        if (it == 0) "None" else if (it < 1024) "$it KB/s" else "${it / 1024} MB/s"
+                    }) { onSettingsChange(settings.copy(speedLimitKb = it)) }
+                    Spacer(Modifier.height(14.dp))
+                    ToggleRow(
+                        title = "Try again automatically",
+                        subtitle = "After an error, up to four more attempts over about 15 minutes, and as soon as the network is back.",
+                        checked = settings.autoRetry,
+                        onChange = { onSettingsChange(settings.copy(autoRetry = it)) },
+                        palette = palette
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    ToggleRow(
+                        title = "Sort into folders",
+                        subtitle = "Videos, music, pictures, documents, archives and apps each get their own folder in Downloads/AmazeDLR.",
+                        checked = settings.sortFolders,
+                        onChange = { onSettingsChange(settings.copy(sortFolders = it)) },
+                        palette = palette
+                    )
+                }
+            }
+
             item(key = "log") {
                 SettingsCard(kicker = "LOG", tint = palette.accentCyan) {
                     ToggleRow(
@@ -353,7 +388,7 @@ fun SettingsScreen(
                                 color = palette.textPrimary
                             )
                             Text(
-                                text = "Version ${BuildConfig.VERSION_NAME} · MIT License",
+                                text = "Version ${BuildConfig.VERSION_NAME} · GPL-3.0 License",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.textSecondary
                             )
@@ -609,6 +644,16 @@ private fun ScaleLabels(start: String, middle: String, end: String, palette: Ama
             textAlign = TextAlign.End,
             modifier = Modifier.weight(1f)
         )
+    }
+}
+
+@Composable
+private fun PillRow(values: List<Int>, selected: Int, label: (Int) -> String, onSelect: (Int) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        values.forEach { value -> FilterPill(label(value), value == selected, { onSelect(value) }) }
     }
 }
 

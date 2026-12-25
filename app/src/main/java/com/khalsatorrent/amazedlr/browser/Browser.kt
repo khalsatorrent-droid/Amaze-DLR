@@ -39,6 +39,19 @@ import androidx.webkit.WebViewFeature
 import com.khalsatorrent.amazedlr.core.AppSettings
 import com.khalsatorrent.amazedlr.core.DownloadRequest
 import com.khalsatorrent.amazedlr.core.Format
+import com.khalsatorrent.amazedlr.core.TransferGuard
+import com.khalsatorrent.amazedlr.network.DirectProbe
+import com.khalsatorrent.amazedlr.stream.StreamFetcher
+import com.khalsatorrent.amazedlr.stream.StreamRefused
+import com.khalsatorrent.amazedlr.stream.TrackSource
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.io.ByteArrayInputStream
 import java.util.concurrent.atomic.AtomicLong
@@ -47,8 +60,9 @@ import java.util.concurrent.atomic.AtomicLong
  * The browser behind the screen: tabs, pages and what happens on them. It lives as long as
  * the app's view model, so pages survive switching to another part of the app.
  *
- * Pages get no access to the app: there is no JavaScript bridge, no file access, and
- * camera, microphone and location are refused. Main thread only, except where noted.
+ * Pages get no access to the app: they can only report media addresses (see [PageWatcher]).
+ * There is no file access, and camera, microphone and location are refused. Main thread
+ * only, except where noted.
  */
 class Browser(
     context: Context,
@@ -59,6 +73,8 @@ class Browser(
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private val ids = AtomicLong(System.currentTimeMillis())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val inspections = Semaphore(4)
 
     /** Pages need an activity for menus and dialogs, but must outlive it. */
     private val holder = MutableContextWrapper(app)
@@ -113,6 +129,7 @@ class Browser(
     }
 
     fun destroy() {
+        scope.cancel()
         tabs.forEach(::dropPage)
         forgetPrivateData()
     }
@@ -233,7 +250,7 @@ class Browser(
         tab.host = ""
         tab.icon = null
         tab.progress = 1f
-        tab.media.clear()
+        tab.forgetMedia()
         saveTabs()
     }
 
@@ -288,9 +305,14 @@ class Browser(
     // ---------------------------------------------------------------- downloads
 
     /** What the site has to see to hand out the file: the same browser, page and login. */
-    fun request(tab: BrowserTab, url: String, name: String? = null, bytes: Long = -1L): DownloadRequest {
+    fun request(tab: BrowserTab, url: String, name: String? = null, bytes: Long = -1L, player: String? = null): DownloadRequest {
         val headers = LinkedHashMap<String, String>()
         headers["User-Agent"] = if (tab.desktop) desktopAgent else phoneAgent
+        if (player != null) {
+            // An embedded player loads its video as the page it is, not as the page around it.
+            headers["Referer"] = player
+            if (WebAddress.hostOf(player) != WebAddress.hostOf(url)) headers["Origin"] = player.substringBefore("://") + "://" + player.substringAfter("://").substringBefore('/')
+        } else
         // As browsers do it: the full address only to the same site, otherwise just the site.
         if (tab.url.startsWith("http") && !(tab.url.startsWith("https://") && url.startsWith("http://"))) {
             val sameSite = WebAddress.hostOf(tab.url) == WebAddress.hostOf(url)
@@ -305,7 +327,10 @@ class Browser(
     }.getOrNull()
 
     fun offer(tab: BrowserTab, link: MediaLink) {
-        prompt = BrowserPrompt.Download(request(tab, link.url, link.name), link.name)
+        val detail = tab.details[link.url]
+        prompt = BrowserPrompt.Download(
+            request(tab, link.url, link.name, detail?.bytes ?: -1L, link.referer).copy(stream = link.kind == MediaKind.STREAM), link.name
+        )
     }
 
     fun offer(tab: BrowserTab, url: String) {
@@ -321,14 +346,55 @@ class Browser(
     fun scanForMedia(tab: BrowserTab = current) {
         tab.web?.evaluateJavascript(FIND_PLAYERS) { result ->
             val list = runCatching { JSONArray(result) }.getOrNull() ?: return@evaluateJavascript
-            for (i in 0 until list.length()) list.optString(i).takeIf { it.isNotBlank() }?.let { addMedia(tab, it, "video/mp4") }
+            for (i in 0 until list.length()) list.optString(i).takeIf { it.isNotBlank() }?.let { url -> MediaFinder.find(url, tab.title, "video/mp4")?.let { addMedia(tab, it) } }
         }
     }
 
-    private fun addMedia(tab: BrowserTab, url: String, mime: String? = null) {
-        if (tab.media.any { it.url == url }) return
-        val known = MediaFinder.find(url, tab.title) ?: MediaFinder.find(url, tab.title, mime) ?: return
-        if (tab.media.size < MAX_MEDIA) tab.media.add(known)
+    private fun addMedia(tab: BrowserTab, link: MediaLink) {
+        val index = tab.media.indexOfFirst { MediaFinder.same(it.url, link.url) }
+        if (index >= 0) {
+            // The player knows more than the first request did.
+            val old = tab.media[index]
+            if (old.seconds == 0.0 && link.seconds > 0.0) tab.media[index] = old.copy(seconds = link.seconds, height = link.height)
+            return
+        }
+        if (tab.media.size >= MAX_MEDIA) return
+        tab.media.add(link)
+        // A stream is asked at once, because it tells which other finds are only its qualities.
+        if (link.kind == MediaKind.STREAM) inspect(tab, link)
+    }
+
+    /** Asks the servers about size, qualities and length of what was found. */
+    fun inspectMedia(tab: BrowserTab) = tab.media.toList().forEach { inspect(tab, it) }
+
+    private fun inspect(tab: BrowserTab, link: MediaLink) {
+        if (link.url in tab.details || !tab.asked.add(link.url)) return
+        val request = request(tab, link.url, player = link.referer)
+        scope.launch {
+            var parts = emptyList<String>()
+            val detail = inspections.withPermit {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        if (link.kind != MediaKind.STREAM) return@runCatching MediaDetail(bytes = DirectProbe.probe(link.url, request.headers).totalBytes)
+                        val fetcher = StreamFetcher(request.headers, NeverStop)
+                        val qualities = fetcher.qualities(link.url)
+                        parts = qualities.flatMap { it.tracks }.filterIsInstance<TrackSource.Playlist>().map { it.url }
+                        val best = qualities.first()
+                        // Reading one quality shows whether it is live or protected, and how long it is.
+                        val seconds = best.seconds.takeIf { it > 0 } ?: fetcher.open(best.tracks.first()).seconds
+                        MediaDetail(heights = qualities.map { it.height }.filter { it > 0 }.distinct(), seconds = seconds)
+                    }.getOrElse { MediaDetail(problem = (it as? StreamRefused)?.message) }
+                }
+            }
+            tab.details[link.url] = detail
+            tab.partsOfStreams.addAll(parts)
+        }
+    }
+
+    private object NeverStop : TransferGuard {
+        override val shouldStop = false
+        override fun attach(stop: () -> Unit) = Unit
+        override fun detach(stop: () -> Unit) = Unit
     }
 
     // ---------------------------------------------------------------- one page
@@ -351,6 +417,12 @@ class Browser(
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             userAgentString = if (tab.desktop) desktopAgent else phoneAgent
         }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            WebViewCompat.addWebMessageListener(this, PageWatcher.CHANNEL, setOf("*")) { _, message, origin, isMainFrame, _ ->
+                message.data?.let(PageWatcher::read)?.let { onReport(tab, it, origin, isMainFrame) }
+            }
+            WebViewCompat.addDocumentStartJavaScript(this, PageWatcher.SCRIPT, setOf("*"))
+        }
         webViewClient = PageEvents(tab)
         webChromeClient = WindowEvents(tab)
         setFindListener { index, total, _ -> tab.found = (if (total == 0) 0 else index + 1) to total }
@@ -370,6 +442,11 @@ class Browser(
             if (tab.popup && copyBackForwardList().size == 0) main.post { close(tab) }
         }
         setOnLongClickListener { onLongPress(this) }
+    }
+
+    private fun onReport(tab: BrowserTab, report: PageWatcher.Report, origin: Uri, isMainFrame: Boolean) {
+        val player = if (isMainFrame) null else tab.referers[report.url] ?: origin.takeIf { it.scheme == "https" || it.scheme == "http" }?.let { "$it/" }
+        MediaFinder.find(report.url, tab.title, report.mime, player, report.seconds, report.height)?.let { addMedia(tab, it) }
     }
 
     private fun onLongPress(page: WebView): Boolean {
@@ -402,7 +479,12 @@ class Browser(
                 return WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
             }
             if (!request.isForMainFrame && request.method == "GET" && MediaFinder.kindOf(url) != null) {
-                main.post { addMedia(tab, url) }
+                val referer = request.requestHeaders["Referer"]
+                if (referer != null && tab.referers.size < 500) tab.referers[url] = referer
+                main.post {
+                    val embedded = referer?.takeIf { WebAddress.hostOf(it) != tab.host }
+                    MediaFinder.find(url, tab.title, referer = embedded)?.let { addMedia(tab, it) }
+                }
             }
             return null
         }
@@ -425,7 +507,7 @@ class Browser(
             tab.host = WebAddress.hostOf(url)
             tab.blocked = 0
             tab.icon = favicon
-            tab.media.clear()
+            tab.forgetMedia()
             tab.progress = 0.05f
         }
 

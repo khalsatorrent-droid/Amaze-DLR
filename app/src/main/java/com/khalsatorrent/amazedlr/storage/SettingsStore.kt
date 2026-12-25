@@ -37,7 +37,9 @@ class SettingsStore(context: Context) {
             connections = connections,
             minProxySpeedMbps = minSpeed,
             scanLimit = scanLimit,
-            themeMode = theme
+            themeMode = theme,
+            maxActive = settings.maxActive.coerceIn(1, 10),
+            speedLimitKb = settings.speedLimitKb.coerceIn(0, 1_000_000)
         )
     }
 

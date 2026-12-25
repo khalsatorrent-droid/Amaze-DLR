@@ -4,6 +4,24 @@ Write what is new under "Unreleased". The Release workflow turns it into the not
 
 ## Unreleased
 
+**Finds videos the way 1DM does.** The browser now watches everything a page and the players inside it load, not only addresses that look like a video. Each video is listed with its quality, length and size.
+
+- **Saves streams.** HLS (.m3u8) and DASH (.mpd) streams become one MP4 or WebM file, in the quality you choose. Separate picture and sound are joined. An interrupted stream continues where it stopped.
+- **YouTube.** Open a video in the browser, or paste or share its link, and choose a quality or only the sound. YouTube changes often, so this can stop working until the next update of the app.
+- Live broadcasts and copy-protected videos cannot be saved. The app says so.
+
+**New tools for downloads**
+
+- **Queue.** Choose how many downloads run at the same time. The others wait in line and start by themselves.
+- **Start later** at a time you choose, also after a restart of the phone.
+- **Tries again by itself** after an error, and continues when the network or Wi-Fi is back.
+- **Speed limit** for all downloads together.
+- **Many links at once,** one per line, and numbered files such as photo[01-20].jpg.
+- **Expired link?** Give a download a new link and it continues where it stopped.
+- Rename files, compare checksums, delete files, and sort files into folders by kind.
+
+**License.** The app is now under the GPL-3.0 instead of MIT, because it uses the NewPipe Extractor to read YouTube.
+
 ## 1.4.0
 
 **New: a browser.** Open a site in the Browser tab and tap a download there; Amaze DLR takes it over with all its lanes.

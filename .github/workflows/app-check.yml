@@ -33,6 +33,10 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk newer.apk
           git checkout version.properties
           ./gradlew --no-daemon :app:assembleDebug -PtestUpdateFeed=http://10.0.2.2:8123/latest.json
+      - name: Make test videos
+        run: |
+          which ffmpeg > /dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null)
+          scripts/test-media.sh test-media
       - name: Start an emulator
         timeout-minutes: 12
         run: |

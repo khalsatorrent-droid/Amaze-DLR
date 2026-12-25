@@ -9,6 +9,9 @@ enum class DownloadStatus {
     QUEUED,
     DOWNLOADING,
     PAUSED,
+
+    /** Starts by itself later, see [WaitReason]. */
+    WAITING,
     COMPLETED,
     FAILED;
 
@@ -18,6 +21,9 @@ enum class DownloadStatus {
     val isFinished: Boolean
         get() = this == COMPLETED || this == FAILED
 }
+
+@Serializable
+enum class WaitReason { TURN, TIME, WIFI, RETRY }
 
 @Serializable
 data class LaneInfo(
@@ -75,7 +81,19 @@ data class DownloadItem(
     /** Sent with every request; may hold a login, so they are deleted when the download is done. */
     val headers: Map<String, String> = emptyMap(),
     /** Name chosen by the user, which wins over the server's. */
-    val chosenName: String? = null
+    val chosenName: String? = null,
+    /** A video stream (HLS) rather than a file. */
+    val stream: Boolean = false,
+    /** Highest picture height wanted for a stream; 0 is the best there is. */
+    val streamHeight: Int = 0,
+    /** The site that has to be asked for the file at every start, and what was chosen there. */
+    val site: String? = null,
+    val choice: String = "",
+    val wait: WaitReason? = null,
+    /** When a waiting download starts, 0 when that depends on something else. */
+    val startAt: Long = 0,
+    /** Automatic new attempts since the last progress. */
+    val retries: Int = 0
 ) {
     val progressFraction: Float
         get() = if (totalBytes > 0L) {
@@ -145,6 +163,13 @@ data class AppSettings(
     val searchEngine: String = "google",
     val blockAds: Boolean = true,
     val blockPopups: Boolean = true,
+    /** Downloads running at the same time. */
+    val maxActive: Int = 3,
+    /** For all downloads together, 0 is unlimited. */
+    val speedLimitKb: Int = 0,
+    val autoRetry: Boolean = true,
+    /** Videos, music and so on each get a folder of their own. */
+    val sortFolders: Boolean = false,
     /** Look for new versions of the app when it starts. */
     val checkUpdates: Boolean = true
 )

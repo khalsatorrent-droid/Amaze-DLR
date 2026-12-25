@@ -53,12 +53,15 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import com.khalsatorrent.amazedlr.core.AppSettings
+import com.khalsatorrent.amazedlr.core.Batch
 import com.khalsatorrent.amazedlr.core.Format
 import com.khalsatorrent.amazedlr.ui.components.CircleIconButton
 import com.khalsatorrent.amazedlr.ui.components.FilterPill
 import com.khalsatorrent.amazedlr.ui.components.GlassCard
 import com.khalsatorrent.amazedlr.ui.components.GradientButton
+import com.khalsatorrent.amazedlr.ui.components.OutlinedActionButton
 import com.khalsatorrent.amazedlr.ui.components.StatusPill
+import com.khalsatorrent.amazedlr.ui.screens.pickTime
 import com.khalsatorrent.amazedlr.ui.theme.LocalAmazePalette
 
 private data class QuickLink(val label: String, val url: String)
@@ -74,7 +77,7 @@ private val QUICK_LINKS = listOf(
 fun NewDownloadSheet(
     settings: AppSettings,
     onDismiss: () -> Unit,
-    onSubmit: (String) -> Unit
+    onSubmit: (text: String, startAt: Long) -> Unit
 ) {
     val palette = LocalAmazePalette.current
     val context = LocalContext.current
@@ -94,13 +97,14 @@ fun NewDownloadSheet(
         }
     }
 
-    fun submit() {
-        val normalized = Format.normalizeUrl(url)
-        if (normalized == null) {
+    val links = remember(url) { Batch.links(url) }
+
+    fun submit(startAt: Long = 0L) {
+        if (links.isEmpty()) {
             error = "That doesn't look like a valid http:// or https:// link"
         } else {
             error = null
-            onSubmit(normalized)
+            onSubmit(url, startAt)
         }
     }
 
@@ -146,7 +150,7 @@ fun NewDownloadSheet(
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "For direct links to files. For sites with a login use the browser.",
+                        text = "One link per line. For numbered files write a range, like photo[01-20].jpg. For sites with a login use the browser.",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textSecondary
                     )
@@ -167,7 +171,7 @@ fun NewDownloadSheet(
                     if (error != null) error = null
                 },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("File URL") },
+                label = { Text(if (links.size > 1) "${links.size} files" else "Link") },
                 placeholder = {
                     Text(
                         text = "https://example.com/file.zip",
@@ -199,7 +203,7 @@ fun NewDownloadSheet(
                     }
                 } else null,
                 minLines = 1,
-                maxLines = 3,
+                maxLines = 5,
                 shape = RoundedCornerShape(18.dp),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Uri,
@@ -304,12 +308,19 @@ fun NewDownloadSheet(
 
             Spacer(Modifier.height(16.dp))
             GradientButton(
-                text = "Start download",
+                text = if (links.size > 1) "Download ${links.size} files" else "Start download",
                 onClick = { submit() },
                 icon = Icons.Rounded.Bolt,
                 enabled = url.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
                 height = 56.dp
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedActionButton(
+                text = "Start later…",
+                onClick = { if (links.isEmpty()) submit() else pickTime(context) { submit(it) } },
+                enabled = url.isNotBlank(),
+                modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(9.dp))
             Text(

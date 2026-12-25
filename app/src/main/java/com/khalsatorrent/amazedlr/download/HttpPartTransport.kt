@@ -1,6 +1,7 @@
 package com.khalsatorrent.amazedlr.download
 
 import com.khalsatorrent.amazedlr.core.ProxyCandidate
+import com.khalsatorrent.amazedlr.core.SpeedLimiter
 import com.khalsatorrent.amazedlr.core.TransferGuard
 import com.khalsatorrent.amazedlr.network.FatalTransferException
 import com.khalsatorrent.amazedlr.network.HttpRangeReader
@@ -63,6 +64,7 @@ class HttpPartTransport(
                 if (room <= 0L) return
                 val read = session.read(bytes, 0, min(bytes.size.toLong(), room).toInt())
                 if (read == -1) throw IOException("unexpected end of stream")
+                SpeedLimiter.pass(read)
                 buffer.clear()
                 buffer.limit(read)
                 while (buffer.hasRemaining()) {

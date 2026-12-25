@@ -54,6 +54,7 @@ import com.khalsatorrent.amazedlr.core.DownloadItem
 import com.khalsatorrent.amazedlr.core.DownloadStatus
 import com.khalsatorrent.amazedlr.core.Format
 import com.khalsatorrent.amazedlr.core.LaneInfo
+import com.khalsatorrent.amazedlr.core.WaitReason
 import com.khalsatorrent.amazedlr.ui.components.AmazeProgressBar
 import com.khalsatorrent.amazedlr.ui.components.CircleIconButton
 import com.khalsatorrent.amazedlr.ui.components.FileKindBadge
@@ -76,6 +77,7 @@ fun DownloadCard(
     onRemove: () -> Unit,
     onOpen: () -> Unit,
     onShare: () -> Unit,
+    actions: DownloadActions,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalAmazePalette.current
@@ -129,6 +131,13 @@ fun DownloadCard(
         if (item.status == DownloadStatus.FAILED && !item.error.isNullOrBlank()) {
             Spacer(Modifier.height(10.dp))
             ErrorBanner(message = item.error, palette = palette)
+        } else if (item.status == DownloadStatus.WAITING) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = waitText(item),
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.accentAmber
+            )
         } else if (item.status == DownloadStatus.PAUSED && !item.statusMessage.isNullOrBlank()) {
             Spacer(Modifier.height(8.dp))
             Text(
@@ -167,9 +176,9 @@ fun DownloadCard(
                         borderColor = palette.accentRed.copy(alpha = 0.28f)
                     )
                 }
-                DownloadStatus.PAUSED -> {
+                DownloadStatus.PAUSED, DownloadStatus.WAITING -> {
                     GradientButton(
-                        text = "Resume",
+                        text = if (item.status == DownloadStatus.WAITING) "Start now" else "Resume",
                         onClick = onResume,
                         icon = Icons.Rounded.PlayArrow,
                         height = 42.dp
@@ -232,6 +241,8 @@ fun DownloadCard(
                     )
                 }
             }
+            Spacer(Modifier.width(7.dp))
+            DownloadMenu(item, actions)
             Spacer(Modifier.weight(1f))
             Row(
                 modifier = Modifier
@@ -403,10 +414,10 @@ private fun ProgressSection(
             }
         }
 
-        DownloadStatus.PAUSED, DownloadStatus.FAILED, DownloadStatus.COMPLETED -> {
+        DownloadStatus.PAUSED, DownloadStatus.WAITING, DownloadStatus.FAILED, DownloadStatus.COMPLETED -> {
             val colors = when (item.status) {
                 DownloadStatus.COMPLETED -> palette.gradientPrimary
-                DownloadStatus.PAUSED -> palette.gradientWarm
+                DownloadStatus.PAUSED, DownloadStatus.WAITING -> palette.gradientWarm
                 else -> listOf(palette.accentRed, palette.accentRed.copy(alpha = 0.72f))
             }
             Column {
@@ -604,7 +615,7 @@ private fun ExpandedDetails(item: DownloadItem, palette: AmazePalette) {
         if (item.status == DownloadStatus.COMPLETED) {
             Spacer(Modifier.height(5.dp))
             Text(
-                text = "Saved to Downloads/AmazeDLR",
+                text = "Saved in Downloads/AmazeDLR",
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.accentMint
             )
@@ -726,12 +737,20 @@ private fun laneColor(lane: LaneInfo, palette: AmazePalette): Color = when {
     else -> palette.accentCyan
 }
 
+private fun waitText(item: DownloadItem): String = when (item.wait) {
+    WaitReason.TIME -> "Starts ${Format.formatDate(item.startAt)}"
+    WaitReason.WIFI -> "Starts when Wi-Fi is connected"
+    WaitReason.RETRY -> "${item.error ?: "Interrupted"} · trying again shortly (attempt ${item.retries + 1})"
+    WaitReason.TURN, null -> "Starts when another download is done"
+}
+
 private fun statusLabel(item: DownloadItem): String = when (item.status) {
     DownloadStatus.PROBING -> "Probing"
     DownloadStatus.SCANNING -> "Scanning"
     DownloadStatus.QUEUED -> "Queued"
     DownloadStatus.DOWNLOADING -> "Downloading"
-    DownloadStatus.PAUSED -> if (item.statusMessage?.contains("Wi-Fi") == true) "Waiting" else "Paused"
+    DownloadStatus.PAUSED -> "Paused"
+    DownloadStatus.WAITING -> if (item.wait == WaitReason.TIME) "Scheduled" else "Waiting"
     DownloadStatus.COMPLETED -> "Done"
     DownloadStatus.FAILED -> "Failed"
 }
@@ -740,7 +759,7 @@ private fun statusColor(item: DownloadItem, palette: AmazePalette): Color = when
     DownloadStatus.PROBING, DownloadStatus.QUEUED -> palette.accentCyan
     DownloadStatus.SCANNING -> palette.accentAmber
     DownloadStatus.DOWNLOADING -> palette.accentMint
-    DownloadStatus.PAUSED -> palette.accentAmber
+    DownloadStatus.PAUSED, DownloadStatus.WAITING -> palette.accentAmber
     DownloadStatus.COMPLETED -> palette.accentGreen
     DownloadStatus.FAILED -> palette.accentRed
 }
@@ -754,7 +773,7 @@ private fun statusDetail(item: DownloadItem): String = when (item.status) {
     } else {
         "${Format.formatBytes(item.downloadedBytes)} downloaded"
     }
-    DownloadStatus.PAUSED -> if (item.totalBytes > 0L) {
+    DownloadStatus.PAUSED, DownloadStatus.WAITING -> if (item.totalBytes > 0L) {
         "${(item.progressFraction * 100f).roundToInt()}% · ${Format.formatBytes(item.downloadedBytes)} of ${Format.formatBytes(item.totalBytes)}"
     } else {
         "${Format.formatBytes(item.downloadedBytes)} downloaded"

@@ -4,6 +4,7 @@ import com.khalsatorrent.amazedlr.core.AppLog
 import com.khalsatorrent.amazedlr.core.DownloadItem
 import com.khalsatorrent.amazedlr.core.Format
 import com.khalsatorrent.amazedlr.core.ProxyCandidate
+import com.khalsatorrent.amazedlr.core.SpeedLimiter
 import com.khalsatorrent.amazedlr.network.HttpRangeReader
 import com.khalsatorrent.amazedlr.network.OkHttpProxyProber
 import com.khalsatorrent.amazedlr.network.ProxyProber
@@ -35,12 +36,15 @@ sealed class EngineOutcome {
     data class Completed(
         val totalBytes: Long,
         val storageUri: String?,
-        val localPath: String?
+        val localPath: String?,
+        /** Set when the file got another name than planned. */
+        val fileName: String? = null
     ) : EngineOutcome()
 
     /** [downloadedBytes] is null when the completed parts tell the progress. */
     data class Paused(val downloadedBytes: Long?) : EngineOutcome()
-    data class Failed(val message: String) : EngineOutcome()
+    /** [retry] is false when a new attempt cannot help. */
+    data class Failed(val message: String, val retry: Boolean = true) : EngineOutcome()
     data object Cancelled : EngineOutcome()
 }
 
@@ -320,6 +324,7 @@ class DownloadEngine(
                     if (control.shouldStop) throw StopDownloadException()
                     val read = stream.read(buffer, 0, buffer.size)
                     if (read == -1) break
+                    SpeedLimiter.pass(read)
                     byteBuffer.clear()
                     byteBuffer.limit(read)
                     var writePosition = position
