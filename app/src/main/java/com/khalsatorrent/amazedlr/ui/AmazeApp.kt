@@ -162,6 +162,7 @@ fun AmazeApp(viewModel: AmazeViewModel) {
                         onRemove = viewModel::removeRecord,
                         onOpen = { viewModel.openDownload(it) },
                         onShare = viewModel::shareDownload,
+                        actions = viewModel.actions,
                         onPauseAll = viewModel::pauseAll,
                         onResumeAll = viewModel::resumeAll,
                         onNewDownload = { showSheet = true },
@@ -194,8 +195,8 @@ fun AmazeApp(viewModel: AmazeViewModel) {
         NewDownloadSheet(
             settings = settings,
             onDismiss = { showSheet = false },
-            onSubmit = { url ->
-                if (viewModel.enqueue(url)) {
+            onSubmit = { text, startAt ->
+                if (viewModel.enqueueAll(text, startAt)) {
                     showSheet = false
                     tabKey = AmazeTab.DOWNLOADS.key
                 }

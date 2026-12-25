@@ -8,12 +8,15 @@ import com.khalsatorrent.amazedlr.browser.Browser
 import com.khalsatorrent.amazedlr.browser.BrowserStore
 import com.khalsatorrent.amazedlr.browser.HostBlocker
 import com.khalsatorrent.amazedlr.core.AppSettings
+import com.khalsatorrent.amazedlr.core.Batch
 import com.khalsatorrent.amazedlr.core.DownloadItem
 import com.khalsatorrent.amazedlr.core.DownloadRequest
 import com.khalsatorrent.amazedlr.core.Format
+import com.khalsatorrent.amazedlr.download.DownloadAlarms
 import com.khalsatorrent.amazedlr.download.DownloadManager
 import com.khalsatorrent.amazedlr.network.BlockListClient
 import com.khalsatorrent.amazedlr.platform.DownloadIntents
+import com.khalsatorrent.amazedlr.ui.screens.DownloadActions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -35,6 +38,10 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
     }
     private var browserUsed = false
 
+    init {
+        manager.startDue()
+    }
+
     /** Uses the saved list at once and fetches a new one when it is older than a week. */
     private fun loadBlockList(browser: Browser) {
         browserUsed = true
@@ -55,6 +62,37 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
         if (browserUsed) browser.destroy()
     }
 
+    val actions = DownloadActions(
+        rename = { id, name -> if (!manager.rename(id, name)) _messages.trySend("The file could not be renamed") },
+        replaceLink = manager::replaceLink,
+        schedule = ::schedule,
+        checksums = { id -> withContext(Dispatchers.IO) { manager.checksums(id) } },
+        deleteWithFile = manager::deleteWithFile
+    )
+
+    private fun schedule(id: String, at: Long) {
+        manager.schedule(id, at)
+        tellSchedule(at)
+    }
+
+    private fun tellSchedule(at: Long) {
+        val inexact = if (DownloadAlarms.isExact(getApplication())) "" else " Android may delay it a little; allow \"Alarms & reminders\" for this app to be exact."
+        _messages.trySend("Starts ${Format.formatDate(at)}.$inexact")
+    }
+
+    /** One or more links, each with at most one number range such as [01-20]. */
+    fun enqueueAll(text: String, startAt: Long): Boolean {
+        val links = Batch.links(text)
+        if (links.isEmpty()) {
+            _messages.trySend("That doesn't look like a valid http(s) link")
+            return false
+        }
+        manager.enqueueAll(links.map { DownloadRequest(it, startAt = startAt) })
+        if (startAt > 0L) tellSchedule(startAt)
+        else _messages.trySend(if (links.size == 1) "Download added — probing file info…" else "Download added: ${links.size} files")
+        return true
+    }
+
     fun enqueue(request: DownloadRequest) {
         manager.enqueue(request)
         _messages.trySend("Download started. You can keep browsing.")
@@ -66,7 +104,7 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
             _messages.trySend("That doesn't look like a valid http(s) link")
             return false
         }
-        manager.enqueue(normalized)
+        manager.enqueue(DownloadRequest(normalized))
         _messages.trySend(
             if (source != null) "$source link added — probing file info…"
             else "Download added — probing file info…"

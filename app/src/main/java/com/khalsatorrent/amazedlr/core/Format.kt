@@ -247,6 +247,17 @@ object Format {
 
     fun countryLabel(country: String?): String = country?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.US) ?: "??"
 
+    /** Folder inside Downloads for a file, ending with a slash. */
+    fun folderFor(fileName: String, sorted: Boolean): String = "AmazeDLR/" + if (!sorted) "" else when (fileKind(fileName)) {
+        FileKind.VIDEO -> "Videos/"
+        FileKind.AUDIO -> "Music/"
+        FileKind.IMAGE -> "Pictures/"
+        FileKind.DOCUMENT -> "Documents/"
+        FileKind.ARCHIVE -> "Archives/"
+        FileKind.APK -> "Apps/"
+        FileKind.OTHER -> "Other/"
+    }
+
     fun fileKind(fileName: String): FileKind {
         val ext = fileName.substringAfterLast('.', "").lowercase(Locale.US)
         return when (ext) {

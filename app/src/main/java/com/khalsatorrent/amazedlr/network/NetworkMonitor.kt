@@ -20,4 +20,13 @@ class NetworkMonitor(context: Context) {
         return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
             capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
     }
+
+    /** Calls [action] whenever a network becomes usable or changes its kind. */
+    fun onChange(action: () -> Unit) {
+        connectivityManager.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: android.net.Network, networkCapabilities: NetworkCapabilities) {
+                if (networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) action()
+            }
+        })
+    }
 }

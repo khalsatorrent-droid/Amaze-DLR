@@ -8,7 +8,10 @@ data class DownloadRequest(
     /** Name to save under; null takes the server's. */
     val fileName: String? = null,
     /** Size if already known. */
-    val bytes: Long = -1L
+    val bytes: Long = -1L,
+    val streamHeight: Int = 0,
+    /** Start at this time instead of now. */
+    val startAt: Long = 0L
 )
 
 /**

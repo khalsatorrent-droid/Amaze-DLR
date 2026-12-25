@@ -2,6 +2,7 @@ package com.khalsatorrent.amazedlr.download
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.webkit.CookieManager
 import androidx.core.content.ContextCompat
 import com.khalsatorrent.amazedlr.core.AppLog
@@ -14,9 +15,12 @@ import com.khalsatorrent.amazedlr.core.LaneInfo
 import com.khalsatorrent.amazedlr.core.ProxyGate
 import com.khalsatorrent.amazedlr.core.ProxyScanState
 import com.khalsatorrent.amazedlr.core.RequestHeaders
+import com.khalsatorrent.amazedlr.core.SpeedLimiter
+import com.khalsatorrent.amazedlr.core.WaitReason
 import com.khalsatorrent.amazedlr.network.DirectProbe
 import com.khalsatorrent.amazedlr.network.NetworkMonitor
 import com.khalsatorrent.amazedlr.network.ProbeException
+import com.khalsatorrent.amazedlr.network.ProbeResult
 import com.khalsatorrent.amazedlr.network.ProxyBook
 import com.khalsatorrent.amazedlr.network.ProxyProber
 import com.khalsatorrent.amazedlr.network.ProxyScanner
@@ -33,6 +37,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -49,7 +54,7 @@ class DownloadManager private constructor(context: Context) {
     private val store = DownloadStore(appContext)
     private val settingsStore = SettingsStore(appContext)
     private val poolStore = ProxyPoolStore(appContext)
-    private val storage = StorageManager(appContext)
+    private val storage = StorageManager(appContext) { _settings.value.sortFolders }
     private val network = NetworkMonitor(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
@@ -77,6 +82,11 @@ class DownloadManager private constructor(context: Context) {
 
     init {
         logs.setEnabled(_settings.value.logging)
+        applySpeedLimit(_settings.value)
+    }
+
+    private fun applySpeedLimit(settings: AppSettings) {
+        SpeedLimiter.bytesPerSecond = settings.speedLimitKb * 1024L
     }
 
     private var lastPersistAt = 0L
@@ -160,6 +170,8 @@ class DownloadManager private constructor(context: Context) {
         settingsStore.save(clean)
         _settings.value = clean
         logs.setEnabled(clean.logging)
+        applySpeedLimit(clean)
+        startDue()
     }
 
     fun scanProxyPool() {
@@ -200,38 +212,99 @@ class DownloadManager private constructor(context: Context) {
         }
     }
 
-    fun enqueue(rawUrl: String): String? =
-        Format.normalizeUrl(rawUrl)?.let { enqueue(DownloadRequest(it)) }
+    fun enqueue(request: DownloadRequest) = enqueueAll(listOf(request))
 
-    fun enqueue(request: DownloadRequest): String {
+    fun enqueueAll(requests: List<DownloadRequest>) {
         val settings = _settings.value
-        val id = UUID.randomUUID().toString()
-        val item = DownloadItem(
-            id = id,
-            url = request.url,
-            headers = request.headers,
-            chosenName = request.fileName?.let(Format::sanitizeFileName),
-            fileName = request.fileName?.let(Format::sanitizeFileName) ?: "Preparing…",
-            connections = settings.connections.coerceIn(8, 16),
-            minProxySpeedMbps = ProxyGate.sanitize(settings.minProxySpeedMbps),
-            directFallback = settings.directFallback,
-            status = DownloadStatus.PROBING
-        )
-        mutate(forcePersist = true) { it + item }
-        if (settings.wifiOnly && !network.isUnmetered()) {
-            updateItem(id, forcePersist = true) {
-                it.copy(
-                    status = DownloadStatus.PAUSED,
-                    statusMessage = "Waiting for Wi-Fi — connect to Wi-Fi and tap resume"
-                )
-            }
-        } else {
-            start(id)
+        val now = System.currentTimeMillis()
+        val items = requests.map { request ->
+            val name = request.fileName?.let(Format::sanitizeFileName)
+            val later = request.startAt > now
+            DownloadItem(
+                id = UUID.randomUUID().toString(),
+                url = request.url,
+                headers = request.headers,
+                chosenName = name,
+                fileName = name ?: nameInLink(request.url) ?: "Preparing…",
+                connections = settings.connections.coerceIn(8, 16),
+                minProxySpeedMbps = ProxyGate.sanitize(settings.minProxySpeedMbps),
+                directFallback = settings.directFallback,
+                streamHeight = request.streamHeight,
+                status = DownloadStatus.WAITING,
+                wait = if (later) WaitReason.TIME else WaitReason.TURN,
+                startAt = if (later) request.startAt else 0L
+            )
         }
-        return id
+        mutate(forcePersist = true) { it + items }
+        startDue()
     }
 
+    /** The server may have a better name; this one is shown until it has been asked. */
+    private fun nameInLink(url: String): String? =
+        Uri.parse(url).lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }?.let(Format::sanitizeFileName)
+
+    /** Lets a download wait until [reason] is over. */
+    private fun hold(id: String, reason: WaitReason, startAt: Long = 0L) {
+        updateItem(id, forcePersist = true) {
+            it.copy(
+                status = DownloadStatus.WAITING, wait = reason, startAt = startAt, speedBps = 0L, statusMessage = null,
+                lanes = it.lanes.map { lane -> lane.copy(speedBps = 0L) }
+            )
+        }
+        if (reason == WaitReason.TIME) setAlarm()
+    }
+
+    fun schedule(id: String, at: Long) {
+        if (activeJobs.containsKey(id)) return
+        updateItem(id) { it.copy(error = null) }
+        hold(id, WaitReason.TIME, at)
+    }
+
+    /**
+     * Sets the alarm for the next scheduled download. An alarm, unlike a restart of the phone,
+     * may start downloads in the background; what is overdue therefore gets one as well.
+     */
+    fun setAlarm() {
+        val next = _downloads.value.filter { it.status == DownloadStatus.WAITING && it.wait == WaitReason.TIME }
+            .minOfOrNull { it.startAt }?.coerceAtLeast(System.currentTimeMillis() + 5_000L)
+        runCatching { DownloadAlarms.set(appContext, next) }
+    }
+
+    /** Starts what was waiting and can start now, oldest first. */
+    fun startDue() {
+        synchronized(turns) { startWaiting() }
+        setAlarm()
+    }
+
+    private fun startWaiting() {
+        val now = System.currentTimeMillis()
+        val wifi = !_settings.value.wifiOnly || network.isUnmetered()
+        for (item in _downloads.value.filter { it.status == DownloadStatus.WAITING }.sortedBy { it.createdAt }) {
+            if (activeJobs.size >= _settings.value.maxActive) break
+            val due = when (item.wait) {
+                WaitReason.TIME -> item.startAt <= now
+                WaitReason.RETRY -> item.startAt <= now && network.isOnline()
+                WaitReason.WIFI -> wifi
+                WaitReason.TURN, null -> true
+            }
+            // It may have been paused in the meantime.
+            if (due && item(item.id)?.status == DownloadStatus.WAITING) launchItem(item.id)
+        }
+    }
+
+    /** Starts a download, or puts it in line when enough others are running. */
     fun start(id: String) {
+        synchronized(turns) {
+            if (activeJobs.containsKey(id) || item(id)?.status == DownloadStatus.COMPLETED) return
+            updateItem(id) { it.copy(retries = 0) }
+            if (activeJobs.size >= _settings.value.maxActive) hold(id, WaitReason.TURN) else launchItem(id)
+        }
+    }
+
+    private val turns = Any()
+
+    private fun launchItem(id: String) {
+        pauseMessage = null
         var toStart: ActiveJob? = null
         synchronized(lock) {
             val current = _downloads.value
@@ -244,6 +317,8 @@ class DownloadManager private constructor(context: Context) {
                 status = DownloadStatus.QUEUED,
                 error = null,
                 statusMessage = null,
+                wait = null,
+                startAt = 0L,
                 speedBps = 0L,
                 lanes = item.lanes.map { it.copy(speedBps = 0L, alive = true) }
             )
@@ -264,7 +339,11 @@ class DownloadManager private constructor(context: Context) {
         val active = activeJobs[id]
         if (active == null) {
             updateItem(id, forcePersist = true) { item ->
-                if (item.status.isActive) item.copy(status = DownloadStatus.PAUSED, speedBps = 0L) else item
+                if (item.status.isActive || item.status == DownloadStatus.WAITING) {
+                    item.copy(status = DownloadStatus.PAUSED, wait = null, startAt = 0L, speedBps = 0L, statusMessage = "Paused — tap resume to continue")
+                } else {
+                    item
+                }
             }
             return
         }
@@ -301,19 +380,77 @@ class DownloadManager private constructor(context: Context) {
         mutate(forcePersist = true) { list -> list.filter { it.status != DownloadStatus.COMPLETED } }
     }
 
-    fun pauseAll() {
+    /** Pauses everything except what is scheduled for later. */
+    fun pauseAll(message: String? = null) {
+        waitingInLine().forEach { pause(it.id) }
+        pauseMessage = message
         activeJobs.keys.toList().forEach { pause(it) }
+    }
+
+    @Volatile
+    private var pauseMessage: String? = null
+
+    /** Renames a finished or unfinished file. */
+    fun rename(id: String, wanted: String): Boolean {
+        val item = item(id) ?: return false
+        if (activeJobs.containsKey(id)) return false
+        val typed = Format.sanitizeFileName(wanted)
+        val name = when {
+            '.' in typed -> typed
+            '.' in item.fileName -> typed + "." + item.fileName.substringAfterLast('.')
+            else -> Format.ensureExtension(typed, item.mimeType)
+        }
+        val renamed = storage.rename(item, name) ?: return false
+        updateItem(id, forcePersist = true) { it.copy(fileName = renamed.fileName, chosenName = renamed.fileName, localPath = renamed.localPath) }
+        return true
+    }
+
+    /** Continues an unfinished download from another link to the same file. */
+    fun replaceLink(id: String, url: String) {
+        if (activeJobs.containsKey(id)) return
+        updateItem(id, forcePersist = true) {
+            // The login of the old link may not fit the new one; the browser type and page do.
+            val sameSite = Format.hostOf(it.url) == Format.hostOf(url)
+            it.copy(url = url, resolvedUrl = null, error = null, headers = if (sameSite) it.headers else RequestHeaders.withoutSecrets(it.headers))
+        }
+        start(id)
+    }
+
+    /** Checksums of a finished file by name of the method. Reads the whole file. */
+    fun checksums(id: String): Map<String, String>? = runCatching {
+        val digests = listOf("MD5", "SHA-1", "SHA-256").associateWith(java.security.MessageDigest::getInstance)
+        storage.read(item(id)!!)!!.use { input ->
+            val buffer = ByteArray(256 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digests.values.forEach { it.update(buffer, 0, read) }
+            }
+        }
+        digests.mapValues { (_, digest) -> digest.digest().joinToString("") { "%02x".format(it) } }
+    }.getOrNull()
+
+    /** Removes the entry and the file itself. */
+    fun deleteWithFile(id: String) {
+        val snapshot = item(id) ?: return
+        if (activeJobs.containsKey(id)) return cancel(id)
+        storage.deletePartial(snapshot)
+        removeFromList(id)
     }
 
     fun resumeAll() {
         _downloads.value
             .filter { it.status == DownloadStatus.PAUSED || it.status == DownloadStatus.FAILED }
+            .sortedBy { it.createdAt }
             .forEach { start(it.id) }
     }
 
     fun cancelAllActive() {
+        waitingInLine().forEach { cancel(it.id) }
         _downloads.value.filter { it.status.isActive }.forEach { cancel(it.id) }
     }
+
+    private fun waitingInLine() = _downloads.value.filter { it.status == DownloadStatus.WAITING && it.wait != WaitReason.TIME }
 
     private fun removeFromList(id: String) {
         val active = activeJobs[id]
@@ -341,6 +478,7 @@ class DownloadManager private constructor(context: Context) {
         } finally {
             val active = activeJobs[id]
             if (active != null && active.control === control) activeJobs.remove(id)
+            startDue()
         }
     }
 
@@ -357,19 +495,13 @@ class DownloadManager private constructor(context: Context) {
 
         val appSettings = _settings.value
         if (appSettings.wifiOnly && !network.isUnmetered()) {
-            updateItem(id, forcePersist = true) {
-                it.copy(
-                    status = DownloadStatus.PAUSED,
-                    speedBps = 0L,
-                    statusMessage = "Waiting for Wi-Fi — connect to Wi-Fi and tap resume"
-                )
-            }
+            hold(id, WaitReason.WIFI)
             return
         }
 
         // 1) Probe the origin directly for name, size and Range support.
         val needsProbe = item.resolvedUrl.isNullOrBlank() ||
-            (item.totalBytes <= 0L && item.downloadedBytes <= 0L)
+            (!item.stream && item.totalBytes <= 0L && item.downloadedBytes <= 0L)
         if (needsProbe) {
             updateItem(id) { it.copy(status = DownloadStatus.PROBING, statusMessage = "Reading file info from server…", error = null) }
             notifyProgress()
@@ -408,14 +540,26 @@ class DownloadManager private constructor(context: Context) {
                 return
             }
 
-            val total = if (probe.totalBytes > 0L) probe.totalBytes else 0L
+            val stream = isStream(probe)
+            val total = if (probe.totalBytes > 0L && !stream) probe.totalBytes else 0L
+            // With a new link to the same file, what is already there stays.
+            val keep = item.downloadedBytes > 0L && total > 0L && item.totalBytes == total && item.supportsRanges && probe.supportsRanges &&
+                (item.storageUri != null || item.localPath != null)
+            if (!keep && !stream) storage.deletePartial(item)
             val multipart = probe.supportsRanges && total >= Format.MIN_MULTIPART_BYTES
             val connections = appSettings.connections.coerceIn(8, 16)
             val chunkSize = if (multipart) Format.computeChunkSize(total, connections) else 0L
             item = updateItem(id, forcePersist = true) { current ->
-                current.copy(
+                if (keep) current.copy(resolvedUrl = probe.finalUrl, headers = headersFor(probe.finalUrl, current), statusMessage = null, error = null)
+                else current.copy(
+                    stream = stream,
+                    storageUri = null,
+                    localPath = null,
                     resolvedUrl = probe.finalUrl,
-                    fileName = current.chosenName?.let { Format.ensureExtension(it, probe.mimeType) } ?: probe.fileName,
+                    fileName = when {
+                        stream -> streamName(current.chosenName ?: probe.fileName, probe.finalUrl)
+                        else -> current.chosenName?.let { Format.ensureExtension(it, probe.mimeType) } ?: probe.fileName
+                    },
                     headers = headersFor(probe.finalUrl, current),
                     mimeType = probe.mimeType,
                     totalBytes = total,
@@ -439,6 +583,11 @@ class DownloadManager private constructor(context: Context) {
         }
         if (control.paused) {
             finishPaused(id, null)
+            return
+        }
+
+        if (item.stream) {
+            runStream(item, control)
             return
         }
 
@@ -475,6 +624,32 @@ class DownloadManager private constructor(context: Context) {
             )
         } ?: return
         runEngine(item, control, inParts = true)
+    }
+
+    private fun isStream(probe: ProbeResult): Boolean =
+        probe.mimeType.contains("mpegurl", ignoreCase = true) || probe.finalUrl.substringBefore('?').endsWith(".m3u8", ignoreCase = true)
+
+    /** Playlists are usually called "master" or "index", so the site's name says more. */
+    private fun streamName(name: String, url: String): String {
+        val base = name.substringBeforeLast('.').ifBlank { "video" }
+        val generic = base.lowercase() in setOf("master", "index", "playlist", "video", "stream", "chunklist", "manifest")
+        return (if (generic) "Video from ${Format.hostOf(url)}" else base) + ".mp4"
+    }
+
+    private suspend fun runStream(item: DownloadItem, control: DownloadControl) {
+        val id = item.id
+        val engine = StreamEngine(item, control, storage, storage.streamFolder(item)) { bytes, total, speed, note ->
+            updateItem(id) { current ->
+                if (!current.status.isActive) current
+                else current.copy(
+                    status = DownloadStatus.DOWNLOADING, downloadedBytes = bytes, totalBytes = total, speedBps = speed,
+                    statusMessage = note, retries = if (speed > 0L) 0 else current.retries
+                )
+            }
+            notifyProgress()
+        }
+        updateItem(id) { it.copy(status = DownloadStatus.DOWNLOADING, lanes = emptyList(), statusMessage = "Reading the stream…") }
+        settle(id, control, engine.run())
     }
 
     /**
@@ -559,6 +734,7 @@ class DownloadManager private constructor(context: Context) {
                             speedBps = snapshot.speedBps,
                             proxyBytes = snapshot.proxyBytes,
                             proxiesFound = finder?.activeCount ?: 0,
+                            retries = if (snapshot.speedBps > 0L) 0 else current.retries,
                             lanes = current.lanes.mapIndexed { index, lane ->
                                 snapshot.lanes.getOrNull(index)?.let { LanePlanner.show(lane, it) } ?: lane
                             },
@@ -590,6 +766,11 @@ class DownloadManager private constructor(context: Context) {
         notifyProgress()
         val outcome = engine.run()
         if (inParts) saveBook()
+        settle(id, control, outcome)
+    }
+
+    /** Records how a run ended. */
+    private fun settle(id: String, control: DownloadControl, outcome: EngineOutcome) {
         if (control.cancelled) {
             item(id)?.let { storage.deletePartial(it) } ?: run {
                 // The record is already gone; the engine has deleted its own handle.
@@ -599,13 +780,14 @@ class DownloadManager private constructor(context: Context) {
         when (outcome) {
             is EngineOutcome.Completed -> {
                 val finished = updateItem(id, forcePersist = true) { current ->
-                    val total = if (current.totalBytes > 0L) current.totalBytes else outcome.totalBytes
+                    val total = if (current.totalBytes > 0L && !current.stream) current.totalBytes else outcome.totalBytes
                     current.copy(
                         status = DownloadStatus.COMPLETED,
                         totalBytes = total,
                         downloadedBytes = outcome.totalBytes,
                         completedAt = System.currentTimeMillis(),
                         headers = emptyMap(),
+                        fileName = outcome.fileName ?: current.fileName,
                         speedBps = 0L,
                         averageSpeedBps = if (current.totalBytes > 0L) current.averageSpeedBps else current.averageSpeedBps,
                         error = null,
@@ -620,7 +802,7 @@ class DownloadManager private constructor(context: Context) {
             }
             is EngineOutcome.Paused -> finishPaused(id, outcome.downloadedBytes)
             is EngineOutcome.Failed -> {
-                if (control.paused) finishPaused(id, null) else fail(id, outcome.message)
+                if (control.paused) finishPaused(id, null) else fail(id, outcome.message, outcome.retry)
             }
             EngineOutcome.Cancelled -> {
                 item(id)?.let { storage.deletePartial(it) }
@@ -645,7 +827,7 @@ class DownloadManager private constructor(context: Context) {
                     speedBps = 0L,
                     averageSpeedBps = 0L,
                     error = null,
-                    statusMessage = if (restartNote) {
+                    statusMessage = pauseMessage ?: if (restartNote) {
                         "Paused — server doesn't support resume. Tap resume to restart."
                     } else {
                         "Paused — tap resume to continue"
@@ -656,8 +838,24 @@ class DownloadManager private constructor(context: Context) {
         }
     }
 
-    private fun fail(id: String, message: String) {
-        AppLog.log { "dl ${id.take(4)} failed: ${message.replace(Regex("""https?://\S+"""), "link")}" }
+    private fun fail(id: String, message: String, retry: Boolean = true) {
+        val item = item(id)
+        // Refusals (HTTP 4xx) stay refusals, except "busy" and "too many requests".
+        val code = Regex("""HTTP (\d{3})""").find(message)?.groupValues?.get(1)?.toInt()
+        val refused = code != null && code in 400..499 && code != 408 && code != 429
+        val full = message.contains("space", ignoreCase = true)
+        if (item != null && retry && !refused && !full && _settings.value.autoRetry && item.retries < RETRY_AFTER_MS.size) {
+            val wait = RETRY_AFTER_MS[item.retries]
+            AppLog.log { "dl ${id.take(4)} failed: ${withoutLinks(message)}, next attempt in ${wait / 1000} s" }
+            updateItem(id) { it.copy(retries = it.retries + 1, error = message) }
+            hold(id, WaitReason.RETRY, System.currentTimeMillis() + wait)
+            scope.launch {
+                delay(wait + 200L)
+                startDue()
+            }
+            return
+        }
+        AppLog.log { "dl ${id.take(4)} failed: ${withoutLinks(message)}" }
         val failed = updateItem(id, forcePersist = true) { current ->
             val partial = if (current.multipart && current.chunkSize > 0L && current.totalBytes > 0L) {
                 Format.completedBytes(current.completedChunks, current.chunkSize, current.totalBytes)
@@ -676,15 +874,25 @@ class DownloadManager private constructor(context: Context) {
         if (failed != null) DownloadNotifier.showFailed(appContext, failed)
     }
 
+    private fun withoutLinks(message: String) = message.replace(Regex("""https?://\S+"""), "link")
+
     private fun startService(action: String, id: String?) {
         val intent = Intent(appContext, DownloadService::class.java).apply {
             this.action = action
             if (id != null) putExtra(DownloadService.EXTRA_ID, id)
         }
         runCatching { ContextCompat.startForegroundService(appContext, intent) }
+            .onFailure { AppLog.log { "service not started: ${it.javaClass.simpleName}" } }
+    }
+
+    init {
+        // Last, because it may start downloads right away.
+        network.onChange { startDue() }
     }
 
     companion object {
+        /** Pauses before each automatic new attempt. */
+        private val RETRY_AFTER_MS = longArrayOf(15_000L, 60_000L, 180_000L, 600_000L)
         private const val PERSIST_INTERVAL_MS = 1_200L
         private const val NOTIFY_INTERVAL_MS = 900L
 
