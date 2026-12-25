@@ -142,6 +142,10 @@ If you need guaranteed proxy throughput, free public proxies are the wrong tool 
 - **Streams**: HLS (also AES-128 encrypted) and DASH are saved in the chosen quality. The parts come over the same lanes as files, with proxies where they are faster; an interrupted stream continues where it stopped.
 - **Separate picture and sound** are joined into one MP4 or WebM file by Android, without encoding anything again, so nothing is lost and it takes seconds.
 - **YouTube** videos, shorts and playlists, up to the best quality the phone can join, only the sound, or the subtitles. Read with the [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor).
+- **Instagram, TikTok, X, Facebook, Reddit, Vimeo, Dailymotion, Twitch, Pinterest, LinkedIn, Bluesky** and more: share the link of a post with the app, paste it, or tap the green button in the browser. The page is read on your phone by [yt-dlp](https://github.com/yt-dlp/yt-dlp), which gets its own newest version from GitHub once a day while you use it. The app's lanes do the downloading.
+- **Any other page**: "Look for the video with yt-dlp" in the browser menu.
+- **Posts for logged-in people** use the login of the app's own browser, only when the site asks for one, and only for that site.
+- When the usual way to read YouTube fails, yt-dlp is asked as well.
 - Live broadcasts and copy-protected (DRM) videos cannot be saved.
 
 ### Cloud storage
@@ -281,7 +285,7 @@ Amaze-DLR/
 │     │  │  ├─ browser/     Browser.kt  BrowserTab.kt  BrowserStore.kt
 │     │  │  │                HostBlocker.kt  MediaFinder.kt  PageWatcher.kt  WebAddress.kt
 │     │  │  ├─ stream/      StreamFetcher.kt  HlsPlaylist.kt  DashManifest.kt  MediaJoiner.kt …
-│     │  │  ├─ sites/       Site.kt  YouTube.kt  Mega.kt  GoogleDrive.kt  TeraBox.kt  FileKey.kt
+│     │  │  ├─ sites/       Site.kt  VideoSites.kt  YtDlp.kt  YouTube.kt  Mega.kt  GoogleDrive.kt  TeraBox.kt  FileKey.kt
 │     │  │  ├─ torrent/     Torrents.kt  TorrentEngine.kt  TorrentSession.kt
 │     │  │  ├─ platform/    DownloadIntents.kt
 │     │  │  ├─ update/      AppUpdate.kt  Updater.kt
@@ -391,7 +395,10 @@ Settings → **Log** keeps a record of every search and lane: which proxies pass
 - **No live streams, no DRM.**
 - **Boost counts what the app itself uses** and stops before your limit. Your provider may count slightly differently. It does not speed up MEGA, YouTube or a server that limits each file rather than each address.
 - **Torrents** need Android 9 or newer. An interrupted torrent is checked first when it continues, which takes a while for large ones.
-- **YouTube can stop working** when YouTube changes something, until an update of the app. Videos for logged-in users only cannot be saved.
+- **Video sites change often.** yt-dlp usually follows within days and the app fetches it by itself. YouTube videos for logged-in users only cannot be saved.
+- **Pictures** in posts are not saved, only videos and sound.
+- **Some sites refuse programs** (Bandcamp, for example). Play the video in the app's browser then; it usually shows up under "files found".
+- **Phones with an Intel processor** cannot use the released app since 2.0.0.
 - **Google logins** are often refused inside other apps, so files on Google Drive that are only shared with you may not work.
 - **TeraBox** changes its site often and sometimes asks to prove that a person is there. Then open the link in the app's browser and use the buttons there.
 - **No proxy authentication.** The Proxifly and IPLocate free feeds are unauthenticated; authenticated proxies are not supported.
@@ -410,6 +417,6 @@ Copyright © 2026 khalsatorrent-droid
 
 Amaze DLR is free software under the **GNU General Public License, version 3 or later**. See [LICENSE](LICENSE). You may use, share and change it; whoever shares a changed version has to share its source code under the same license. Versions up to 1.4.0 were released under the MIT license and stay available under it.
 
-The license changed because the app reads YouTube with the [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor) by Team NewPipe, which is licensed under the GPL-3.0-or-later. Torrents use [libtorrent](https://libtorrent.org) (BSD) through [libtorrent4j](https://github.com/aldenml/libtorrent4j) (MIT).
+The license changed because the app reads YouTube with the [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor) by Team NewPipe, which is licensed under the GPL-3.0-or-later. Other video sites are read by [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense), which runs through [youtubedl-android](https://github.com/yausername/youtubedl-android) (GPL-3.0). Boost and the way yt-dlp is kept up to date follow [Maglev](https://github.com/Kaos599/Maglev) (GPL-3.0). Torrents use [libtorrent](https://libtorrent.org) (BSD) through [libtorrent4j](https://github.com/aldenml/libtorrent4j) (MIT).
 
 Amaze DLR is an independent project. The Proxifly and IPLocate lists are third-party public resources fetched live at runtime; this repository does not redistribute proxy entries. Inspiration credit: [Tachibana's downloader](https://f-droid.org/packages/com.tachibana.downloader/) for its Material download-manager UX.
