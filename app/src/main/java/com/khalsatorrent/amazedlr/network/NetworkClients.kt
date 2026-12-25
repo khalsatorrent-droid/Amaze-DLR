@@ -2,14 +2,46 @@ package com.khalsatorrent.amazedlr.network
 
 import com.khalsatorrent.amazedlr.BuildConfig
 import com.khalsatorrent.amazedlr.core.ProxyCandidate
+import com.khalsatorrent.amazedlr.core.RequestHeaders
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+
+/** Marks a request whose login headers belong to [host]. */
+internal class LoginOwner(val host: String, val https: Boolean)
+
+/** Drops login headers when a redirect leads to another host or away from encryption. */
+private object KeepLoginsAtHome : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val request = chain.request()
+        val owner = request.tag(LoginOwner::class.java) ?: return chain.proceed(request)
+        if (request.url.host == owner.host && (request.isHttps || !owner.https)) return chain.proceed(request)
+        val builder = request.newBuilder()
+        request.headers.names().filter(RequestHeaders::isSecret).forEach(builder::removeHeader)
+        return chain.proceed(builder.build())
+    }
+}
+
+/** Adds what the browser would send for this download. */
+internal fun Request.Builder.withHeaders(url: String, headers: Map<String, String>): Request.Builder {
+    header("User-Agent", NetworkClients.USER_AGENT)
+    header("Accept", "*/*")
+    for ((name, value) in headers) runCatching { header(name, value) } // skips values HTTP does not allow
+    header("Accept-Encoding", "identity")
+    if (headers.keys.any(RequestHeaders::isSecret)) {
+        url.toHttpUrlOrNull()?.let { tag(LoginOwner::class.java, LoginOwner(it.host, it.isHttps)) }
+    }
+    return this
+}
 
 object NetworkClients {
     val USER_AGENT =
@@ -29,6 +61,7 @@ object NetworkClients {
         // HTTP/2 would squeeze all direct lanes into a single connection.
         .protocols(listOf(Protocol.HTTP_1_1))
         .retryOnConnectionFailure(true)
+        .addNetworkInterceptor(KeepLoginsAtHome)
         .build()
 
     fun directDownloadClient(): OkHttpClient = baseClient.newBuilder()

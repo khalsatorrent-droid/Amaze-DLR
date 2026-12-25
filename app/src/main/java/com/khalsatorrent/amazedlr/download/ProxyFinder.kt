@@ -21,7 +21,9 @@ class ProxyFinder(
     private val book: ProxyBook,
     private val search: suspend (Request) -> ScanOutcome,
     private val onRetired: (ProxyCandidate, String, Long) -> Unit = { _, _, _ -> },
-    private val tuning: FinderTuning = FinderTuning()
+    private val tuning: FinderTuning = FinderTuning(),
+    /** False when this download must not use proxies at all. */
+    val enabled: Boolean = true
 ) : ProxySupply {
     class Request(
         val count: Int,
@@ -63,6 +65,7 @@ class ProxyFinder(
     val readyCount: Int get() = synchronized(lock) { ready.count(::fastEnough) }
 
     suspend fun run() {
+        if (!enabled) return
         var round = 0
         var emptyRounds = 0
         try {

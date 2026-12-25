@@ -122,6 +122,15 @@ If you need guaranteed proxy throughput, free public proxies are the wrong tool 
 - **Open and share** completed files through the system chooser (FileProvider on Android 8–9).
 - **Share/open with Amaze DLR** from browsers and other apps (`ACTION_SEND` text links, `ACTION_VIEW` http/https links).
 
+### Browser
+- **Takes over downloads** from any page, with the browser's login, browser type and referring page, and asks for name and size first.
+- **Finds media**: videos and music that a page loads are listed behind one button.
+- **Blocks ads and pop-ups** with a built-in list and the [StevenBlack hosts list](https://github.com/StevenBlack/hosts), refreshed weekly. Both can be switched off.
+- **Tabs, private tabs, bookmarks, history**, search engines, find in page, desktop version, save as PDF, full screen video.
+- **Private tabs** have their own cookies and storage, which are deleted with the last private tab. This needs a current Android System WebView.
+- **Logins stay safe**: cookies are sent only to the site they belong to, and a download with a login on an `http://` link does not use proxies at all.
+- Pages cannot use camera, microphone or location, and pages with an invalid certificate are not opened.
+
 ### Proxy pool
 - **Live Proxifly + IPLocate feeds** for HTTP, SOCKS5 and SOCKS4; no proxies bundled or hard-coded.
 - **256 KiB real-file Range test** requiring HTTP 206, correct range start, every byte and the configured speed gate (1.0 Mbps default, 500 Kbps opt-in floor).
@@ -131,6 +140,10 @@ If you need guaranteed proxy throughput, free public proxies are the wrong tool 
 - **Persistent warm pool** (up to 80 entries, kept for 24 hours) in internal app storage.
 - **Tamper check for `http://` links**: a proxy whose bytes differ from the real file is rejected.
 - **Dedicated Proxy Pool screen**: radar visual, progress, scan stats, validated proxy cards with protocol, source, country, anonymity, measured speed and time to first byte, plus a step-by-step explanation of the gate.
+
+### Updates
+- The app asks GitHub for a new version when it starts, at most twice a day, and shows what is new. This can be switched off.
+- The file is checked against the checksum GitHub lists, and Android only installs it when it is signed with the same key as the installed app.
 
 ### Interface
 - **Midnight aurora theme**: deep navy glass cards, mint (`#5EF2C2`), cyan (`#4CC9F0`), violet (`#9385FF`) and amber (`#FFC857`) accents; light and system themes included.
@@ -148,6 +161,7 @@ If you need guaranteed proxy throughput, free public proxies are the wrong tool 
 |---|---|
 | **Downloads** | Watch combined speed and history, filter by status, pause/resume all, open the new-download sheet, expand any card to inspect every lane and chunk count. |
 | **New download** | Paste or type a direct URL, pick a test link, confirm how many lanes and which gate will apply, then start. |
+| **Browser** | Open sites, log in, and tap downloads there. Press and hold links and pictures for more. |
 | **Proxies** | Run a fresh scan against Proxifly and IPLocate, watch live tested/found counters, inspect validated proxies and open either source list. |
 | **Settings** | Share or clear the log, choose 8–16 lanes, 0.5–10 Mbps gate (1.0 Mbps default, 500 Kbps opt-in floor), 100–3000 candidates per scan, direct fallback, Wi-Fi-only, and Dark/Light/System theme. |
 
@@ -159,7 +173,7 @@ A typical test drive:
 4. Expand the card to see each lane's protocol, country, state, throughput and parts written.
 5. Pause, resume, or rotate/restart the app — completed parts are preserved.
 
-> Use test links only where you have the right to download. Amaze DLR does not bypass logins, DRM, paywalls, or streaming manifests; it expects direct HTTP(S) file links that support normal downloads (and Range requests for multipart).
+> Download only what you have the right to. Amaze DLR does not bypass logins, DRM or paywalls; with the browser it uses your own login.
 
 ---
 
@@ -230,9 +244,12 @@ Amaze-DLR/
 │     │  │  ├─ download/    DownloadManager.kt  DownloadEngine.kt  LaneScheduler.kt
 │     │  │  │                PartBoard.kt  ProxyFinder.kt  HttpPartTransport.kt  LanePlanner.kt
 │     │  │  │                DownloadControl.kt  DownloadService.kt  DownloadNotifier.kt
+│     │  │  ├─ browser/     Browser.kt  BrowserTab.kt  BrowserStore.kt
+│     │  │  │                HostBlocker.kt  MediaFinder.kt  WebAddress.kt
 │     │  │  ├─ platform/    DownloadIntents.kt
+│     │  │  ├─ update/      AppUpdate.kt  Updater.kt
 │     │  │  └─ ui/          AmazeApp.kt  AmazeViewModel.kt  NewDownloadSheet.kt
-│     │  │                   components/  screens/  theme/
+│     │  │                   browser/  components/  screens/  theme/
 │     │  └─ res/            drawable/  mipmap-anydpi-v26/  values/  xml/
 │     └─ test/java/com/khalsatorrent/amazedlr/
 │        ├─ core/FormatTest.kt
@@ -245,7 +262,7 @@ Amaze-DLR/
 │  └─ banner.svg
 ├─ gradle/libs.versions.toml + wrapper/
 ├─ build.gradle.kts  settings.gradle.kts  gradle.properties
-├─ .github/workflows/  build.yml  release.yml
+├─ .github/workflows/  build.yml  app-check.yml  release.yml
 ├─ scripts/  version.properties  CHANGELOG.md
 ├─ LICENSE  README.md  .gitignore
 ```
@@ -313,9 +330,10 @@ The repository does not contain a signing key. A local `./gradlew :app:assembleR
 | `INTERNET`, `ACCESS_NETWORK_STATE` | Download files, fetch free proxy feeds, detect Wi-Fi/Ethernet for Wi-Fi-only mode |
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC` | Keep active downloads running in a visible foreground notification |
 | `POST_NOTIFICATIONS` | Completion, failure and progress notifications on Android 13+ |
+| `REQUEST_INSTALL_PACKAGES` | Start the installation of an update of this app after you tap Update |
 | `WAKE_LOCK` | Keep the CPU alive briefly (up to 6 hours) while downloads run in the background |
 
-- **No accounts, analytics, ads or tracking.**
+- **No accounts, analytics, ads or tracking.** The browser keeps bookmarks, history and cookies on the phone only.
 - App data stays on-device: download records, settings and the warm proxy pool are stored in internal app storage. Backups are disabled.
 - Files are saved publicly to `Downloads/AmazeDLR` on Android 10+; on Android 8–9 they go to the app-specific external `Android/data/com.khalsatorrent.amazedlr/files/Download/AmazeDLR` folder.
 - **Proxy caution:** a proxy lane carries your HTTP request (and for plain `http://` URLs, the response bytes) through a third-party server from Proxifly's or IPLocate's public list. Only use it for content you are comfortable fetching that way. Lane 1 is always direct, and proxies only join after passing the gate; there is no separate "proxies off" switch in v1.0.x, so raise the gate and disable direct fallback to minimize proxy use. Prefer HTTPS links. No proxy binary or private proxy service is bundled.
@@ -331,7 +349,8 @@ Settings → **Log** keeps a record of every search and lane: which proxies pass
 
 ## Known limits
 
-- **Direct links only.** No HLS/DASH manifest stitching, YouTube/social extractors, BitTorrent, login/cookie jars, or DRM.
+- **No streams yet.** Video streams (HLS, DASH) are found by the browser but cannot be saved. No YouTube or social media extractors, no BitTorrent, no DRM.
+- **No `blob:` downloads.** Files that a page creates itself in the browser cannot be saved.
 - **No proxy authentication.** The Proxifly and IPLocate free feeds are unauthenticated; authenticated proxies are not supported.
 - **Free-proxy throughput is not guaranteed.** The default 1.0 Mbps gate may legitimately yield zero qualifying proxies; the 500 Kbps floor is available as an explicit opt-in, and direct fallback is the transparent alternative.
 - **Android 8–9 files are app-specific** and removed when the app is uninstalled. Android 10+ public Downloads copies survive uninstall.

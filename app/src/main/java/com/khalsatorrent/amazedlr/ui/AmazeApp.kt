@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -60,6 +61,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.khalsatorrent.amazedlr.core.DownloadStatus
 import com.khalsatorrent.amazedlr.ui.components.AuroraBackground
+import com.khalsatorrent.amazedlr.ui.browser.BrowserScreen
 import com.khalsatorrent.amazedlr.ui.screens.DownloadsScreen
 import com.khalsatorrent.amazedlr.ui.screens.ProxiesScreen
 import com.khalsatorrent.amazedlr.ui.screens.SettingsScreen
@@ -68,6 +70,7 @@ import com.khalsatorrent.amazedlr.ui.theme.TnumStyle
 
 private enum class AmazeTab(val key: String, val label: String, val icon: ImageVector) {
     DOWNLOADS("downloads", "Downloads", Icons.Rounded.Download),
+    BROWSER("browser", "Browser", Icons.Rounded.Language),
     PROXIES("proxies", "Proxies", Icons.Rounded.CloudQueue),
     SETTINGS("settings", "Settings", Icons.Rounded.Tune)
 }
@@ -79,6 +82,7 @@ fun AmazeApp(viewModel: AmazeViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val proxyScan by viewModel.proxyScan.collectAsStateWithLifecycle()
     val logSize by viewModel.logSize.collectAsStateWithLifecycle()
+    val update by viewModel.update.collectAsStateWithLifecycle()
 
     var tabKey by rememberSaveable { mutableStateOf(AmazeTab.DOWNLOADS.key) }
     var showSheet by rememberSaveable { mutableStateOf(false) }
@@ -138,7 +142,8 @@ fun AmazeApp(viewModel: AmazeViewModel) {
                     selected = activeTab,
                     onSelect = { tabKey = it.key },
                     activeCount = activeCount,
-                    proxyCount = proxyScan.found.size
+                    proxyCount = proxyScan.found.size,
+                    updateReady = update.available != null
                 )
             }
         ) { innerPadding ->
@@ -164,6 +169,12 @@ fun AmazeApp(viewModel: AmazeViewModel) {
                         onNewDownload = { showSheet = true },
                         onOpenProxies = { tabKey = AmazeTab.PROXIES.key }
                     )
+                    AmazeTab.BROWSER -> BrowserScreen(
+                        browser = viewModel.browser,
+                        settings = settings,
+                        onSettingsChange = viewModel::updateSettings,
+                        onDownload = viewModel::enqueue
+                    )
                     AmazeTab.PROXIES -> ProxiesScreen(
                         settings = settings,
                         scan = proxyScan,
@@ -174,11 +185,18 @@ fun AmazeApp(viewModel: AmazeViewModel) {
                         onSettingsChange = viewModel::updateSettings,
                         logSize = logSize,
                         onShareLog = viewModel::shareLog,
-                        onClearLog = viewModel::clearLog
+                        onClearLog = viewModel::clearLog,
+                        update = update,
+                        onCheckUpdate = viewModel::checkForUpdate,
+                        onShowUpdate = viewModel::showUpdate
                     )
                 }
             }
         }
+    }
+
+    if (update.available != null && !update.postponed) {
+        UpdateDialog(update, activeCount > 0, viewModel::installUpdate, viewModel::postponeUpdate)
     }
 
     if (showSheet) {
@@ -200,7 +218,8 @@ private fun AmazeBottomBar(
     selected: AmazeTab,
     onSelect: (AmazeTab) -> Unit,
     activeCount: Int,
-    proxyCount: Int
+    proxyCount: Int,
+    updateReady: Boolean
 ) {
     val palette = LocalAmazePalette.current
     val shape = RoundedCornerShape(26.dp)
@@ -228,7 +247,7 @@ private fun AmazeBottomBar(
                 val isSelected = tab == selected
                 Row(
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(if (isSelected) 1.9f else 1f)
                         .clip(RoundedCornerShape(20.dp))
                         .then(
                             if (isSelected) {
@@ -277,7 +296,7 @@ private fun AmazeBottomBar(
                                     maxLines = 1
                                 )
                             }
-                        } else if (tab == AmazeTab.PROXIES && proxyCount > 0) {
+                        } else if ((tab == AmazeTab.PROXIES && proxyCount > 0) || (tab == AmazeTab.SETTINGS && updateReady)) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
@@ -289,16 +308,19 @@ private fun AmazeBottomBar(
                             )
                         }
                     }
+                    // Four names do not fit next to their icons, so only the selected one shows.
+                    if (isSelected) {
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = tab.label,
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                         ),
-                        color = if (isSelected) palette.textPrimary else palette.textTertiary,
+                        color = palette.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    }
                 }
             }
         }

@@ -71,7 +71,11 @@ data class DownloadItem(
     val scanTested: Int = 0,
     val scanTotal: Int = 0,
     /** Bytes that came through proxies. */
-    val proxyBytes: Long = 0
+    val proxyBytes: Long = 0,
+    /** Sent with every request; may hold a login, so they are deleted when the download is done. */
+    val headers: Map<String, String> = emptyMap(),
+    /** Name chosen by the user, which wins over the server's. */
+    val chosenName: String? = null
 ) {
     val progressFraction: Float
         get() = if (totalBytes > 0L) {
@@ -137,5 +141,10 @@ data class AppSettings(
     val themeMode: String = "dark",
     val autoStartShared: Boolean = true,
     /** Keep a diagnostic log on the phone. */
-    val logging: Boolean = true
+    val logging: Boolean = true,
+    val searchEngine: String = "google",
+    val blockAds: Boolean = true,
+    val blockPopups: Boolean = true,
+    /** Look for new versions of the app when it starts. */
+    val checkUpdates: Boolean = true
 )

@@ -57,6 +57,7 @@ import com.khalsatorrent.amazedlr.ui.components.OutlinedActionButton
 import com.khalsatorrent.amazedlr.ui.components.PillSelector
 import com.khalsatorrent.amazedlr.ui.theme.AmazePalette
 import com.khalsatorrent.amazedlr.ui.theme.LocalAmazePalette
+import com.khalsatorrent.amazedlr.update.UpdateState
 import com.khalsatorrent.amazedlr.ui.theme.TnumStyle
 import kotlin.math.roundToInt
 
@@ -67,6 +68,9 @@ fun SettingsScreen(
     logSize: Long,
     onShareLog: () -> Unit,
     onClearLog: () -> Unit,
+    update: UpdateState,
+    onCheckUpdate: () -> Unit,
+    onShowUpdate: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalAmazePalette.current
@@ -368,6 +372,38 @@ fun SettingsScreen(
                             )
                         }
                     }
+                    Spacer(Modifier.height(14.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val found = update.available
+                        OutlinedActionButton(
+                            text = if (found != null) "Update to ${found.version}" else "Check for updates",
+                            onClick = if (found != null) onShowUpdate else onCheckUpdate,
+                            enabled = !update.checking,
+                            contentColor = palette.accentMint,
+                            height = 42.dp
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = when {
+                                update.checking -> "Checking…"
+                                update.error != null && found == null -> update.error
+                                found != null -> "A new version is available"
+                                update.checkedAt > 0L -> "Up to date"
+                                else -> ""
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textSecondary,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    ToggleRow(
+                        title = "Look for updates",
+                        subtitle = "Asks GitHub for a new version when the app starts, at most twice a day. Nothing is installed without your OK.",
+                        checked = settings.checkUpdates,
+                        onChange = { onSettingsChange(settings.copy(checkUpdates = it)) },
+                        palette = palette
+                    )
                     Spacer(Modifier.height(15.dp))
                     InfoRow(
                         icon = Icons.Rounded.FolderOpen,

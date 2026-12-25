@@ -155,8 +155,8 @@ class DownloadEngine(
             lanes.chunkDone(lane)
             onChunkCompleted(chunk)
         }
-        val transport = HttpPartTransport(sourceUrl, handle::writeAt, control)
-        val finder = finderFor(SampleProber(OkHttpProxyProber(), board, transport, lanes::onSample))
+        val transport = HttpPartTransport(sourceUrl, handle::writeAt, control, item.headers)
+        val finder = finderFor(SampleProber(OkHttpProxyProber(item.headers), board, transport, lanes::onSample))
         val scheduler = LaneScheduler(
             board = board,
             transport = transport,
@@ -302,7 +302,7 @@ class DownloadEngine(
         bytes: AtomicLong,
         resumeOffset: Long
     ): EngineOutcome {
-        val reader = HttpRangeReader.direct(sourceUrl)
+        val reader = HttpRangeReader.direct(sourceUrl, item.headers)
         var position = resumeOffset
         return try {
             if (control.shouldStop) throw StopDownloadException()

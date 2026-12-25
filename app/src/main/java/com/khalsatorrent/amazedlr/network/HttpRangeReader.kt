@@ -2,6 +2,7 @@ package com.khalsatorrent.amazedlr.network
 
 import com.khalsatorrent.amazedlr.core.Format
 import com.khalsatorrent.amazedlr.core.ProxyCandidate
+import com.khalsatorrent.amazedlr.core.RequestHeaders
 import com.khalsatorrent.amazedlr.core.TransferGuard
 import okhttp3.Call
 import okhttp3.OkHttpClient
@@ -53,7 +54,8 @@ class RangeSession internal constructor(
  */
 class HttpRangeReader private constructor(
     private val client: OkHttpClient,
-    private val url: String
+    private val url: String,
+    private val headers: Map<String, String>
 ) {
     /**
      * Opens a bounded `Range: bytes=start-endInclusive` request.
@@ -86,9 +88,7 @@ class HttpRangeReader private constructor(
 
     private fun baseRequest(): Request.Builder = Request.Builder()
         .url(url)
-        .header("Accept-Encoding", "identity")
-        .header("User-Agent", NetworkClients.USER_AGENT)
-        .header("Accept", "*/*")
+        .withHeaders(url, headers)
 
     private fun execute(
         request: Request,
@@ -137,13 +137,13 @@ class HttpRangeReader private constructor(
     }
 
     companion object {
-        fun direct(url: String): HttpRangeReader =
-            HttpRangeReader(NetworkClients.directDownloadClient(), url)
+        fun direct(url: String, headers: Map<String, String> = emptyMap()): HttpRangeReader =
+            HttpRangeReader(NetworkClients.directDownloadClient(), url, headers)
 
-        fun viaProxy(url: String, candidate: ProxyCandidate): HttpRangeReader =
-            HttpRangeReader(NetworkClients.proxyDownloadClient(candidate), url)
-
-        fun forLane(url: String, proxy: ProxyCandidate?): HttpRangeReader =
-            if (proxy == null) direct(url) else viaProxy(url, proxy)
+        fun forLane(url: String, proxy: ProxyCandidate?, headers: Map<String, String> = emptyMap()): HttpRangeReader {
+            if (proxy == null) return direct(url, headers)
+            check(RequestHeaders.canUseProxies(url, headers)) { "Logins never go through a proxy without encryption" }
+            return HttpRangeReader(NetworkClients.proxyDownloadClient(proxy), url, headers)
+        }
     }
 }

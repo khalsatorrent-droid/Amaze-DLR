@@ -146,7 +146,7 @@ fun NewDownloadSheet(
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "Direct links only · no login walls or streaming pages",
+                        text = "For direct links to files. For sites with a login use the browser.",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textSecondary
                     )
