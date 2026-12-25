@@ -143,7 +143,8 @@ class ProxyFinder(
     }
 
     private fun add(proxy: ProxyCandidate): Boolean {
-        if (!book.reserve(proxy.url)) return false // another download has it
+        // Only a proxy at work belongs to one download; the reserve may serve several.
+        if (book.isBusy(proxy.url)) return false
         synchronized(lock) {
             used.add(proxy.url)
             ready.add(proxy)
@@ -157,11 +158,10 @@ class ProxyFinder(
         if (!wanted) return null
         wake()
         val networks = working.values.mapTo(HashSet()) { networkOf(it) }
-        val best = ready.filter(::fastEnough).maxWithOrNull(compareBy({ networkOf(it) !in networks }, { it.speedMbps })) ?: return null
-        ready.remove(best)
-        working[best.url] = best
-        best
-    }.also { changed() }
+        val best = ready.filter(::fastEnough).sortedWith(compareBy({ networkOf(it) in networks }, { -it.speedMbps }))
+        // Another download may have taken one meanwhile.
+        best.firstOrNull { ready.remove(it); book.reserve(it.url) }?.also { working[it.url] = it }
+    }.also { if (it != null) changed() }
 
     override fun measured(proxy: ProxyCandidate, mbps: Double) {
         synchronized(lock) {
@@ -199,6 +199,7 @@ class ProxyFinder(
             // Its speed when it was found counts, not the one at the end.
             resting.add(Resting(last.copy(speedMbps = maxOf(last.speedMbps, proxy.speedMbps * 0.8)), nowMs() + tuning.restMs * times))
         }
+        book.release(proxy.url)
         changed()
         return true
     }
@@ -213,7 +214,7 @@ class ProxyFinder(
 
     /** Gives all proxies back for other downloads. */
     private fun close() = synchronized(lock) {
-        for (proxy in ready + working.values + resting.map { it.proxy }) book.release(proxy.url)
+        for (proxy in working.values) book.release(proxy.url)
         ready.clear()
         resting.clear()
         working.clear()
