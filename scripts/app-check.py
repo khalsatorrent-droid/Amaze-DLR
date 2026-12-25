@@ -229,8 +229,9 @@ def words():
 def other_sites():
     """Tells how real links work. They belong to others and may be gone, so nothing here fails the check."""
     for name, link in (
-        ("MEGA", "https://mega.co.nz/#!utYjgSTQ!OM4U3V5v_W4N5edSo0wolg1D5H0fwSrLD3oLnLuS9pc"),
-        ("Drive file", "https://drive.google.com/uc?id=1l_5RK28JRL19wpT22B-DY9We3TVXnnQQ"),
+        ("MEGA folder", "https://mega.nz/folder/e4diDZ7T#iJnegBO_m6OXBQp27lHCrg"),
+        ("MEGA file", "https://mega.nz/file/vJ9EBJBC#vA1XpbngXcnN7lqXEWGQFPDc5ZlG6yltCHwGN-0O2LQ"),
+        ("Google table", "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit"),
         ("Drive folder", "https://drive.google.com/drive/folders/15uNXeRBIhVvZJIhL4yTw4IsStMhUaaxl"),
         ("TeraBox", "https://www.terabox.com/s/1AbCdEfGhIjKlMnOpQrStUv"),
     ):
@@ -238,17 +239,29 @@ def other_sites():
         found = wait("One file|\\d+ files|did not work|needs your login", 60)
         shot("site-" + name.replace(" ", "-"))
         print(f"   {name}: {words()}")
-        if name == "Drive folder" and find("Choose none"):
-            tap("Choose none")
-            tap("^file.txt$")
-        if found and name in ("MEGA", "Drive folder") and find("One file|Download 1 file"):
-            tap("Download 1 file" if name == "Drive folder" else "^Download ")
-            time.sleep(15)
+        if found and find("One file|Download 1 file"):
+            tap("^Download ")
+            time.sleep(4)
+            for _ in range(60):
+                if not find("Asking|Downloading|Starting|lanes on|Direct lanes only"):
+                    break
+                time.sleep(3)
+            shot("done-" + name.replace(" ", "-"))
             print(f"   {name}: {words()}")
-            print(adb("shell", "ls", "-l", "/sdcard/Download/AmazeDLR/"))
         else:
             adb("shell", "input", "keyevent", "BACK")
             time.sleep(1)
+    print(adb("shell", "ls", "-l", "/sdcard/Download/AmazeDLR/"))
+    film = "bbb_sunflower_1080p_60fps_normal.mp4"
+    if film in adb("shell", "ls", "/sdcard/Download/AmazeDLR/"):
+        # Written by many lanes in any order and decrypted on the way, so look at several places of it.
+        adb("shell", "true")
+        subprocess.run(["adb", "pull", f"/sdcard/Download/AmazeDLR/{film}", "film.mp4"], capture_output=True, timeout=300)
+        for start in ("0", "200", "400", "610"):
+            out = subprocess.run(["ffmpeg", "-v", "error", "-ss", start, "-i", "film.mp4", "-t", "12", "-f", "null", "-"], capture_output=True, text=True).stderr
+            print(f"   film at {start} s: " + (out[:300] or "fine"))
+        log = adb("shell", "run-as", PACKAGE, "sh", "-c", "'cat files/log/*'")
+        print("\n".join("   " + line for line in log.splitlines() if "dl " in line)[-2500:])
 
 
 def youtube():
