@@ -26,6 +26,7 @@ import com.khalsatorrent.amazedlr.ui.screens.DownloadActions
 import com.khalsatorrent.amazedlr.update.Updater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -47,7 +48,13 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
     val update = updater.state
 
     init {
-        if (settings.value.checkUpdates) viewModelScope.launch { updater.check(now = false) }
+        // The network is often not up yet when the phone or the app has just started.
+        if (settings.value.checkUpdates) viewModelScope.launch {
+            for (pause in longArrayOf(0L, 8_000L, 60_000L)) {
+                delay(pause)
+                if (updater.check(now = false)) break
+            }
+        }
     }
 
     fun checkForUpdate() {
