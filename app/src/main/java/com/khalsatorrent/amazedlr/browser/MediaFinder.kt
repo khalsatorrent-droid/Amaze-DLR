@@ -76,5 +76,5 @@ object MediaFinder {
 
     private fun extensionOf(url: String): String = path(url).substringAfterLast('/').substringAfterLast('.', "").lowercase()
 
-    private val GENERIC = setOf("video", "index", "master", "playlist", "stream", "download", "file", "play", "movie", "audio", "manifest", "get", "main", "source")
+    private val GENERIC = setOf("video", "index", "master", "playlist", "stream", "download", "file", "play", "movie", "audio", "manifest", "get", "main", "source", "list", "media", "hls", "dash", "live", "vod")
 }
