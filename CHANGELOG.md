@@ -4,6 +4,8 @@ Write what is new under "Unreleased". The Release workflow turns it into the not
 
 ## Unreleased
 
+## 1.6.0
+
 **Links to cloud storage.** Paste or share a link, or open it in the browser, and choose what to download.
 
 - **MEGA:** files and folders. They are decrypted on your phone while they arrive. The app tells you when MEGA's free limit is used up; it does not get around it.
