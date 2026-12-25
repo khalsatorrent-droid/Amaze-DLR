@@ -585,10 +585,10 @@ def hours():
     tap("^Download hours$")
     rule = see("^Downloads run from")
     print("   " + rule["text"] if rule else "")
-    # Noon and midnight in turn, so that it is never the time that the rule allows.
+    # It must not be a time that the rule allows, which is the case while it is day in Tokyo.
     now = int(adb("shell", "date", "+%H"))
-    if now >= 23 or now < 6:
-        adb("shell", "cmd", "alarm", "set-timezone", "Asia/Tokyo" if now < 20 else "America/Los_Angeles")
+    if now >= 23 or now < 7:
+        adb("shell", "cmd", "alarm", "set-timezone", "Asia/Tokyo")
         print("   the clock says " + adb("shell", "date").strip())
     send(SITE + "/slow/nightly.bin")
     time.sleep(3)
