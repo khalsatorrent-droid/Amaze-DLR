@@ -103,7 +103,7 @@ class Site(http.server.BaseHTTPRequestHandler):
             file = os.path.join(MEDIA, path[len("/media/"):])
             if os.path.isfile(file):
                 return self.reply(200, open(file, "rb").read(), {"Content-Type": "text/plain"})
-        if path in ("/slow/big.bin", "/slow/boosted.bin", "/slow/patient.bin"):
+        if path in ("/slow/big.bin", "/slow/boosted.bin", "/slow/patient.bin", "/slow/nightly.bin"):
             return Slow.serve(self)
         if path == "/files":
             return self.reply(200, b"<html><head><title>Files</title><meta name=viewport content='width=device-width'></head><body style='font-size:22px'><p><a href='/small.torrent'>Small torrent</a></p>"
@@ -577,6 +577,37 @@ def other_sites():
         print("\n".join("   " + line for line in log.splitlines() if "dl " in line)[-2500:])
 
 
+def hours():
+    """Download hours: a download waits for them, and goes on when the rule is switched off."""
+    saved = lambda: "nightly.bin" in adb("shell", "ls", "/sdcard/Download/AmazeDLR/")
+    tap("^Settings$")
+    scroll_to("^Download hours$")
+    tap("^Download hours$")
+    rule = see("^Downloads run from")
+    print("   " + rule["text"] if rule else "")
+    # Noon and midnight in turn, so that it is never the time that the rule allows.
+    now = int(adb("shell", "date", "+%H"))
+    if now >= 23 or now < 6:
+        adb("shell", "cmd", "alarm", "set-timezone", "Asia/Tokyo" if now < 20 else "America/Los_Angeles")
+        print("   the clock says " + adb("shell", "date").strip())
+    send(SITE + "/slow/nightly.bin")
+    time.sleep(3)
+    tap("^Downloads$")
+    see("Starts in your download hours")
+    shot("waits-for-its-hours")
+    if saved() or Slow.now > 0:
+        failures.append("the download did not wait for its hours")
+    tap("^Settings$")
+    scroll_to("^Download hours$")
+    tap("^Download hours$")
+    end = time.time() + 120
+    while time.time() < end and not saved():
+        time.sleep(1)
+    print(f"   after switching the rule off: {'saved' if saved() else 'not saved'}")
+    if not saved():
+        failures.append("the download did not start when the rule was switched off")
+
+
 def video_sites():
     """Saves videos of sites that yt-dlp reads. Single ones may be gone, but not all of them."""
     folder = "/sdcard/Download/AmazeDLR/"
@@ -765,7 +796,7 @@ def main():
 
 
 # Three parts, which run side by side on emulators of their own.
-EXTRA = {"1": [lanes, boost, streams, files], "2": [charging, private_things, other_sites], "3": [video_sites, youtube]}
+EXTRA = {"1": [lanes, boost, streams, files], "2": [charging, hours, private_things, other_sites], "3": [video_sites, youtube]}
 
 if __name__ == "__main__":
     main()
