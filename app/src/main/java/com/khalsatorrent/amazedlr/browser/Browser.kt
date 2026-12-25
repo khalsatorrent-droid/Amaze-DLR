@@ -195,6 +195,8 @@ class Browser(
         tab.host = WebAddress.hostOf(url)
         val page = pageOf(tab)
         if (!fresh) page.loadUrl(url)
+        // The page takes over from the address field, which otherwise keeps the keyboard open.
+        main.postDelayed({ if (tab.web === page) page.requestFocus() }, 300)
     }
 
     /** True when there was somewhere to go back to. */
