@@ -357,6 +357,8 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private companion object {
+        /** Label of links copied in this app, which are not offered back. */
+        const val OWN_CLIP = "Amaze DLR"
         const val BLOCK_LIST_MAX_AGE_MS = 7L * 24 * 3_600_000L
     }
 }

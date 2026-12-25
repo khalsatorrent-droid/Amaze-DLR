@@ -344,6 +344,23 @@ class Browser(
         }
     }
 
+    /** Files the page links to or shows, in the order of the page. */
+    fun filesOnPage(tab: BrowserTab, answer: (List<MediaLink>) -> Unit) {
+        val page = tab.web ?: return answer(emptyList())
+        page.evaluateJavascript(FIND_FILES) { result ->
+            val list = runCatching { JSONArray(result) }.getOrNull() ?: JSONArray()
+            val files = (0 until list.length()).mapNotNull { index ->
+                val entry = list.optJSONArray(index) ?: return@mapNotNull null
+                val url = entry.optString(0)
+                val isPicture = entry.optInt(1) == 1
+                if (!url.startsWith("http") || (!isPicture && !Format.looksLikeFile(url))) return@mapNotNull null
+                val name = Format.sanitizeFileName(url.substringBefore('?').substringBefore('#').substringAfterLast('/'))
+                MediaLink(url, MediaKind.FILE, if (isPicture && Format.fileKind(name) == Format.FileKind.OTHER) "$name.jpg" else name)
+            }
+            answer(files.distinctBy { it.url })
+        }
+    }
+
     private fun addMedia(tab: BrowserTab, link: MediaLink) {
         val index = tab.media.indexOfFirst { MediaFinder.same(it.url, link.url) }
         if (index >= 0) {
@@ -621,6 +638,11 @@ class Browser(
     private companion object {
         const val PRIVATE_PROFILE = "amaze-private"
         const val MAX_MEDIA = 60
+
+        /** Links, and pictures that are more than an icon. */
+        const val FIND_FILES = "(function(){var r=[];document.querySelectorAll('a[href]').forEach(function(a){r.push([a.href,0])});" +
+            "document.querySelectorAll('img').forEach(function(i){if(i.naturalWidth>=200&&i.naturalHeight>=200)r.push([i.currentSrc||i.src,1])});" +
+            "document.querySelectorAll('video,audio,source').forEach(function(v){if(v.src)r.push([v.src,0])});return r.slice(0,3000)})()"
         const val FIND_PLAYERS = "(function(){var r=[];document.querySelectorAll('video,audio').forEach(function(v){" +
             "[v.currentSrc,v.src].concat([].map.call(v.querySelectorAll('source'),function(s){return s.src}))" +
             ".forEach(function(u){if(u&&u.indexOf('http')===0&&r.indexOf(u)<0)r.push(u)})});return r})()"

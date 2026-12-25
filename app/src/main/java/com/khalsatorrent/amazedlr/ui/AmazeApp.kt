@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -39,6 +40,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -53,6 +55,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -84,6 +87,7 @@ fun AmazeApp(viewModel: AmazeViewModel) {
     val logSize by viewModel.logSize.collectAsStateWithLifecycle()
     val update by viewModel.update.collectAsStateWithLifecycle()
     val siteLink by viewModel.siteLink.collectAsStateWithLifecycle()
+    val copied by viewModel.copied.collectAsStateWithLifecycle()
 
     var tabKey by rememberSaveable { mutableStateOf(AmazeTab.DOWNLOADS.key) }
     var showSheet by rememberSaveable { mutableStateOf(false) }
@@ -176,7 +180,8 @@ fun AmazeApp(viewModel: AmazeViewModel) {
                         settings = settings,
                         onSettingsChange = viewModel::updateSettings,
                         onDownload = viewModel::enqueue,
-                        onSite = { viewModel.askSite(it) }
+                        onSite = { viewModel.askSite(it) },
+                        onFiles = viewModel::enqueueFiles
                     )
                     AmazeTab.PROXIES -> ProxiesScreen(
                         settings = settings,
@@ -191,7 +196,10 @@ fun AmazeApp(viewModel: AmazeViewModel) {
                         onClearLog = viewModel::clearLog,
                         update = update,
                         onCheckUpdate = viewModel::checkForUpdate,
-                        onShowUpdate = viewModel::showUpdate
+                        onShowUpdate = viewModel::showUpdate,
+                        onFolder = viewModel::chooseFolder,
+                        onSaveBackup = viewModel::saveBackup,
+                        onRestoreBackup = viewModel::restoreBackup
                     )
                 }
             }
@@ -200,6 +208,25 @@ fun AmazeApp(viewModel: AmazeViewModel) {
 
     if (update.available != null && !update.postponed) {
         UpdateDialog(update, activeCount > 0, viewModel::installUpdate, viewModel::postponeUpdate)
+    }
+
+    // Android only lets an app read the clipboard while its window has the focus.
+    val focused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(focused) { if (focused) viewModel.lookAtClipboard() }
+    copied?.let { link ->
+        AlertDialog(
+            onDismissRequest = viewModel::forgetCopied,
+            title = { Text("Download the copied link?") },
+            text = { Text(link, maxLines = 4, overflow = TextOverflow.Ellipsis) },
+            confirmButton = {
+                TextButton({
+                    viewModel.forgetCopied()
+                    viewModel.enqueueAll(link, 0L)
+                }) { Text("Download") }
+            },
+            dismissButton = { TextButton(viewModel::forgetCopied) { Text("No") } },
+            containerColor = LocalAmazePalette.current.cardBottom
+        )
     }
 
     siteLink?.let { link ->
@@ -221,6 +248,7 @@ fun AmazeApp(viewModel: AmazeViewModel) {
         NewDownloadSheet(
             settings = settings,
             onDismiss = { showSheet = false },
+            linksIn = viewModel::linksIn,
             onSubmit = { text, startAt ->
                 if (viewModel.enqueueAll(text, startAt)) {
                     showSheet = false

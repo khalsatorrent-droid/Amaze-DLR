@@ -55,6 +55,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -123,6 +124,7 @@ internal fun BrowserPanels(
     onSettingsChange: (AppSettings) -> Unit,
     panel: BrowserPanel?,
     show: (BrowserPanel?) -> Unit,
+    onFiles: (List<DownloadRequest>) -> Unit,
     onFind: () -> Unit
 ) {
     val context = LocalContext.current
@@ -162,6 +164,7 @@ internal fun BrowserPanels(
                 MenuRow(Icons.Rounded.History, "History") { show(BrowserPanel.HISTORY) }
                 if (!tab.isStart) {
                     MenuRow(Icons.Rounded.Movie, "Videos and music on this page") { browser.scanForMedia(); show(BrowserPanel.MEDIA) }
+                    MenuRow(Icons.Rounded.Download, "All files on this page") { show(BrowserPanel.FILES) }
                     MenuRow(Icons.Rounded.Search, "Find in page") { close(); onFind() }
                     MenuRow(Icons.Rounded.DesktopWindows, "Desktop site", checked = tab.desktop) { browser.toggleDesktop(); close() }
                     if (settings.blockAds) {
@@ -217,6 +220,12 @@ internal fun BrowserPanels(
                         close()
                     }
                 }
+            }
+        }
+        BrowserPanel.FILES -> Sheet("Files on this page", close) {
+            PageFiles(browser, tab) { files ->
+                onFiles(files.map { browser.request(tab, it.url, it.name) })
+                close()
             }
         }
         BrowserPanel.SETTINGS -> Sheet("Browser settings", close) {
@@ -331,6 +340,65 @@ internal fun BrowserPrompts(browser: Browser, onDownload: (DownloadRequest) -> U
             )
         }
     }
+}
+
+/** Everything the page links to that is a file, to choose from by kind. */
+@Composable
+private fun PageFiles(browser: Browser, tab: BrowserTab, onDownload: (List<MediaLink>) -> Unit) {
+    val palette = LocalAmazePalette.current
+    var files by remember { mutableStateOf<List<MediaLink>?>(null) }
+    var kind by remember { mutableStateOf<Format.FileKind?>(null) }
+    var chosen by remember { mutableStateOf(emptySet<String>()) }
+    LaunchedEffect(tab.id) { browser.filesOnPage(tab) { files = it } }
+    val all = files
+    if (all == null) {
+        Hint("Looking…")
+        return
+    }
+    if (all.isEmpty()) {
+        Hint("This page does not link to any files.")
+        return
+    }
+    val kinds = remember(all) { all.groupingBy { Format.fileKind(it.name) }.eachCount() }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+        FilterPill("All ${all.size}", kind == null, { kind = null })
+        kinds.forEach { (value, count) -> FilterPill("${kindName(value)} $count", kind == value, { kind = value }) }
+    }
+    val shown = all.filter { kind == null || Format.fileKind(it.name) == kind }
+    val allChosen = shown.all { it.url in chosen }
+    TextButton({ chosen = if (allChosen) chosen - shown.map { it.url }.toSet() else chosen + shown.map { it.url } }) {
+        Text(if (allChosen) "Choose none" else "Choose all")
+    }
+    LazyColumn(Modifier.heightIn(max = 400.dp)) {
+        items(shown, key = { it.url }) { file ->
+            val pick = { chosen = if (file.url in chosen) chosen - file.url else chosen + file.url }
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = pick), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(file.url in chosen, { pick() })
+                Column(Modifier.weight(1f)) {
+                    Text(file.name, style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(WebAddress.hostOf(file.url), style = MaterialTheme.typography.labelSmall, color = palette.textTertiary, maxLines = 1)
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(10.dp))
+    GradientButton(
+        text = "Download ${chosen.size} ${if (chosen.size == 1) "file" else "files"}",
+        onClick = { onDownload(all.filter { it.url in chosen }) },
+        enabled = chosen.isNotEmpty(),
+        icon = Icons.Rounded.Download,
+        modifier = Modifier.fillMaxWidth()
+    )
+}
+
+private fun kindName(kind: Format.FileKind) = when (kind) {
+    Format.FileKind.VIDEO -> "Videos"
+    Format.FileKind.AUDIO -> "Music"
+    Format.FileKind.IMAGE -> "Pictures"
+    Format.FileKind.DOCUMENT -> "Documents"
+    Format.FileKind.ARCHIVE -> "Archives"
+    Format.FileKind.APK -> "Apps"
+    Format.FileKind.OTHER -> "Other"
 }
 
 private fun describe(link: MediaLink, detail: MediaDetail?): String {
@@ -484,7 +552,7 @@ private fun TabRow(tab: BrowserTab, selected: Boolean, onClick: () -> Unit, onCl
 }
 
 private fun copy(context: Context, text: String) =
-    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Link", text))
+    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Amaze DLR", text))
 
 private fun share(context: Context, link: String) {
     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link)

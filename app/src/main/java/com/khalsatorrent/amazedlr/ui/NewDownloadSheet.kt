@@ -2,6 +2,9 @@ package com.khalsatorrent.amazedlr.ui
 
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
+import android.net.Uri
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -36,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -63,6 +67,7 @@ import com.khalsatorrent.amazedlr.ui.components.OutlinedActionButton
 import com.khalsatorrent.amazedlr.ui.components.StatusPill
 import com.khalsatorrent.amazedlr.ui.screens.pickTime
 import com.khalsatorrent.amazedlr.ui.theme.LocalAmazePalette
+import kotlinx.coroutines.launch
 
 private data class QuickLink(val label: String, val url: String)
 
@@ -77,7 +82,8 @@ private val QUICK_LINKS = listOf(
 fun NewDownloadSheet(
     settings: AppSettings,
     onDismiss: () -> Unit,
-    onSubmit: (text: String, startAt: Long) -> Unit
+    onSubmit: (text: String, startAt: Long) -> Unit,
+    linksIn: suspend (Uri) -> List<String>
 ) {
     val palette = LocalAmazePalette.current
     val context = LocalContext.current
@@ -98,6 +104,16 @@ fun NewDownloadSheet(
     }
 
     val links = remember(url) { Batch.links(url) }
+    val scope = rememberCoroutineScope()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { file ->
+        if (file != null) scope.launch {
+            val found = linksIn(file)
+            if (found.isEmpty()) error = "There are no links in this file" else {
+                url = found.joinToString("\n")
+                error = null
+            }
+        }
+    }
 
     fun submit(startAt: Long = 0L) {
         if (links.isEmpty()) {
@@ -316,12 +332,19 @@ fun NewDownloadSheet(
                 height = 56.dp
             )
             Spacer(Modifier.height(8.dp))
-            OutlinedActionButton(
-                text = "Start later…",
-                onClick = { if (links.isEmpty()) submit() else pickTime(context) { submit(it) } },
-                enabled = url.isNotBlank(),
-                modifier = Modifier.fillMaxWidth()
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedActionButton(
+                    text = "Start later…",
+                    onClick = { if (links.isEmpty()) submit() else pickTime(context) { submit(it) } },
+                    enabled = url.isNotBlank(),
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedActionButton(
+                    text = "Links from a file",
+                    onClick = { picker.launch(arrayOf("text/*", "application/octet-stream")) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
             Spacer(Modifier.height(9.dp))
             Text(
                 text = "Parts are written straight into the final file in Downloads/AmazeDLR — no merge step.",

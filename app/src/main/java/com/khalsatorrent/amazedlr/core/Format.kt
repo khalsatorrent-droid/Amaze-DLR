@@ -249,6 +249,12 @@ object Format {
 
     fun countryLabel(country: String?): String = country?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.US) ?: "??"
 
+    /** Whether a link leads to a file rather than a page, judging by its end. */
+    fun looksLikeFile(url: String): Boolean {
+        val name = url.substringBefore('?').substringBefore('#').substringAfter("://").substringAfter('/', "").substringAfterLast('/')
+        return '.' in name && fileKind(name) != FileKind.OTHER
+    }
+
     /** Folder inside Downloads for a file, ending with a slash. */
     fun folderFor(fileName: String, sorted: Boolean): String = "AmazeDLR/" + if (!sorted) "" else when (fileKind(fileName)) {
         FileKind.VIDEO -> "Videos/"

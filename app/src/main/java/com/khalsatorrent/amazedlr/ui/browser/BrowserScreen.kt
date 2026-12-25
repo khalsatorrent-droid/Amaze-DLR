@@ -86,7 +86,7 @@ import com.khalsatorrent.amazedlr.ui.components.GradientButton
 import com.khalsatorrent.amazedlr.ui.theme.LocalAmazePalette
 import com.khalsatorrent.amazedlr.ui.theme.TnumStyle
 
-internal enum class BrowserPanel { TABS, MENU, BOOKMARKS, HISTORY, MEDIA, SETTINGS }
+internal enum class BrowserPanel { TABS, MENU, BOOKMARKS, HISTORY, MEDIA, FILES, SETTINGS }
 
 @Composable
 fun BrowserScreen(
@@ -94,7 +94,8 @@ fun BrowserScreen(
     settings: AppSettings,
     onSettingsChange: (AppSettings) -> Unit,
     onDownload: (DownloadRequest) -> Unit,
-    onSite: (String) -> Unit
+    onSite: (String) -> Unit,
+    onFiles: (List<DownloadRequest>) -> Unit
 ) {
     val activity = LocalActivity.current
     val tab = browser.current
@@ -171,7 +172,7 @@ fun BrowserScreen(
         }
     }
 
-    BrowserPanels(browser, tab, settings, onSettingsChange, panel, show = { panel = it }, onFind = { finding = true })
+    BrowserPanels(browser, tab, settings, onSettingsChange, panel, show = { panel = it }, onFiles = onFiles, onFind = { finding = true })
     BrowserPrompts(browser, onDownload)
     browser.fullScreen?.let { FullScreen(it, activity) }
 }
