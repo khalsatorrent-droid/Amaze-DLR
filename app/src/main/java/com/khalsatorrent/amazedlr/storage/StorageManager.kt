@@ -145,7 +145,22 @@ class StorageManager(
         return DocumentsContract.createDocument(resolver, parent, DocumentsContract.Document.MIME_TYPE_DIR, name) ?: throw IOException("Folder not created")
     }
 
+    fun torrentFolder(item: DownloadItem): File = File(appContext.getExternalFilesDir("torrents") ?: File(appContext.filesDir, "torrent-files"), item.id)
+
+    /** Deletes one file by its address or path. */
+    fun delete(address: String) {
+        runCatching {
+            when {
+                !address.startsWith("content:") -> File(address).delete()
+                isDocument(address) -> DocumentsContract.deleteDocument(resolver, Uri.parse(address))
+                else -> resolver.delete(Uri.parse(address), null, null)
+            }
+        }
+    }
+
     fun deletePartial(item: DownloadItem) {
+        item.files.forEach(::delete)
+        if (item.site != null) runCatching { torrentFolder(item).deleteRecursively() }
         if (item.stream) runCatching { streamFolder(item).deleteRecursively() }
         if (isDocument(item.storageUri)) {
             runCatching { DocumentsContract.deleteDocument(resolver, Uri.parse(item.storageUri)) }

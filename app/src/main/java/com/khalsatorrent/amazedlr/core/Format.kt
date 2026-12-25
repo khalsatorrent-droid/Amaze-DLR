@@ -90,6 +90,7 @@ object Format {
     fun normalizeUrl(input: String): String? {
         val trimmed = input.trim()
         if (trimmed.isEmpty()) return null
+        if (trimmed.startsWith("magnet:?", ignoreCase = true)) return trimmed.takeWhile { !it.isWhitespace() }
         val match = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE).find(trimmed) ?: return null
         var candidate = match.value.trimEnd('.', ',', ';', '!', '?', ')', ']', '}')
         while (candidate.endsWith(")") && candidate.count { it == '(' } < candidate.count { it == ')' }) {

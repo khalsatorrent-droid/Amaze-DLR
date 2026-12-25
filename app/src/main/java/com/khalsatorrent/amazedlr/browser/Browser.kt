@@ -45,6 +45,8 @@ import com.khalsatorrent.amazedlr.network.DirectProbe
 import com.khalsatorrent.amazedlr.stream.StreamFetcher
 import com.khalsatorrent.amazedlr.stream.StreamRefused
 import com.khalsatorrent.amazedlr.stream.TrackSource
+import com.khalsatorrent.amazedlr.sites.SiteWeb
+import com.khalsatorrent.amazedlr.torrent.Torrents
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -88,6 +90,9 @@ class Browser(
     var prompt by mutableStateOf<BrowserPrompt?>(null)
     var fullScreen by mutableStateOf<FullScreenVideo?>(null)
         private set
+
+    /** Set by the screen; opens links the app has its own way for, such as magnet links. */
+    var openSite: ((String) -> Unit)? = null
 
     /** Set by the screen; opens the system's file picker for uploads. */
     var chooseFiles: ((WebChromeClient.FileChooserParams, ValueCallback<Array<Uri>>) -> Boolean)? = null
@@ -447,6 +452,8 @@ class Browser(
         setDownloadListener { url, _, disposition, mime, length ->
             when {
                 url.startsWith("blob:") || url.startsWith("data:") -> say("This site builds the file inside the page, which cannot be downloaded yet")
+                mime == "application/x-bittorrent" || Format.parseContentDisposition(disposition)?.endsWith(".torrent", ignoreCase = true) == true ||
+                    url.substringBefore('?').endsWith(".torrent", ignoreCase = true) -> loadTorrent(tab, url)
                 else -> {
                     val name = Format.parseContentDisposition(disposition)?.let(Format::sanitizeFileName)
                         ?: Format.ensureExtension(
@@ -460,6 +467,15 @@ class Browser(
             if (tab.popup && copyBackForwardList().size == 0) main.post { close(tab) }
         }
         setOnLongClickListener { onLongPress(this) }
+    }
+
+    /** A .torrent file only describes what to download, so it is opened instead of saved. */
+    private fun loadTorrent(tab: BrowserTab, url: String) {
+        val request = request(tab, url)
+        scope.launch {
+            val link = withContext(Dispatchers.IO) { runCatching { Torrents.import(SiteWeb.bytes(url, headers = request.headers)) } }
+            link.onSuccess { openSite?.invoke(it) }.onFailure { say((it as? StreamRefused)?.message ?: "The torrent could not be loaded") }
+        }
     }
 
     private fun onReport(tab: BrowserTab, report: PageWatcher.Report, origin: Uri, isMainFrame: Boolean) {
@@ -521,7 +537,15 @@ class Browser(
                 }
                 return false
             }
-            if (request.isForMainFrame && request.hasGesture()) offerApp(address.toString())
+            if (address.scheme == "magnet") {
+                // Often opened by a script or in a window of its own, so a tap is not required.
+                main.post {
+                    openSite?.invoke(address.toString())
+                    if (tab.popup && view.copyBackForwardList().size == 0) close(tab)
+                }
+            } else if (request.isForMainFrame && request.hasGesture()) {
+                offerApp(address.toString())
+            }
             return true
         }
 

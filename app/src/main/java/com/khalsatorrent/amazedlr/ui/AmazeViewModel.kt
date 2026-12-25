@@ -28,6 +28,7 @@ import com.khalsatorrent.amazedlr.sites.SiteOffer
 import com.khalsatorrent.amazedlr.sites.Sites
 import com.khalsatorrent.amazedlr.storage.Backup
 import com.khalsatorrent.amazedlr.stream.StreamRefused
+import com.khalsatorrent.amazedlr.torrent.Torrents
 import com.khalsatorrent.amazedlr.ui.screens.DownloadActions
 import com.khalsatorrent.amazedlr.update.Updater
 import kotlinx.coroutines.Dispatchers
@@ -309,10 +310,20 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
                 val data = intent.dataString
                 if (data.isNullOrBlank()) {
                     _messages.trySend("That link could not be opened")
+                } else if (data.startsWith("content:")) {
+                    openTorrentFile(Uri.parse(data))
                 } else {
                     enqueue(data, "Opened")
                 }
             }
+        }
+    }
+
+    private fun openTorrentFile(file: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { Torrents.import(getApplication<Application>().contentResolver.openInputStream(file)!!.use { it.readNBytesCompat(20_000_000) }) }
+                .onSuccess { askSite(it) }
+                .onFailure { _messages.trySend((it as? StreamRefused)?.message ?: "This file could not be opened") }
         }
     }
 

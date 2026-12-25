@@ -73,6 +73,8 @@ android {
     }
 
     packaging {
+        // Compressed native code makes the download of the app much smaller.
+        jniLibs.useLegacyPackaging = true
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
             excludes += "/META-INF/{DEPENDENCIES,LICENSE*,NOTICE*,INDEX.LIST}"
@@ -105,6 +107,11 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.newpipe.extractor)
+    implementation(libs.libtorrent)
+    implementation(libs.libtorrent.arm64)
+    implementation(libs.libtorrent.arm)
+    // Only the emulator of the app check needs this one.
+    debugImplementation(libs.libtorrent.x8664)
     coreLibraryDesugaring(libs.android.desugar)
 
     testImplementation(libs.junit)

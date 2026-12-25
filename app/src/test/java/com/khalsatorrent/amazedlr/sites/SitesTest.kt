@@ -1,5 +1,8 @@
 package com.khalsatorrent.amazedlr.sites
 
+import com.khalsatorrent.amazedlr.core.Batch
+import com.khalsatorrent.amazedlr.core.Format
+import com.khalsatorrent.amazedlr.torrent.Torrents
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertArrayEquals
@@ -129,5 +132,16 @@ class SitesTest {
         assertEquals("AbC_dEf-9", TeraBox.code("https://teraboxapp.com/wap/share/filelist?surl=AbC_dEf-9"))
         assertNull(TeraBox.code("https://terabox.com.evil.example/s/1AbC_dEf-9"))
         assertNull(TeraBox.code("https://www.terabox.com/main"))
+    }
+
+    @Test
+    fun knowsTorrentLinks() {
+        val magnet = "magnet:?xt=urn:btih:DD8255ECDC7CA55FB0BBF81323D87062DB1F6D1C&dn=Big+Buck+Bunny"
+        assertTrue(Torrents.handles(magnet))
+        assertTrue(Torrents.handles("https://a.example/ubuntu.iso.torrent?x=1"))
+        assertFalse(Torrents.handles("https://a.example/torrent"))
+        assertFalse(Torrents.handles("magnet:?dn=nothing"))
+        assertEquals(magnet, Format.normalizeUrl(" $magnet "))
+        assertEquals(listOf(magnet), Batch.links("take this $magnet please"))
     }
 }

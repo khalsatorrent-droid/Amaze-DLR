@@ -38,7 +38,10 @@ sealed class EngineOutcome {
         val storageUri: String?,
         val localPath: String?,
         /** Set when the file got another name than planned. */
-        val fileName: String? = null
+        val fileName: String? = null,
+        val mimeType: String? = null,
+        /** All files when there are several, as addresses or paths. */
+        val files: List<String> = emptyList()
     ) : EngineOutcome()
 
     /** [downloadedBytes] is null when the completed parts tell the progress. */

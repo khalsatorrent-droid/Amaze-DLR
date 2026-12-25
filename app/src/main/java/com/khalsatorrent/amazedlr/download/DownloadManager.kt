@@ -36,6 +36,7 @@ import com.khalsatorrent.amazedlr.sites.SiteSource
 import com.khalsatorrent.amazedlr.sites.Sites
 import com.khalsatorrent.amazedlr.stream.StreamQuality
 import com.khalsatorrent.amazedlr.stream.StreamRefused
+import com.khalsatorrent.amazedlr.torrent.TorrentEngine
 import java.io.IOException
 import java.util.zip.ZipInputStream
 import java.nio.ByteBuffer
@@ -238,7 +239,7 @@ class DownloadManager private constructor(context: Context) {
                 connections = settings.connections.coerceIn(8, 16),
                 minProxySpeedMbps = ProxyGate.sanitize(settings.minProxySpeedMbps),
                 directFallback = settings.directFallback,
-                stream = request.stream || request.site != null,
+                stream = request.stream,
                 streamHeight = request.streamHeight,
                 site = request.site,
                 choice = request.choice,
@@ -588,6 +589,7 @@ class DownloadManager private constructor(context: Context) {
             when (found) {
                 is SiteSource.Video -> return runStream(item, control, found.quality)
                 is SiteSource.File -> source = found
+                is SiteSource.Torrent -> return runTorrent(item, control, found)
             }
         }
 
@@ -732,19 +734,30 @@ class DownloadManager private constructor(context: Context) {
         return (if (generic) "Video from ${Format.hostOf(url)}" else base) + ".mp4"
     }
 
+    /** Shows the progress of something that does not come in lanes. */
+    private fun showProgress(id: String, bytes: Long, total: Long, speed: Long, note: String) {
+        updateItem(id) { current ->
+            if (!current.status.isActive) current
+            else current.copy(
+                status = DownloadStatus.DOWNLOADING, downloadedBytes = bytes, totalBytes = total, speedBps = speed,
+                statusMessage = note, retries = if (speed > 0L) 0 else current.retries
+            )
+        }
+        notifyProgress()
+    }
+
+    private suspend fun runTorrent(item: DownloadItem, control: DownloadControl, source: SiteSource.Torrent) {
+        updateItem(item.id) { it.copy(status = DownloadStatus.DOWNLOADING, lanes = emptyList(), statusMessage = "Starting the torrent…") }
+        val engine = TorrentEngine(item, control, storage, storage.torrentFolder(item), source.description, source.files) { bytes, total, speed, note ->
+            showProgress(item.id, bytes, total, speed, note)
+        }
+        settle(item.id, control, engine.run())
+    }
+
     private suspend fun runStream(item: DownloadItem, control: DownloadControl, quality: StreamQuality? = null) {
         val id = item.id
-        val engine = StreamEngine(item, control, storage, storage.streamFolder(item), quality) { bytes, total, speed, note ->
-            updateItem(id) { current ->
-                if (!current.status.isActive) current
-                else current.copy(
-                    status = DownloadStatus.DOWNLOADING, downloadedBytes = bytes, totalBytes = total, speedBps = speed,
-                    statusMessage = note, retries = if (speed > 0L) 0 else current.retries
-                )
-            }
-            notifyProgress()
-        }
-        updateItem(id) { it.copy(status = DownloadStatus.DOWNLOADING, lanes = emptyList(), statusMessage = "Reading the stream…") }
+        val engine = StreamEngine(item, control, storage, storage.streamFolder(item), quality) { bytes, total, speed, note -> showProgress(id, bytes, total, speed, note) }
+        updateItem(id) { it.copy(status = DownloadStatus.DOWNLOADING, lanes = emptyList(), stream = true, statusMessage = "Reading the stream…") }
         settle(id, control, engine.run())
     }
 
@@ -886,6 +899,8 @@ class DownloadManager private constructor(context: Context) {
                         completedAt = System.currentTimeMillis(),
                         headers = emptyMap(),
                         fileName = outcome.fileName ?: current.fileName,
+                        mimeType = outcome.mimeType ?: current.mimeType,
+                        files = outcome.files,
                         speedBps = 0L,
                         averageSpeedBps = if (current.totalBytes > 0L) current.averageSpeedBps else current.averageSpeedBps,
                         error = null,

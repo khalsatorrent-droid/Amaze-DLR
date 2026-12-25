@@ -89,6 +89,8 @@ data class DownloadItem(
     /** The site that has to be asked for the file at every start, and what was chosen there. */
     val site: String? = null,
     val choice: String = "",
+    /** Everything a download with several files has saved. [storageUri] or [localPath] is the largest. */
+    val files: List<String> = emptyList(),
     val wait: WaitReason? = null,
     /** When a waiting download starts, 0 when that depends on something else. */
     val startAt: Long = 0,

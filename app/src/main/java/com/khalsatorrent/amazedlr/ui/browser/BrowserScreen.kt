@@ -109,6 +109,7 @@ fun BrowserScreen(
 
     DisposableEffect(activity) {
         if (activity != null) browser.attach(activity)
+        browser.openSite = onSite
         browser.chooseFiles = { params, callback ->
             waiting?.onReceiveValue(null)
             waiting = callback
