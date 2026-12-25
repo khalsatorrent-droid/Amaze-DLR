@@ -4,7 +4,7 @@
 Needs a booted emulator with the debug APK installed. A small web server on this machine
 stands in for a website; the emulator reaches it at 10.0.2.2.
 """
-import base64, hashlib, http.server, io, json, os, re, subprocess, sys, threading, time
+import base64, hashlib, http.server, io, json, os, re, subprocess, sys, threading, time, zipfile
 import xml.etree.ElementTree as ET
 
 PACKAGE = "com.khalsatorrent.amazedlr"
@@ -18,6 +18,15 @@ failures = []
 def adb(*args, binary=False):
     out = subprocess.run(["adb", *args], capture_output=True, timeout=90).stdout
     return out if binary else out.decode(errors="replace")
+
+
+def torrent_file():
+    """A torrent of one file that this machine serves over the web."""
+    piece = 65536
+    hashes = b"".join(hashlib.sha1(FILE[i:i + piece]).digest() for i in range(0, len(FILE), piece))
+    text = lambda b: b"%d:%s" % (len(b), b)
+    info = b"d6:lengthi%de4:name%s12:piece lengthi%de6:pieces%se" % (len(FILE), text(b"from-torrent.bin"), piece, text(hashes))
+    return b"d4:info" + info + b"8:url-list" + text(f"{SITE}/seed/".encode()) + b"e"
 
 
 class Site(http.server.BaseHTTPRequestHandler):
@@ -57,6 +66,24 @@ class Site(http.server.BaseHTTPRequestHandler):
             file = os.path.join(MEDIA, path[len("/media/"):])
             if os.path.isfile(file):
                 return self.reply(200, open(file, "rb").read(), {"Content-Type": "text/plain"})
+        if path == "/files":
+            return self.reply(200, b"<html><head><title>Files</title><meta name=viewport content='width=device-width'></head><body style='font-size:22px'><p><a href='/small.torrent'>Small torrent</a></p>"
+                              b"<p><a href='/books/one.pdf'>One</a> <a href='/books/two.pdf'>Two</a> <a href='/pack.zip'>Pack</a> <a href='/second'>No file</a></p></body></html>", {"Content-Type": "text/html"})
+        if path == "/small.torrent":
+            return self.reply(200, torrent_file(), {"Content-Type": "application/x-bittorrent"})
+        if path.startswith("/seed/"):
+            wanted = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
+            start, end = (int(wanted[1]), int(wanted[2] or len(FILE) - 1)) if wanted else (0, len(FILE) - 1)
+            head = {"Content-Type": "application/octet-stream", "Content-Range": f"bytes {start}-{end}/{len(FILE)}"}
+            return self.reply(206 if wanted else 200, FILE[start:end + 1], head)
+        if path == "/pack.zip":
+            out = io.BytesIO()
+            with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as pack:
+                pack.writestr("notes/first.txt", "first")
+                pack.writestr("../../outside.txt", "must stay inside")
+            return self.reply(200, out.getvalue(), {"Content-Type": "application/zip"})
+        if path.startswith("/books/"):
+            return self.reply(200, b"%PDF-1.4 " + path.encode() * 50, {"Content-Type": "application/pdf"})
         if path == "/latest.json":
             size, digest = os.path.getsize(NEWER), hashlib.sha256(open(NEWER, "rb").read()).hexdigest()
             answer = {"tag_name": "v99.0.0", "body": "**Better.** Now with:\r\n\r\n- A newer version\r\n\r\n---\r\nfooter",
@@ -216,6 +243,50 @@ def streams():
         failures.append(f"expected pictures 180 and 270 lines high, got {heights}")
 
 
+def files():
+    """Takes several files from a page, unpacks one, and downloads a torrent."""
+    tap("^Browser$")
+    go(SITE + "/files")
+    see("Small torrent", 30)
+    tap("Browser menu")
+    tap("All files on this page")
+    see("one.pdf")
+    shot("page-files")
+    tap("Choose all")
+    tap("^Download \\d files$")
+    time.sleep(3)
+    tap("Small torrent")
+    see("from-torrent.bin", 30)
+    shot("torrent")
+    tap("^Download 1 file")
+    time.sleep(3)
+    tap("^Downloads$")
+    see("from-torrent.bin")
+    for _ in range(30):
+        if "from-torrent.bin" in adb("shell", "ls", "/sdcard/Download/AmazeDLR/") and not find("Looking for|Connected to|Saving|Checking"):
+            break
+        time.sleep(2)
+    shot("files-done")
+    if hashlib.sha1(adb("exec-out", "cat", "/sdcard/Download/AmazeDLR/from-torrent.bin", binary=True)).digest() != hashlib.sha1(FILE).digest():
+        failures.append("the torrent was not saved correctly")
+        print("   " + words())
+    for name in ("one.pdf", "two.pdf", "pack.zip"):
+        if name not in adb("shell", "ls", "/sdcard/Download/AmazeDLR/"):
+            failures.append(name + " is missing")
+    for _ in range(6):
+        if find("More for pack.zip"):
+            break
+        adb("shell", "input", "swipe", "500", "1700", "500", "900", "300")
+        time.sleep(1)
+    tap("More for pack.zip")
+    tap("^Unpack$")
+    time.sleep(3)
+    listing = adb("shell", "find", "/sdcard/Download", "-name", "'*.txt'")
+    print("   unpacked: " + listing.replace("\n", " "))
+    if "AmazeDLR/pack/notes/first.txt" not in listing or "AmazeDLR/pack/outside.txt" not in listing:
+        failures.append("the archive was not unpacked correctly")
+
+
 def send(link):
     """Shares a link with the app, as other apps do."""
     adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity", "-a", "android.intent.action.SEND", "-t", "text/plain",
@@ -361,7 +432,7 @@ def main():
     sys.exit(1 if failures else 0)
 
 
-EXTRA = [streams, youtube, other_sites]
+EXTRA = [streams, files, youtube, other_sites]
 
 if __name__ == "__main__":
     main()
