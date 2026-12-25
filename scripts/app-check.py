@@ -103,7 +103,7 @@ class Site(http.server.BaseHTTPRequestHandler):
             file = os.path.join(MEDIA, path[len("/media/"):])
             if os.path.isfile(file):
                 return self.reply(200, open(file, "rb").read(), {"Content-Type": "text/plain"})
-        if path in ("/slow/big.bin", "/slow/boosted.bin"):
+        if path in ("/slow/big.bin", "/slow/boosted.bin", "/slow/patient.bin"):
             return Slow.serve(self)
         if path == "/files":
             return self.reply(200, b"<html><head><title>Files</title><meta name=viewport content='width=device-width'></head><body style='font-size:22px'><p><a href='/small.torrent'>Small torrent</a></p>"
@@ -261,6 +261,39 @@ def boost():
     see("Used today")
     shot("boost-used")
     tap("Wi-Fi and mobile data together")
+
+
+def charging():
+    """Only while charging: a download waits, starts with the cable, stops without it, and "Start now" overrules it."""
+    saved = lambda: "patient.bin" in adb("shell", "ls", "/sdcard/Download/AmazeDLR/")
+    adb("shell", "dumpsys", "battery", "unplug")
+    tap("^Settings$")
+    scroll_to("Only while charging")
+    tap("Only while charging")
+    send(SITE + "/slow/patient.bin")
+    time.sleep(3)
+    tap("^Downloads$")
+    see("Starts when the phone charges")
+    shot("waits-for-charging")
+    adb("shell", "dumpsys", "battery", "set", "ac", "1")
+    time.sleep(8)
+    if Slow.now < 1:
+        failures.append("plugging in did not start the download")
+    adb("shell", "dumpsys", "battery", "unplug")
+    see("Starts when the phone charges", 30)
+    if saved() or Slow.now > 0:
+        failures.append("unplugging did not stop the download")
+    tap("^Start now$")
+    end = time.time() + 150
+    while time.time() < end and not saved():
+        time.sleep(1)
+    print(f"   Start now without a charger: {'saved' if saved() else 'not saved'}")
+    if hashlib.sha1(adb("exec-out", "cat", "/sdcard/Download/AmazeDLR/patient.bin", binary=True)).digest() != hashlib.sha1(SLOW).digest():
+        failures.append("the interrupted download was not saved correctly")
+    adb("shell", "dumpsys", "battery", "reset")
+    tap("^Settings$")
+    scroll_to("Only while charging")
+    tap("Only while charging")
 
 
 def streams():
@@ -575,8 +608,22 @@ def update():
         failures.append("the update was not installed")
         shot("not-updated")
         return
-    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
-    see("New download", 30)
+    # The installer's "App installed" screen can come late, on top of the app that was just opened.
+    end = time.time() + 90
+    while time.time() < end:
+        if wait("App installed", 6):
+            opened = find("^Open$")
+            if opened:
+                press(opened)
+        else:
+            adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+        time.sleep(3)
+        if find("New download") and not find("App installed"):
+            break
+    if not see("New download", 30):
+        # Without the app on screen, every later step would only repeat this failure.
+        print("\nFAILED: the updated app did not open")
+        sys.exit(1)
     shot("updated")
 
 
@@ -645,7 +692,7 @@ def main():
 
 
 # Two halves, which run side by side on two emulators.
-EXTRA = {"1": [lanes, boost, streams, files], "2": [private_things, youtube, other_sites]}
+EXTRA = {"1": [lanes, boost, streams, files], "2": [charging, private_things, youtube, other_sites]}
 
 if __name__ == "__main__":
     main()

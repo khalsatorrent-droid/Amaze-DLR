@@ -75,7 +75,6 @@ class DownloadManager private constructor(context: Context) {
     private val poolStore = ProxyPoolStore(appContext)
     private val storage = StorageManager(appContext, { _settings.value.sortFolders }, { _settings.value.folder })
     private val network = NetworkMonitor(appContext)
-    private val power = appContext.getSystemService(BatteryManager::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
 
@@ -202,13 +201,22 @@ class DownloadManager private constructor(context: Context) {
         applyRules()
     }
 
-    /** What keeps every download from running right now, or null. */
-    private fun blocked(settings: AppSettings = _settings.value): WaitReason? = when {
+    /** Downloads the user started with "Start now" although a rule said to wait. */
+    private val excused = ConcurrentHashMap.newKeySet<String>()
+
+    /** What keeps the download [id] from running right now, or null. Wi-Fi only has no exceptions, it can cost money. */
+    private fun blocked(id: String, settings: AppSettings = _settings.value): WaitReason? = when {
         settings.wifiOnly && !network.isUnmetered() -> WaitReason.WIFI
-        settings.onlyCharging && !power.isCharging -> WaitReason.CHARGING
+        id in excused -> null
+        settings.onlyCharging && !pluggedIn() -> WaitReason.CHARGING
         settings.onlyHours && !DownloadHours.contains(settings.hoursFrom, settings.hoursUntil, minuteOfDay()) -> WaitReason.HOURS
         else -> null
     }
+
+    /** Whether a cable is in. Android calls a phone "charging" only up to 15 minutes later. */
+    private fun pluggedIn(): Boolean =
+        (ContextCompat.registerReceiver(appContext, null, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
+            ?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
 
     private fun minuteOfDay() = LocalTime.now().let { it.hour * 60 + it.minute }
 
@@ -220,15 +228,13 @@ class DownloadManager private constructor(context: Context) {
 
     /** Stops or starts downloads after something changed that a rule depends on. */
     fun applyRules() {
-        val reason = blocked()
-        if (reason == null) return startDue()
         for ((id, job) in activeJobs) {
             if (job.control.paused || job.control.cancelled) continue
-            held[id] = reason
+            held[id] = blocked(id) ?: continue
             job.control.paused = true
             job.control.cancelActiveCalls()
         }
-        setAlarm()
+        startDue()
     }
 
     fun scanProxyPool() = scanProxyPool(shouldStop = { false })
@@ -367,9 +373,9 @@ class DownloadManager private constructor(context: Context) {
 
     private fun startWaiting() {
         val now = System.currentTimeMillis()
-        if (blocked() != null) return
         for (item in _downloads.value.filter { it.status == DownloadStatus.WAITING }.sortedBy { it.createdAt }) {
             if (activeJobs.size >= _settings.value.maxActive) break
+            if (blocked(item.id) != null) continue
             val due = when (item.wait) {
                 WaitReason.TIME -> item.startAt <= now
                 WaitReason.RETRY -> item.startAt <= now && network.isOnline()
@@ -384,6 +390,7 @@ class DownloadManager private constructor(context: Context) {
     fun start(id: String) {
         synchronized(turns) {
             if (activeJobs.containsKey(id) || item(id)?.status == DownloadStatus.COMPLETED) return
+            if (item(id)?.wait in setOf(WaitReason.CHARGING, WaitReason.HOURS)) excused += id
             updateItem(id) { it.copy(retries = 0) }
             if (activeJobs.size >= _settings.value.maxActive) hold(id, WaitReason.TURN) else launchItem(id)
         }
@@ -425,6 +432,7 @@ class DownloadManager private constructor(context: Context) {
 
     fun pause(id: String) {
         held.remove(id)
+        excused -= id
         val active = activeJobs[id]
         if (active == null) {
             updateItem(id, forcePersist = true) { item ->
@@ -686,7 +694,7 @@ class DownloadManager private constructor(context: Context) {
         }
 
         val appSettings = _settings.value
-        blocked(appSettings)?.let { reason ->
+        blocked(id, appSettings)?.let { reason ->
             hold(id, reason)
             return
         }
