@@ -54,20 +54,22 @@ Most "turbo downloader" apps quietly mix slow proxies into every connection, hid
 2. **Multipart only when it is safe.** The file must be at least 1 MiB, have a known size and answer `206 Partial Content`. Small files, unknown-size streams and servers without range support use a resumable single stream.
 3. **Read the free proxy lists.** Live HTTP, SOCKS5 and SOCKS4 lists come from [Proxifly](https://github.com/proxifly/free-proxy-list) and [IPLocate](https://github.com/iplocate/free-proxy-list), each from GitHub raw with a jsDelivr fallback. Each list is used as soon as it arrives. Proxies that passed in the last 24 hours are re-tested first. Every kind of proxy gets a share of the tests, and the share shifts towards the lists that work best during the scan. TLS-to-proxy (`https://`) entries are skipped because the app cannot tunnel through them.
 4. **Check, then measure.** Up to 96 proxies at a time are asked for a single byte of your file, which weeds out dead ones cheaply. Those that answer correctly are timed over a 256 KiB range, 6 at a time, and must deliver a download part at the configured gate (default **1.0 Mbps**; 500 Kbps is an explicit opt-in floor). The scan stops the moment enough proxies qualify, and never takes longer than 45 seconds.
-5. **Spread lanes across subnets.** Selection prefers the fastest proxies while avoiding multiple lanes on the same `/16` (or hostname), so one bad network cannot take several lanes down together.
-6. **Schedule small chunks, not fixed lane slices.** Each worker pulls the next unclaimed chunk from a shared queue. Fast lanes naturally do more work; a slow proxy never bottlenecks a fixed quarter of the file.
+5. **Start at once.** The download does not wait for the search. Lane 1 starts alone, a few seconds later all lanes download directly, and proxies take lanes over as they are found.
+6. **Use proxies where they help.** Those first seconds show what one more direct lane is worth on this server. Only proxies faster than that are used, so a server without limits is not slowed down by proxies, and a server that limits each address gets as many as possible.
+7. **Replace what fails.** When a proxy breaks, stalls or falls below half the required speed, its lane takes the next one, preferably from another network. Three spares are kept ready, and the search resumes in the background whenever they run low.
+8. **Lose nothing.** Lanes take small parts from a shared queue. If a connection breaks, only the missing bytes of that part are fetched again. Near the end, idle lanes take over part of the slowest remaining work.
 
 ### Chunking and resume
 
 | Property | Behaviour |
 |---|---|
 | Chunk size | Adaptive, 64 KiB–8 MiB aligned to 64 KiB; targets roughly `fileSize / (lanes × 8)` chunks |
-| Scheduling | Shared `ConcurrentLinkedQueue` of missing chunk indices, drained by all lane workers |
+| Scheduling | Shared board of missing byte ranges (`PartBoard`), drained by all lanes |
 | Chunk writes | Positional writes directly at `chunkIndex × chunkSize` in the destination file |
-| Retries | Failed parts return to the queue; a part fails the download after 6 failed attempts |
-| Dead proxy | Two failed attempts on a proxy lane switch it to a labelled direct fallback (if enabled) or retires the lane |
+| Retries | The missing bytes of a broken part return to the queue. Trouble with proxies never fails a download; it fails when no lane received anything for 25 seconds, or for 6 seconds when the server refuses |
+| Dead proxy | Replaced by the next one; meanwhile the lane downloads directly, labelled as fallback (if enabled) |
 | Pause | In-flight calls are cancelled through a `TransferGuard`; completed parts stay on disk; state is persisted |
-| Resume | Reuses persisted lanes and proxies for that download, trusts only persisted chunks, and skips every completed chunk; new scans re-test warm-pool proxies first |
+| Resume | Trusts only persisted chunks and skips every completed one; proxies are searched again, starting with those that worked before |
 | Cancel | Deletes the pending destination file and partial record |
 
 ### An honest note about free proxies
@@ -82,6 +84,15 @@ The scanner is tuned with a simulator that runs the app's real scanning code aga
 | Few working proxies | 0.2 found in 72 s | 7.0 found in 14 s |
 | Almost nothing works | 0.0 found in 71 s | 3.8 found in 28 s |
 | Typical, with proxies saved from earlier | 0.6 found in 72 s | 7.0 found in 4 s |
+
+Whole downloads are simulated too, with proxies that pass the test and then break, hang, slow down or disappear. A 150 MB file:
+
+| Simulated situation | 1.1.0 | Now |
+|---|---|---|
+| Bad proxies, server limits each address to 4 Mbps | 286 s | 95 s |
+| Bad proxies, 1 Mbps per connection | 180 s | 113 s |
+| Better proxies, server limits each address to 4 Mbps | 97 s | 63 s |
+| Bad proxies, server without limits | 65 s | 51 s |
 
 These are simulations, not field measurements. List sizes and overlap match the live lists; how many proxies work is an assumption. Expect the improvement, not the exact numbers.
 
@@ -114,7 +125,8 @@ If you need guaranteed proxy throughput, free public proxies are the wrong tool 
 - **Live Proxifly + IPLocate feeds** for HTTP, SOCKS5 and SOCKS4; no proxies bundled or hard-coded.
 - **256 KiB real-file Range test** requiring HTTP 206, correct range start, every byte and the configured speed gate (1.0 Mbps default, 500 Kbps opt-in floor).
 - **Continuous scanning**, 96 checks and 6 speed tests at a time, with live tested/found progress.
-- **Warm-pool re-testing** and subnet-diverse selection.
+- **Automatic replacement** of failed proxies during a download, with spares from other networks.
+- **Warm-pool re-testing**.
 - **Persistent warm pool** (up to 80 entries, kept for 24 hours) in internal app storage.
 - **Tamper check for `http://` links**: a proxy whose bytes differ from the real file is rejected.
 - **Dedicated Proxy Pool screen**: radar visual, progress, scan stats, validated proxy cards with protocol, source, country, anonymity, measured speed and time to first byte, plus a step-by-step explanation of the gate.
@@ -136,13 +148,13 @@ If you need guaranteed proxy throughput, free public proxies are the wrong tool 
 | **Downloads** | Watch combined speed and history, filter by status, pause/resume all, open the new-download sheet, expand any card to inspect every lane and chunk count. |
 | **New download** | Paste or type a direct URL, pick a test link, confirm how many lanes and which gate will apply, then start. |
 | **Proxies** | Run a fresh scan against Proxifly and IPLocate, watch live tested/found counters, inspect validated proxies and open either source list. |
-| **Settings** | Choose 8–16 lanes, 0.5–10 Mbps gate (1.0 Mbps default, 500 Kbps opt-in floor), 100–3000 candidates per scan, direct fallback, Wi-Fi-only, and Dark/Light/System theme. |
+| **Settings** | Share or clear the log, choose 8–16 lanes, 0.5–10 Mbps gate (1.0 Mbps default, 500 Kbps opt-in floor), 100–3000 candidates per scan, direct fallback, Wi-Fi-only, and Dark/Light/System theme. |
 
 A typical test drive:
 
 1. Open Amaze DLR — a notification permission prompt may appear on Android 13+ (needed for completion alerts only).
 2. Tap **New download** → **Test · 100 MB** (or paste any direct `http(s)` link).
-3. Start it. The card moves from **Probing** → **Scanning** (if multipart) → **Downloading**, with a live lane strip.
+3. Start it. The card moves from **Probing** → **Downloading** within seconds, with a live lane strip and a line telling how many lanes run on proxies.
 4. Expand the card to see each lane's protocol, country, state, throughput and parts written.
 5. Pause, resume, or rotate/restart the app — completed parts are preserved.
 
@@ -214,7 +226,8 @@ Amaze-DLR/
 │     │  │  │                ProxyScanner.kt  ProxyProber.kt  OkHttpProxyProber.kt  Socks4.kt
 │     │  │  ├─ storage/     StorageManager.kt  DownloadStore.kt  SettingsStore.kt
 │     │  │  │                ProxyPoolStore.kt
-│     │  │  ├─ download/    DownloadManager.kt  DownloadEngine.kt  LanePlanner.kt
+│     │  │  ├─ download/    DownloadManager.kt  DownloadEngine.kt  LaneScheduler.kt
+│     │  │  │                PartBoard.kt  ProxyFinder.kt  HttpPartTransport.kt  LanePlanner.kt
 │     │  │  │                DownloadControl.kt  DownloadService.kt  DownloadNotifier.kt
 │     │  │  ├─ platform/    DownloadIntents.kt
 │     │  │  └─ ui/          AmazeApp.kt  AmazeViewModel.kt  NewDownloadSheet.kt
@@ -223,7 +236,7 @@ Amaze-DLR/
 │     └─ test/java/com/khalsatorrent/amazedlr/
 │        ├─ core/FormatTest.kt
 │        ├─ core/ProxyGateTest.kt
-│        ├─ network/ProxySelectionTest.kt  CandidateQueueTest.kt  ProxyLabTest.kt
+│        ├─ network/ProxyListClientTest.kt  CandidateQueueTest.kt  ProxyLabTest.kt
 │        ├─ sim/     proxy scan simulator
 │        └─ download/LanePlannerTest.kt
 ├─ docs/
@@ -309,6 +322,12 @@ The repository does not contain a signing key. A local `./gradlew :app:assembleR
 
 ---
 
+## The log
+
+Settings → **Log** keeps a record of every search and lane: which proxies passed, how fast they were, and why each one was dropped. **Share log** sends it as a text file. It is on by default, holds at most 2 MB, and stays on the phone unless you share it. It contains site names and proxy addresses, but no full links or file names.
+
+---
+
 ## Known limits
 
 - **Direct links only.** No HLS/DASH manifest stitching, YouTube/social extractors, BitTorrent, login/cookie jars, or DRM.
@@ -317,7 +336,7 @@ The repository does not contain a signing key. A local `./gradlew :app:assembleR
 - **Free-proxy throughput is not guaranteed.** The default 1.0 Mbps gate may legitimately yield zero qualifying proxies; the 500 Kbps floor is available as an explicit opt-in, and direct fallback is the transparent alternative.
 - **Android 8–9 files are app-specific** and removed when the app is uninstalled. Android 10+ public Downloads copies survive uninstall.
 - **Single-stream files without range support cannot resume mid-file**; pausing keeps the partial file, but resuming restarts from byte 0 (the UI says so).
-- **Proxy quality is point-in-time.** A proxy that passes at scan time can die seconds later; the engine detects failures and retries or falls back.
+- **Proxy quality is point-in-time.** A proxy that passes at scan time can die seconds later; its lane then gets a new one.
 - **No predictive "resume after reboot" worker.** The foreground service runs while downloads are active; after process death, items appear paused and resume from persisted chunks on tap or **Resume all**.
 
 ---

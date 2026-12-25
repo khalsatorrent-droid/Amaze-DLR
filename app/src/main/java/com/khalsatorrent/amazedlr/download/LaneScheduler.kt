@@ -15,6 +15,7 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /** Where a transfer puts its bytes. */
@@ -103,8 +104,10 @@ class LaneScheduler(
     private var fatal: String? = null
 
     /** Direct failures since any lane last received a byte. */
+    private val directFailures = AtomicInteger()
+
     @Volatile
-    private var directFailures = 0
+    private var lastByteAt = nowMs()
 
     /** Returns null when the file is complete or the download was stopped, otherwise the error. */
     suspend fun run(): String? = coroutineScope {
@@ -139,6 +142,7 @@ class LaneScheduler(
         var bytesPerMs = if (lane == 0) tuning.assumedDirectSpeed else 0.0
         var announced = false
         var claimed: ProxyCandidate? = null
+        var refusals = 0
 
         while (running) {
             if (lane > 0 && proxy == null) {
@@ -174,6 +178,7 @@ class LaneScheduler(
             val problem = transfer(proxy, transfer)
             val millis = (nowMs() - began).coerceAtLeast(1L)
             delivered += transfer.bytes
+            if (transfer.bytes > 0L) refusals = 0
             if (transfer.bytes >= PartBoard.MIN_SPLIT) bytesPerMs = transfer.bytes.toDouble() / millis
             board.giveBack(piece)
             claimed = transfer.claimed
@@ -189,7 +194,11 @@ class LaneScheduler(
                     announced = false
                 }
             } else {
-                recordDirectFailure(problem)
+                countDirectFailure(problem)
+                // Some servers allow only a few connections: ask again less and less often.
+                val resumeAt = nowMs() + (tuning.directBackoffMs shl refusals.coerceAtMost(5))
+                refusals++
+                while (running && nowMs() < resumeAt && !(lane > 0 && supply.available)) delay(tuning.idleMs)
             }
         }
     }
@@ -224,14 +233,9 @@ class LaneScheduler(
         }
     }
 
-    private suspend fun recordDirectFailure(problem: Problem) {
-        val failures = ++directFailures
-        val limit = if (problem.final) tuning.maxDirectRefusals else tuning.maxDirectFailures
-        if (failures >= limit) {
-            fatal = problem.reason
-        } else {
-            delay((tuning.directBackoffMs shl (failures - 1).coerceAtMost(5)).coerceAtMost(8_000L))
-        }
+    private fun countDirectFailure(problem: Problem) {
+        val patience = if (problem.final) tuning.refusedPatienceMs else tuning.brokenPatienceMs
+        if (directFailures.incrementAndGet() >= MIN_FAILURES && nowMs() - lastByteAt >= patience) fatal = problem.reason
     }
 
     private inner class Transfer(
@@ -266,7 +270,8 @@ class LaneScheduler(
             val now = nowMs()
             val counted = board.stored(piece, count, now)
             bytes += counted
-            directFailures = 0
+            directFailures.set(0)
+            lastByteAt = now
             if (counted > 0) listener.onBytes(lane, counted)
             if (!viaProxy) {
                 directBytes.addAndGet(counted.toLong())
@@ -281,6 +286,10 @@ class LaneScheduler(
                 windowBytes = 0L
             }
         }
+    }
+
+    private companion object {
+        const val MIN_FAILURES = 5
     }
 }
 
@@ -297,8 +306,10 @@ data class LaneTuning(
     val speedWindowMs: Long = 5_000L,
     /** A proxy is dropped when it runs below this share of the speed asked for. */
     val minGateShare: Double = 0.5,
-    val maxDirectFailures: Int = 10,
-    val maxDirectRefusals: Int = 4,
+    /** The download fails when no lane received anything for this long, for example without a network. */
+    val brokenPatienceMs: Long = 25_000L,
+    /** The same when the server answers but refuses, for example because the link has expired. */
+    val refusedPatienceMs: Long = 6_000L,
     val directBackoffMs: Long = 250L,
     val pollMs: Long = 500L,
     val idleMs: Long = 100L,

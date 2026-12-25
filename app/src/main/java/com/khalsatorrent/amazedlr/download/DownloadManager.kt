@@ -487,6 +487,7 @@ class DownloadManager private constructor(context: Context) {
 
     private fun finderFor(item: DownloadItem, control: DownloadControl): ProxyFinder {
         val searched = AtomicLong(0L)
+        val useless = ConcurrentHashMap.newKeySet<String>()
         return ProxyFinder(
             lanes = item.lanes.size - 1,
             search = { request ->
@@ -509,12 +510,15 @@ class DownloadManager private constructor(context: Context) {
                             updateItem(item.id) { it.copy(scanTested = total.toInt(), scanTotal = if (state.active) state.totalCandidates else 0) }
                         }
                     )
-                }.also(::rememberProxies)
+                }.also { outcome -> rememberProxies(outcome.copy(found = outcome.found.filter { it.url !in useless })) }
             },
             onRetired = { proxy, reason, bytes ->
                 AppLog.log { "dl ${item.id.take(4)} dropped ${proxy.url} \"$reason\" delivered=$bytes" }
                 // It passed the test but was no good for downloading: do not try it first next time.
-                if (bytes < WORTH_REMEMBERING_BYTES) forgetProxy(proxy.url)
+                if (bytes < WORTH_REMEMBERING_BYTES) {
+                    useless += proxy.url
+                    forgetProxy(proxy.url)
+                }
             }
         )
     }

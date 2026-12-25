@@ -104,11 +104,31 @@ class LaneSchedulerTest {
     fun theDownloadFailsOnlyWhenTheDirectConnectionKeepsFailing() {
         val (error, _, seconds) = download(Supply(proxies(0))) { _, _ -> throw IOException("no route") }
         assertEquals("no route", error)
-        assertTrue("gave up after $seconds s", seconds > 5)
+        assertTrue("gave up after $seconds s", seconds in 25.0..45.0)
 
         val (expired, _, soon) = download(Supply(proxies(0))) { _, _ -> throw HttpStatusException(410) }
         assertEquals("HTTP 410", expired)
-        assertTrue(soon < 5)
+        assertTrue("gave up after $soon s", soon < 12)
+    }
+
+    @Test
+    fun aShortNetworkOutageDoesNotFailTheDownload() {
+        val clock = VirtualTime()
+        val board = PartBoard(size, 1024 * 1024, 20, emptyList())
+        val transport = object : PartTransport {
+            override suspend fun fetch(proxy: ProxyCandidate?, sink: PartSink) {
+                while (sink.room() > 0) {
+                    delay(100)
+                    if (clock.now in 3_000L..20_000L) throw IOException("network is unreachable")
+                    sink.stored(minOf(sink.room(), 65_536L).toInt())
+                }
+            }
+        }
+        val error = clock.run {
+            LaneScheduler(board, transport, Supply(proxies(0)), 8, true, 1.0, { false }, nowMs = { clock.now }).run()
+        }
+        assertNull(error)
+        assertTrue(board.isDone)
     }
 
     @Test

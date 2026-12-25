@@ -108,42 +108,36 @@ PROBING ── DirectProbe (direct, 1-byte Range) ──► metadata, Range supp
    └── multipart capable
           │
           ▼
-       SCANNING ── ProxyScanner over Proxifly + IPLocate against resolved URL ──► qualified proxies
-          │
-          ▼
-       LanePlanner.plan(connections, found, directFallback)
-          │           lane 0 direct + proxy lanes + optional labelled fallback lanes
-          ▼
-       QUEUED ──► DOWNLOADING (DownloadEngine)
+       QUEUED ──► DOWNLOADING (DownloadEngine) ◄── proxies ── ProxyFinder ◄── ProxyScanner
           │
           ├── Completed / Paused / Failed / Cancelled
           ▼
        finalize / persist / notify
 ```
 
-- With no persisted lanes, `ProxyScanner.scan(...)` runs. `ProxyPoolStore` feeds a warm pool that is re-tested but never trusted blindly. New qualifying proxies are merged into the pool (max 80, kept for 24 h).
-- On resume with existing lanes, `LanePlanner.proxyMapFromLanes` reconstructs `ProxyCandidate`s from persisted `LaneInfo`; the engine starts with those lanes and completed chunk indices.
-- `LanePlanner.plan` is pure and clamps the lane count to 8–16. Lane 0 is always direct. Qualified proxies are sorted by measured speed. If fallback is enabled, remaining lanes are marked `isDirect = true, isFallback = true` with an amber "Direct fallback" label.
+- A multipart download starts at once. `ProxyFinder` runs beside the engine and searches through `ProxyScanner`; one search runs at a time across all downloads. The first search re-tests the warm pool (max 80, kept for 24 h). A proxy that is dropped before it delivered 1 MB is removed from the pool.
+- `LanePlanner` is a pure mapping from live lane state to the stored and displayed `LaneInfo`. On resume, lane totals are kept and proxies are searched anew.
 - Wi-Fi-only gating happens before probe/scan/engine and sets `PAUSED` with a clear "Waiting for Wi-Fi" status message.
 
 ### 3.2 `DownloadEngine`
 
 `run()` chooses multipart or single-stream.
 
-**Multipart (`runMultipart`)**:
+**Multipart (`runMultipart`)** connects four pieces. All but the transport are plain scheduling code that the simulator runs in virtual time.
 
-1. `storageManager.open(item, totalBytes)` → `StorageHandle`; reports `uri`/`localPath` via `onStorageReady`.
-2. Builds `completed` from `item.completedChunks`; fills `pending: ConcurrentLinkedQueue<Int>` with every missing chunk index.
-3. Starts one coroutine worker per lane on `Dispatchers.IO`, plus a 500 ms ticker that computes combined and per-lane throughput deltas and calls `onProgress`.
-4. Each worker repeatedly polls a chunk, computes `[start, endInclusive]`, and copies that range:
-   - Network: `reader.openRange(start, end, control)` → a validated `RangeSession`.
-   - Copy loop: 64 KiB buffer; `session.read(...)` → `StorageHandle.writeAt(buffer, start + offset)`.
-   - Progress tracker adds bytes as they arrive; on a failed attempt it rolls back the in-flight byte delta for that lane.
-5. Failure handling:
-   - **Proxy lane:** first failure waits 150 ms and retries; the second switches to `HttpRangeReader.direct(sourceUrl)` if `item.directFallback` is true, sets the lane's fallback flag (so the UI label turns amber), and retries the chunk. If fallback is off, the lane is marked offline and exits.
-   - **Direct lane:** up to 3 attempts with 250 ms × attempt backoff, then the lane exits.
-   - **Chunk:** returned to `pending`, unless it has been requeued 6 times (`Format.MAX_CHUNK_ATTEMPTS`), which records a fatal error and cancels all in-flight calls through `control.cancelActiveCalls()`.
-6. Completion: when all chunks are complete, `handle.finalizeFile()` and `Completed`. Pause closes the handle and returns the sum of completed chunk lengths. Cancel deletes the handle file. Workers use `inFlight` + `pending.isEmpty()` so no worker exits while another still owns a chunk that might be requeued.
+| Piece | Responsibility |
+|---|---|
+| `PartBoard` | Which bytes are missing and who fetches them |
+| `LaneScheduler` | One coroutine per lane: route, failures, replacement |
+| `ProxyFinder` (`ProxySupply`) | Keeps tested proxies ready and searches for more |
+| `HttpPartTransport` (`PartTransport`) | Copies a range from the network to its place in the file |
+
+- **Pieces.** A piece starts as a whole part. When a connection breaks, `giveBack` returns only the bytes still missing. When nothing is left to hand out, an idle lane helps: it takes over a piece that has not moved for 3 seconds, or a share of the slowest piece in proportion to its speed.
+- **Direct or proxy.** Lane 0 is always direct. The scheduler measures lane 0 alone for 2 seconds, then all lanes direct for 3 seconds (each after a 1 second warm-up). `(all − one) / (lanes − 1)` is what one more direct lane is worth; proxies must beat both that and the gate. Without direct fallback there is no measurement and lanes wait for proxies.
+- **Dropping a proxy.** At once when the server or proxy answers with an error status, when the lane stalls, or when 5 seconds run below half the required speed. Otherwise after two failures in a row that each delivered less than 512 KB.
+- **Replacing it.** `take` prefers the fastest ready proxy on a /16 network no other lane uses. Three spares are kept ready. Searches after the first use fewer connections, skip every address already tried, and pause for 15 to 120 seconds when they find nothing.
+- **Failing.** Proxies can never fail a download. It fails when no lane received a byte for 25 seconds (6 seconds when the server answers but refuses), or at once when the file cannot be written.
+- **Progress.** A 500 ms ticker reports lane state and throughput. Pause aborts all calls through `DownloadControl`; completed parts are kept.
 
 **Single-stream (`runSingle`)**:
 
@@ -173,11 +167,13 @@ One shared base client owns the connection pool (64 idle, 60 s) and dispatcher (
 
 | Client | Connect / read / call timeout | Proxy | Retry |
 |---|---|---|---|
-| `directDownloadClient` | 15 s / 30 s / none | none | on connection failure |
+| `directDownloadClient` | 15 s / 20 s / none | none | on connection failure |
 | `directProbeClient` | 15 s / 15 s / 25 s | none | on connection failure |
 | `listClient` | 15 s / 30 s / 45 s | none | on connection failure |
 | `proxyTestClient` | 2 s / 3.5 s / 5 s (speed test: 2 s plus 1.15 × the time allowed by the gate) | candidate | off |
-| `proxyDownloadClient` | 8 s / 20 s / none | candidate | off |
+| `proxyDownloadClient` | 5 s / 8 s / none | candidate | off |
+
+All clients use HTTP/1.1, because HTTP/2 would squeeze every direct lane into one connection.
 
 ### 4.2 Free-proxy feeds (`ProxyListClient`)
 
@@ -212,8 +208,6 @@ The scan ends when enough proxies pass, `shouldStop()` turns true (polled every 
 **Requests (`OkHttpProxyProber`).** A speed test is abandoned when it runs below half the gate after a second. For `http://` targets the bytes are compared with a direct download of the same range, because nothing else would reveal a proxy that alters content.
 
 **SOCKS4 (`Socks4.kt`).** OkHttp passes SOCKS proxies an unresolved host name, which Java refuses to send to a SOCKS4 server. The app therefore performs the SOCKS4 handshake in its own socket. OkHttp's connection pool ignores the socket factory when comparing addresses, so a per-proxy `Dns` object keeps the connections of different proxies apart.
-
-`selectDiverse(found, count)` picks the fastest proxies with unique `/16` prefixes first, then fills remaining slots by speed.
 
 ### 4.4 Direct probe (`DirectProbe`)
 
@@ -288,15 +282,24 @@ Unit tests avoid Android framework classes and cover pure logic:
 
 - `core/FormatTest` — URL extraction/validation, file-name sanitization, `Content-Disposition` and `Content-Range` parsing, MIME/extension mapping, human-readable formatting (including 500 Kbps / 1.0 Mbps gate labels), adaptive chunk math/coverage, file-kind classification, host parsing.
 - `core/ProxyGateTest` — 1.0 Mbps default and 0.5 Mbps opt-in floor, slider step coverage, half-step snapping and clamping, NaN/infinite guards, settings migration that preserves explicit choices, and the delivered-speed rule.
-- `network/ProxySelectionTest` — IPLocate plain-text parsing and junk rejection, subnet-diverse selection (first pass + fallback pass), empty/zero edge cases.
+- `network/ProxyListClientTest` — IPLocate plain-text parsing and junk rejection.
+- `network/FailuresTest` — short failure reasons that never contain links or addresses.
+- `download/PartBoardTest` — byte ranges are assigned exactly once under random failures, take-overs and splits.
+- `download/LaneSchedulerTest` — replacement, back-off, patience and the direct-lane measurement with scripted transports.
+- `download/DownloadLabTest` — complete downloads over real sockets through proxies that die or hang; the file must be identical.
+- `sim/DownloadSimulationTest` — whole downloads in virtual time, compared with 1.1.0. Writes `app/build/reports/download-simulation.md`.
 - `network/CandidateQueueTest` — fair sharing between groups, learning from results, merging of lists, host and network caps.
 - `network/ProxyLabTest` — the real network code against local mock HTTP, SOCKS5 and SOCKS4 proxies, including stalled, slow and dishonest ones.
 - `sim/ProxyScanSimulationTest` — the real `ProxyScanner` in virtual time against modelled proxies, compared with the 1.0.1 algorithm in several situations. Writes `app/build/reports/proxy-simulation.md`.
-- `download/LanePlannerTest` — lane 0 direct invariant, fastest-proxy ordering, labelled direct fallback fill, proxies-only mode, 8–16 clamping, resume candidate reconstruction (IPv4/IPv6/malformed), proxy-map filtering.
+- `download/LanePlannerTest` — lane labels and states, 8–16 clamping, totals kept on resume.
 
 Instrumented tests are not included; engine behavior is verified by compilation plus unit coverage of the pure planning pieces, and the Build workflow runs all of it for every change.
 
-## 9. Known architectural trade-offs
+## 9. The log
+
+`AppLog` (core) is a switchable sink that any layer may write to. `LogStore` (storage) installs it, appends lines on its own thread to two files of at most 1 MB in private storage, and exports them through the FileProvider when the user shares the log. Never log a full link or a file name. `Failures` turns exceptions into short reasons without links or addresses.
+
+## 10. Known architectural trade-offs
 
 - `DownloadManager` is intentionally the single scheduler/orchestrator and is large; it is the only class that knows all layers. Pulling state transitions into a separate reducer would be possible, but the current locked-mutation helpers keep cross-layer races (pause/cancel vs. engine outcome) easy to audit in one file.
 - Progress state updates trigger `StateFlow` emissions every 500 ms per active item. JSON persistence is throttled (1.2 s) and notifications are throttled (0.9 s) to keep I/O off the hot path.

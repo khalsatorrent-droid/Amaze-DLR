@@ -4,6 +4,20 @@ Write what is new under "Unreleased". The Release workflow turns it into the not
 
 ## Unreleased
 
+**Failed proxies are replaced while a download runs.**
+
+- When a proxy dies, stalls or becomes too slow, its lane gets a new one. The app keeps searching in the background and keeps spares ready. Before, a lane gave up its proxy after two tries and stayed direct for good.
+- Downloads start at once. Proxies join as they are found, instead of the download waiting for the search.
+- A broken connection continues where it stopped, so nothing is downloaded twice.
+- The app measures how fast direct lanes are on each server and only uses proxies that are faster.
+- Near the end, idle lanes help the slowest one, so the last part no longer holds everything up.
+- Trouble with proxies can no longer fail a download, and a short network outage does not either.
+- Direct lanes now really use separate connections on servers with HTTP/2.
+
+**New: a log.** Settings → Log shows how much is stored and lets you share or clear it. It records what every search and lane did and why proxies failed, without full links or file names. You can switch it off.
+
+**Clearer download card.** It shows how many lanes run on proxies, how many proxies each lane has used, and how much of the file came through proxies. Lanes that went direct no longer show the speed of the proxy they lost.
+
 ## 1.1.0
 
 **Finding proxies is much faster, and finds more of them.**

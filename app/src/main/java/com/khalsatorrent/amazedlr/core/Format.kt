@@ -15,7 +15,6 @@ object Format {
     const val MIN_CHUNK_SIZE = 65_536L
     const val MAX_CHUNK_SIZE = 8_388_608L
     const val CHUNK_ALIGNMENT = 65_536L
-    const val MAX_CHUNK_ATTEMPTS = 6
 
     private val UNITS = arrayOf("B", "KB", "MB", "GB", "TB")
 
