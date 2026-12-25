@@ -96,8 +96,8 @@ fun DownloadsScreen(
     val pausedCount = downloads.count { it.status == DownloadStatus.PAUSED }
     val failedCount = downloads.count { it.status == DownloadStatus.FAILED }
     val totalSpeed = active.sumOf { it.speedBps }
-    val activeLanes = active.sumOf { item -> item.lanes.count { it.alive && !it.isFallback } }
-    val activeProxies = active.sumOf { item -> item.lanes.count { !it.isDirect && !it.isFallback && it.alive } }
+    val activeLanes = active.sumOf { item -> item.lanes.count { it.alive && !it.waiting } }
+    val activeProxies = active.sumOf { item -> item.lanes.count { it.proxyUrl != null && it.alive } }
     val activeDownloaded = active.sumOf { it.downloadedBytes }
 
     var samples by remember { mutableStateOf(List(36) { 0L }) }

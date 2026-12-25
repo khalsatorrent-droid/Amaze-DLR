@@ -39,9 +39,11 @@ jobs:
               failed = int(s.get("failures")) + int(s.get("errors"))
               print(f"| {s.get('name').rsplit('.', 1)[-1]} | {s.get('tests')} | {failed} | {float(s.get('time')):.1f} |")
           PY
-          if [ -f app/build/reports/proxy-simulation.md ]; then
-            { echo; echo "## Simulated proxy scans"; echo; cat app/build/reports/proxy-simulation.md; } >> "$GITHUB_STEP_SUMMARY"
-          fi
+          for report in proxy-simulation download-simulation; do
+            if [ -f "app/build/reports/$report.md" ]; then
+              { echo; echo "## $report"; echo; cat "app/build/reports/$report.md"; } | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          done
       - uses: actions/upload-artifact@v6
         with:
           name: unsigned-apk

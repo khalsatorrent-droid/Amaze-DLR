@@ -390,6 +390,16 @@ private fun ProgressSection(
                         maxLines = 1
                     )
                 }
+                if (!item.statusMessage.isNullOrBlank()) {
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = item.statusMessage,
+                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.2.sp),
+                        color = palette.accentCyan,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
@@ -429,8 +439,8 @@ private fun ProgressSection(
                     )
                     val pills = when (item.status) {
                         DownloadStatus.COMPLETED -> {
-                            val proxies = item.lanes.count { !it.isDirect && !it.isFallback }
-                            if (proxies > 0) "${item.lanes.size} lanes · $proxies proxies" else null
+                            val used = item.lanes.sumOf { it.proxiesUsed }
+                            if (used > 0) "${item.proxyPercent}% via $used proxies" else null
                         }
                         else -> null
                     }
@@ -453,7 +463,7 @@ private fun ProgressSection(
 private fun LaneStrip(item: DownloadItem, palette: AmazePalette) {
     val lanes = item.lanes
     val hasDirect = lanes.any { it.isDirect && !it.isFallback }
-    val hasProxy = lanes.any { !it.isDirect && !it.isFallback }
+    val hasProxy = lanes.any { !it.isDirect && !it.isFallback && !it.waiting }
     val hasFallback = lanes.any { it.isFallback }
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -573,7 +583,7 @@ private fun ExpandedDetails(item: DownloadItem, palette: AmazePalette) {
         Spacer(Modifier.height(9.dp))
         if (item.lanes.isEmpty()) {
             Text(
-                text = "Lane details appear as soon as the proxy scan finishes and the file parts start moving.",
+                text = "Lane details appear as soon as the file parts start moving.",
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.textSecondary
             )
@@ -626,18 +636,22 @@ private fun LaneDetailRow(item: DownloadItem, lane: LaneInfo, palette: AmazePale
         when {
             lane.isFallback -> append("DIRECT · fallback lane")
             lane.isDirect -> append("DIRECT · origin lane")
+            lane.waiting -> append("starts as soon as one passes the speed test")
             else -> {
                 append(Format.protocolLabel(lane.protocol))
                 lane.country?.takeIf { it.isNotBlank() }?.let { append(" · ${Format.countryLabel(it)}") }
-                if (lane.isDirect) append(" · direct fallback")
                 if (!lane.alive) append(" · offline")
             }
+        }
+        if (lane.proxiesUsed > 1 || (lane.proxiesUsed == 1 && lane.isDirect)) {
+            append(" · ${lane.proxiesUsed} prox${if (lane.proxiesUsed == 1) "y" else "ies"} used")
         }
     }
     val primaryMetric = when {
         !lane.alive -> "Offline"
         item.status == DownloadStatus.DOWNLOADING && lane.speedBps > 0L -> Format.formatSpeed(lane.speedBps)
-        lane.speedMbps > 0.0 -> "≥ ${Format.formatMbps(lane.speedMbps)}"
+        lane.waiting -> "Searching"
+        lane.speedMbps > 0.0 -> Format.formatMbps(lane.speedMbps)
         lane.isFallback -> "Fallback"
         else -> "Direct"
     }
@@ -706,6 +720,7 @@ private fun laneFraction(lane: LaneInfo, item: DownloadItem): Float {
 
 private fun laneColor(lane: LaneInfo, palette: AmazePalette): Color = when {
     !lane.alive -> palette.accentRed
+    lane.waiting -> palette.textTertiary
     lane.isFallback -> palette.accentAmber
     lane.isDirect -> palette.accentMint
     else -> palette.accentCyan

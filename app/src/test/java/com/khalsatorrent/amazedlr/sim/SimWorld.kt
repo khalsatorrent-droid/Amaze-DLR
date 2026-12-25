@@ -10,6 +10,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.launch
+import java.io.IOException
 import java.util.Random
 import kotlin.math.exp
 import kotlin.math.min
@@ -29,7 +30,24 @@ data class Scenario(
     /** Median sustained rate of a working proxy. */
     val medianMbps: Double = 1.6,
     /** The phone's own download bandwidth, shared by all transfers. */
-    val linkMbps: Double = 30.0
+    val linkMbps: Double = 30.0,
+    val trouble: Trouble = Trouble(),
+    /** What the file server allows per direct connection, and in total for one address. */
+    val directPerConnection: Double = 6.0,
+    val directTotal: Double = 100.0
+)
+
+/** What goes wrong with proxies that passed the speed test. Averages over the population. */
+data class Trouble(
+    /** Share of proxies that break connections, and the typical number of bytes before they do. */
+    val cuts: Double = 0.0,
+    val cutAfterBytes: Double = 700_000.0,
+    /** Of those breaks, how many leave the connection hanging instead of closing it. */
+    val hangs: Double = 0.3,
+    /** Typical time until a proxy disappears for good. */
+    val lifeSeconds: Double = 1e9,
+    /** Share of proxies that become very slow after a first burst. */
+    val throttles: Double = 0.0
 )
 
 /**
@@ -40,12 +58,18 @@ data class Scenario(
 class SimWorld(private val scenario: Scenario, seed: Long, private val clock: VirtualTime) : ProxyFeeds, ProxyProber {
     enum class Kind { SILENT, REFUSED, STALLS, BROKEN, WORKS }
 
-    class Host(val kind: Kind, val toProxy: Double, val toOrigin: Double, val queue: Double, val rate: Double)
+    class Host(val kind: Kind, val toProxy: Double, val toOrigin: Double, val queue: Double, val rate: Double) {
+        var cutAfter = Double.MAX_VALUE
+        var burst = Double.MAX_VALUE
+        var life = Double.MAX_VALUE
+        var firstUsed = -1L
+        var idleSince = 0L
+        var carried = 0.0
+    }
 
     private val random = Random(seed)
     private val hosts = HashMap<String, Host>()
     private val lists = ArrayList<List<ProxyCandidate>>()
-    private var transfers = 0
     private var address = 0
 
     var checks = 0
@@ -101,7 +125,13 @@ class SimWorld(private val scenario: Scenario, seed: Long, private val clock: Vi
             toOrigin = logNormal(110.0, 0.6),
             queue = logNormal(70.0, 0.9),
             rate = logNormal(scenario.medianMbps, 0.9)
-        )
+        ).also { made ->
+            if (made.kind != Kind.WORKS) return@also
+            val trouble = scenario.trouble
+            if (random.nextDouble() < trouble.cuts) made.cutAfter = logNormal(trouble.cutAfterBytes, 0.8)
+            if (random.nextDouble() < trouble.throttles) made.burst = 300_000.0 + random.nextInt(600_000)
+            if (trouble.lifeSeconds < 1e8) made.life = -Math.log(1 - random.nextDouble()) * trouble.lifeSeconds * 1000
+        }
         return ProxyCandidate(
             url = "$protocol://$host:$port",
             protocol = protocol,
@@ -193,21 +223,87 @@ class SimWorld(private val scenario: Scenario, seed: Long, private val clock: Vi
 
     private fun firstByte(host: Host) = (host.toProxy + host.toOrigin + host.queue).toLong()
 
-    /** Moves [count] bytes, sharing the phone's link between concurrent transfers. */
-    private suspend fun transfer(host: Host, count: Long) {
-        transfers++
+    /** One running transfer: its own speed limit, or null for a direct one. */
+    private class Pipe(val limit: Double?)
+
+    private val flows = LinkedHashSet<Pipe>()
+
+    /** Max-min fair share of the phone's link for [flow]. */
+    private fun share(flow: Pipe): Double {
+        val directs = flows.count { it.limit == null }
+        val direct = min(scenario.directPerConnection, scenario.directTotal / directs.coerceAtLeast(1))
+        val limits = flows.map { it.limit ?: direct }.sorted()
+        var capacity = scenario.linkMbps
+        var level = 0.0
+        for ((index, limit) in limits.withIndex()) {
+            val fair = capacity / (limits.size - index)
+            level = maxOf(level, min(limit, fair))
+            if (limit > fair) return min(flow.limit ?: direct, fair)
+            capacity -= limit
+        }
+        return min(flow.limit ?: direct, level)
+    }
+
+    /** Moves up to [count] bytes through [host] (null = direct). [moved] returns false to stop. */
+    private suspend fun transfer(host: Host?, count: Long, moved: (Int) -> Boolean = { true }): Long {
+        val flow = Pipe(host?.let { if (it.carried > it.burst) it.rate * 0.08 else it.rate })
+        flows.add(flow)
         try {
-            var left = count * 8 / 1e6
-            while (left > 0) {
-                val rate = min(host.rate, scenario.linkMbps / transfers)
-                val step = min(left / rate * 1000, 50.0).coerceAtLeast(1.0)
-                delay(step.toLong().coerceAtLeast(1L))
-                val moved = min(left, rate * step / 1000)
-                left -= moved
-                bytes += moved * 1e6 / 8
+            var done = 0L
+            while (done < count) {
+                val rate = share(flow)
+                val room = count - done
+                val step = min(room * 8 / 1000.0 / rate, 50.0).coerceAtLeast(1.0).toLong()
+                delay(step)
+                val now = min(room, (rate * step * 125).toLong().coerceAtLeast(1L))
+                done += now
+                bytes += now
+                if (host != null) host.carried += now
+                if (!moved(now.toInt())) break
             }
+            return done
         } finally {
-            transfers--
+            flows.remove(flow)
+        }
+    }
+
+    /**
+     * A download request, direct or through a proxy, with everything that can go wrong.
+     * [readTimeout] is how long the app waits for a silent connection.
+     */
+    suspend fun download(proxy: ProxyCandidate?, count: Long, connectTimeout: Long, readTimeout: Long, moved: (Int) -> Boolean) {
+        if (proxy == null) {
+            delay(250L)
+            transfer(null, count, moved)
+            return
+        }
+        val host = hostOf(proxy)
+        if (host.firstUsed < 0) host.firstUsed = clock.now
+        fun dead() = clock.now - host.firstUsed > host.life
+        if (dead()) {
+            delay(connectTimeout)
+            throw IOException("could not connect")
+        }
+        // A connection left idle for a while has usually been closed by the proxy.
+        if (host.idleSince > 0 && clock.now - host.idleSince > 6_000L) {
+            host.idleSince = clock.now
+            delay(host.toProxy.toLong())
+            throw IOException("unexpected end of stream")
+        }
+        delay(firstByte(host))
+        var left = if (host.cutAfter == Double.MAX_VALUE) Long.MAX_VALUE else (host.cutAfter * (0.5 + random.nextDouble())).toLong()
+        var broken = false
+        var received = 0L
+        transfer(host, count) { n ->
+            received += n
+            left -= n
+            broken = (left <= 0 && received < count) || dead()
+            moved(n) && !broken
+        }
+        host.idleSince = clock.now
+        if (broken) {
+            if (random.nextDouble() < scenario.trouble.hangs) delay(readTimeout)
+            throw IOException("connection closed")
         }
     }
 
@@ -227,6 +323,7 @@ class SimWorld(private val scenario: Scenario, seed: Long, private val clock: Vi
             delay(firstByte(host))
             val first = clock.now
             transfer(host, target.testBytes)
+            host.idleSince = clock.now
             val seconds = (clock.now - first).coerceAtLeast(1L) / 1000.0
             ProxyMeasure.Measured(target.testBytes * 8 / 1e6 / seconds, first - asked)
         } ?: ProxyMeasure.Rejected("too slow")

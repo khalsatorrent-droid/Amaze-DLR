@@ -9,6 +9,11 @@ class AmazeDlrApplication : Application() {
         super.onCreate()
         DownloadNotifier.createChannels(this)
         // Warm the singleton early so persisted downloads are loaded and sanitized.
-        DownloadManager.get(this)
+        val manager = DownloadManager.get(this)
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            manager.logs.appendNow("crash in ${thread.name}: ${error.stackTraceToString().take(8_000)}")
+            previous?.uncaughtException(thread, error)
+        }
     }
 }

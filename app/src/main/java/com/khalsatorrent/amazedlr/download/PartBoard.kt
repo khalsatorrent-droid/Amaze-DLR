@@ -1,0 +1,151 @@
+package com.khalsatorrent.amazedlr.download
+
+import kotlin.math.min
+
+/**
+ * Keeps track of which bytes of the file are still missing and who is fetching them.
+ *
+ * Lanes work on pieces. A piece starts as a whole part, but when a connection breaks
+ * only the bytes that are really missing go back on the board, so nothing that was
+ * downloaded is fetched twice. Near the end of a file, idle lanes take over part of
+ * the slowest remaining piece instead of waiting for it.
+ *
+ * Thread-safe.
+ */
+class PartBoard(
+    private val totalBytes: Long,
+    private val chunkSize: Long,
+    totalChunks: Int,
+    completed: Collection<Int>,
+    private val onChunkComplete: (lane: Int, chunk: Int) -> Unit = { _, _ -> }
+) {
+    class Piece internal constructor(internal val lane: Int, val chunk: Int, val from: Long, internal var end: Long, internal val startedAt: Long) {
+        internal var position = from
+        internal var movedAt = startedAt
+        internal var closed = false
+
+        /** Set by the lane that works on this piece; stops its transfer. */
+        @Volatile
+        var abort: (() -> Unit)? = null
+
+        val endExclusive: Long get() = end
+    }
+
+    private class Missing(val chunk: Int, val from: Long, val end: Long)
+
+    private val lock = Any()
+    private val returned = ArrayDeque<Missing>()
+    private val fresh = ArrayDeque<Int>()
+    private val left = HashMap<Int, Long>()
+    private val active = LinkedHashSet<Piece>()
+
+    init {
+        val done = completed.toHashSet()
+        for (chunk in 0 until totalChunks) {
+            if (chunk in done) continue
+            fresh.add(chunk)
+            left[chunk] = endOf(chunk) - startOf(chunk)
+        }
+    }
+
+    val isDone: Boolean get() = synchronized(lock) { left.isEmpty() }
+
+    private fun startOf(chunk: Int) = chunk * chunkSize
+    private fun endOf(chunk: Int) = min(totalBytes, startOf(chunk) + chunkSize)
+
+    fun next(lane: Int, now: Long): Piece? = synchronized(lock) {
+        val gap = returned.removeFirstOrNull()
+        if (gap != null) return activate(lane, gap.chunk, gap.from, gap.end, now)
+        val chunk = fresh.removeFirstOrNull() ?: return null
+        activate(lane, chunk, startOf(chunk), endOf(chunk), now)
+    }
+
+    /**
+     * Relieves the piece that would finish last. [bytesPerMs] is the speed the calling
+     * lane expects to reach. Returns null when helping would not save time.
+     */
+    fun help(lane: Int, now: Long, bytesPerMs: Double): Piece? = synchronized(lock) {
+        val stalled = active.firstOrNull { now - it.movedAt >= STALLED_MS }
+        if (stalled != null) {
+            stalled.closed = true
+            active.remove(stalled)
+            stalled.abort?.invoke()
+            return activate(lane, stalled.chunk, stalled.position, stalled.end, now)
+        }
+        var slowest: Piece? = null
+        var longest = 0.0
+        for (piece in active) {
+            val millis = (piece.end - piece.position) / speedOf(piece, now)
+            if (millis > longest) {
+                longest = millis
+                slowest = piece
+            }
+        }
+        val piece = slowest ?: return null
+        val remaining = piece.end - piece.position
+        if (longest < WORTH_HELPING_MS || remaining < 2 * MIN_SPLIT) return null
+        val mine = bytesPerMs.coerceAtLeast(0.01)
+        val share = remaining * mine / (mine + speedOf(piece, now))
+        val taken = share.toLong().coerceIn(MIN_SPLIT, remaining - MIN_SPLIT)
+        val cut = piece.end - taken
+        val end = piece.end
+        piece.end = cut
+        activate(lane, piece.chunk, cut, end, now)
+    }
+
+    /** How many bytes the transfer may read next; 0 means the piece is finished or was taken away. */
+    fun room(piece: Piece): Long = synchronized(lock) {
+        if (piece.closed) 0L else piece.end - piece.position
+    }
+
+    /** Records [count] stored bytes and returns how many of them were needed. */
+    fun stored(piece: Piece, count: Int, now: Long): Int {
+        var finishedChunk = -1
+        val counted: Int
+        synchronized(lock) {
+            if (piece.closed) return 0
+            counted = min(count.toLong(), piece.end - piece.position).toInt()
+            piece.position += counted
+            piece.movedAt = now
+            if (piece.position >= piece.end) {
+                piece.closed = true
+                active.remove(piece)
+            }
+            val remaining = left.getValue(piece.chunk) - counted
+            if (remaining <= 0L) {
+                left.remove(piece.chunk)
+                finishedChunk = piece.chunk
+            } else {
+                left[piece.chunk] = remaining
+            }
+        }
+        if (finishedChunk >= 0) onChunkComplete(piece.lane, finishedChunk)
+        return counted
+    }
+
+    /** Puts the missing rest of a broken piece back, first in line. */
+    fun giveBack(piece: Piece) = synchronized(lock) {
+        if (piece.closed) return
+        piece.closed = true
+        active.remove(piece)
+        if (piece.position < piece.end) returned.addFirst(Missing(piece.chunk, piece.position, piece.end))
+    }
+
+    private fun activate(lane: Int, chunk: Int, from: Long, end: Long, now: Long) =
+        Piece(lane, chunk, from, end, now).also { active.add(it) }
+
+    private fun speedOf(piece: Piece, now: Long): Double {
+        val moved = piece.position - piece.from
+        val elapsed = (now - piece.startedAt).coerceAtLeast(1L)
+        return if (elapsed < 1_000L) ASSUMED_SPEED else (moved.toDouble() / elapsed).coerceAtLeast(0.01)
+    }
+
+    companion object {
+        const val MIN_SPLIT = 256L * 1024L
+        private const val STALLED_MS = 3_000L
+        private const val WORTH_HELPING_MS = 2_000.0
+
+        /** 1 Mbps in bytes per millisecond, until a piece has run long enough to tell. */
+        private const val ASSUMED_SPEED = 125.0
+    }
+}

@@ -2,4 +2,5 @@
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <external-files-path name="amaze_external_downloads" path="Download/AmazeDLR/" />
     <files-path name="amaze_internal_downloads" path="downloads/AmazeDLR/" />
+    <cache-path name="amaze_log" path="log/" />
 </paths>

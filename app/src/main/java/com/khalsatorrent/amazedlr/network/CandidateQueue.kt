@@ -26,6 +26,7 @@ class CandidateQueue(seed: Long = System.nanoTime()) {
         var available = 0
         var tries = 0.0
         var wins = 0.0
+        var passed = 0
 
         /** Expected success rate: starts at the prior and moves with real results. */
         fun rate(): Double = (wins + prior * PRIOR_WEIGHT) / (tries + PRIOR_WEIGHT)
@@ -41,8 +42,16 @@ class CandidateQueue(seed: Long = System.nanoTime()) {
     var size: Int = 0
         private set
 
+    private var skipped: Set<String> = emptySet()
+
+    /** Proxy URLs that must not be offered again. */
+    fun skip(urls: Set<String>) {
+        skipped = urls
+    }
+
     fun offer(list: List<ProxyCandidate>) {
         for (candidate in list) {
+            if (candidate.url in skipped) continue
             val key = keyOf(candidate)
             val existing = entries[key]
             if (existing == null) {
@@ -101,12 +110,17 @@ class CandidateQueue(seed: Long = System.nanoTime()) {
     fun report(candidate: ProxyCandidate, quality: Int) {
         val group = entries[keyOf(candidate)]?.group ?: return
         group.tries += 1.0
+        if (quality >= 2) group.passed++
         group.wins += when (quality) {
             0 -> 0.0
             1 -> 0.5
             else -> 1.0
         }
     }
+
+    /** Tests and passes per group, for the log. */
+    fun summary(): String = groups.values.filter { it.tries > 0 }
+        .joinToString { "${it.key} ${it.passed}/${it.tries.toInt()}" }
 
     private fun pickGroup(): Group? {
         var total = 0.0

@@ -3,13 +3,17 @@ package com.khalsatorrent.amazedlr.ui
 import android.app.Application
 import android.content.Intent
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
 import com.khalsatorrent.amazedlr.core.AppSettings
 import com.khalsatorrent.amazedlr.core.DownloadItem
 import com.khalsatorrent.amazedlr.core.Format
 import com.khalsatorrent.amazedlr.download.DownloadManager
 import com.khalsatorrent.amazedlr.platform.DownloadIntents
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class AmazeViewModel(application: Application) : AndroidViewModel(application) {
     private val manager = DownloadManager.get(application)
@@ -71,6 +75,21 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
     fun resumeAll() = manager.resumeAll()
     fun scanProxyPool() = manager.scanProxyPool()
     fun updateSettings(settings: AppSettings) = manager.updateSettings(settings)
+
+    val logSize = manager.logs.size
+
+    fun shareLog() {
+        viewModelScope.launch {
+            val uri = withContext(Dispatchers.IO) { manager.logs.export(settings.value) }
+            val error = if (uri == null) "The log could not be prepared" else DownloadIntents.shareLog(getApplication(), uri)
+            if (error != null) _messages.trySend(error)
+        }
+    }
+
+    fun clearLog() {
+        manager.logs.clear()
+        _messages.trySend("Log cleared")
+    }
 
     fun openDownload(item: DownloadItem, then: (String?) -> Unit = {}) {
         val error = DownloadIntents.open(getApplication(), item)

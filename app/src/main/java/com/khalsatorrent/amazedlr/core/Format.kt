@@ -15,7 +15,6 @@ object Format {
     const val MIN_CHUNK_SIZE = 65_536L
     const val MAX_CHUNK_SIZE = 8_388_608L
     const val CHUNK_ALIGNMENT = 65_536L
-    const val MAX_CHUNK_ATTEMPTS = 6
 
     private val UNITS = arrayOf("B", "KB", "MB", "GB", "TB")
 
@@ -44,6 +43,8 @@ object Format {
         if (mbps < 1.0) return String.format(Locale.US, "%.0f Kbps", mbps * 1000.0)
         return String.format(Locale.US, "%.1f Mbps", mbps)
     }
+
+    fun round1(value: Double): String = String.format(Locale.US, "%.1f", value)
 
     fun formatEta(seconds: Long): String {
         if (seconds <= 0L) return "—"

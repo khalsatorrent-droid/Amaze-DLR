@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import com.khalsatorrent.amazedlr.core.DownloadItem
 import com.khalsatorrent.amazedlr.storage.StorageManager
 
@@ -28,6 +29,22 @@ object DownloadIntents {
         } catch (e: Exception) {
             e.message ?: "Could not open the file"
         }
+    }
+
+    fun shareLog(context: Context, uri: Uri): String? = try {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "Amaze DLR log")
+            clipData = ClipData.newUri(context.contentResolver, "Amaze DLR log", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(
+            Intent.createChooser(send, "Share log").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        null
+    } catch (_: ActivityNotFoundException) {
+        "No app on this device can share the log"
     }
 
     fun share(context: Context, item: DownloadItem): String? {

@@ -137,7 +137,7 @@ class ProxyLabTest {
         val started = System.nanoTime()
         val outcome = ProxyScanner(lists, prober()).scan(target.url, target.fileSize, 3, 1.0, 600, target.partBytes)
         val seconds = (System.nanoTime() - started) / 1e9
-        assertEquals(good.map { it.candidate.url }.toSet(), outcome.selected.map { it.url }.toSet())
+        assertEquals(good.map { it.candidate.url }.toSet(), outcome.found.map { it.url }.toSet())
         assertTrue("took $seconds s", seconds < 3.0)
     }
 
@@ -150,7 +150,7 @@ class ProxyLabTest {
             target.url, target.fileSize, 3, 1.0, 600, target.partBytes,
             shouldStop = { System.nanoTime() - started > 500_000_000L }
         )
-        assertTrue(outcome.selected.isEmpty())
+        assertTrue(outcome.found.isEmpty())
         assertTrue((System.nanoTime() - started) / 1e9 < 1.5)
     }
 
@@ -161,7 +161,7 @@ class ProxyLabTest {
         val gone = proxy("http", address = "127.11.0.1").also { it.close() }.candidate
         val outcome = ProxyScanner({ flowOf(emptyList()) }, prober())
             .scan(target.url, target.fileSize, 3, 1.0, 600, target.partBytes, cached = listOf(gone, alive))
-        assertEquals(listOf(alive.url), outcome.selected.map { it.url })
+        assertEquals(listOf(alive.url), outcome.found.map { it.url })
         assertEquals(setOf(gone.url), outcome.failedWarm)
     }
 }

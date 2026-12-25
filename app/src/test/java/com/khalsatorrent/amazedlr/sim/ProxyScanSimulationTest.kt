@@ -55,7 +55,7 @@ class ProxyScanSimulationTest {
                 maxCandidates = ProxyGate.DEFAULT_SCAN_LIMIT,
                 partBytes = world.target.partBytes,
                 cached = warm(world)
-            ).selected
+            ).found
         }
 
     private fun legacy(scenario: Scenario, warm: (SimWorld) -> List<ProxyCandidate> = { emptyList() }) =
