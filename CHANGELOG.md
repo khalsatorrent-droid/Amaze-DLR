@@ -4,6 +4,8 @@ Write what is new under "Unreleased". The Release workflow turns it into the not
 
 ## Unreleased
 
+## 1.3.0
+
 **Smarter proxies.** The app now handles proxies the way CNCVerse Bridge does, and adds to it.
 
 - **Finds more.** It knocks at 100 addresses at a time and gives those that answer plenty of time. Before, proxies that start slowly were thrown away although they work well.
