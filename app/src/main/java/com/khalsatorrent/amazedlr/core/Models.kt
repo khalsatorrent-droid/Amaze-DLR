@@ -23,7 +23,7 @@ enum class DownloadStatus {
 }
 
 @Serializable
-enum class WaitReason { TURN, TIME, WIFI, RETRY }
+enum class WaitReason { TURN, TIME, WIFI, RETRY, CHARGING, HOURS }
 
 @Serializable
 data class LaneInfo(
@@ -163,6 +163,15 @@ data class AppSettings(
     val directFallback: Boolean = true,
     /** For new downloads; each one can be changed. */
     val useProxies: Boolean = true,
+    /** Use mobile data next to Wi-Fi, up to a limit in MB per day or month; 0 is no limit. */
+    val boost: Boolean = false,
+    val boostLimitMb: Int = 1024,
+    val boostMonthly: Boolean = false,
+    /** Download only while the phone charges, or only between two times, in minutes after midnight. */
+    val onlyCharging: Boolean = false,
+    val onlyHours: Boolean = false,
+    val hoursFrom: Int = 23 * 60,
+    val hoursUntil: Int = 7 * 60,
     val wifiOnly: Boolean = false,
     val themeMode: String = "dark",
     val autoStartShared: Boolean = true,

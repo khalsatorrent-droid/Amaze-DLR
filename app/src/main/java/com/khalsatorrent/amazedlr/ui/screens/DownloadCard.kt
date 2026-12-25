@@ -745,6 +745,8 @@ private fun laneColor(lane: LaneInfo, palette: AmazePalette): Color = when {
 private fun waitText(item: DownloadItem): String = when (item.wait) {
     WaitReason.TIME -> "Starts ${Format.formatDate(item.startAt)}"
     WaitReason.WIFI -> "Starts when Wi-Fi is connected"
+    WaitReason.CHARGING -> "Starts when the phone charges"
+    WaitReason.HOURS -> "Starts in your download hours"
     WaitReason.RETRY -> "${item.error ?: "Interrupted"} · trying again shortly (attempt ${item.retries + 1})"
     WaitReason.TURN, null -> "Starts when another download is done"
 }

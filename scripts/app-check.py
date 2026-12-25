@@ -103,7 +103,7 @@ class Site(http.server.BaseHTTPRequestHandler):
             file = os.path.join(MEDIA, path[len("/media/"):])
             if os.path.isfile(file):
                 return self.reply(200, open(file, "rb").read(), {"Content-Type": "text/plain"})
-        if path == "/slow/big.bin":
+        if path in ("/slow/big.bin", "/slow/boosted.bin"):
             return Slow.serve(self)
         if path == "/files":
             return self.reply(200, b"<html><head><title>Files</title><meta name=viewport content='width=device-width'></head><body style='font-size:22px'><p><a href='/small.torrent'>Small torrent</a></p>"
@@ -228,6 +228,39 @@ def crashed():
     if PACKAGE in log:
         failures.append("the app crashed")
         print("CRASH\n" + log[:6000])
+
+
+def applog():
+    return adb("shell", "run-as", PACKAGE, "sh", "-c", "'cat files/log/*'").splitlines()
+
+
+def boost():
+    """Wi-Fi and mobile data together. The emulator has both."""
+    print("   networks: " + " ".join(re.findall(r"type: \w+", adb("shell", "dumpsys", "connectivity", "networks")))[:200])
+    tap("^Settings$")
+    scroll_to("Wi-Fi and mobile data together")
+    tap("Wi-Fi and mobile data together")
+    see("Mobile data limit")
+    see("Starts with the next download|Using Wi-Fi")
+    shot("boost")
+    Slow.most = 0
+    began = time.time()
+    send(SITE + "/slow/boosted.bin")
+    time.sleep(12)
+    shot("boosting")
+    while time.time() - began < 150 and "boosted.bin" not in adb("shell", "ls", "/sdcard/Download/AmazeDLR/"):
+        time.sleep(1)
+    print(f"   60 MB with Boost: {time.time() - began:.0f} s, up to {Slow.most} connections")
+    if hashlib.sha1(adb("exec-out", "cat", "/sdcard/Download/AmazeDLR/boosted.bin", binary=True)).digest() != hashlib.sha1(SLOW).digest():
+        failures.append("the file over Wi-Fi and mobile data was not saved correctly")
+    log = [line for line in applog() if "boost" in line.lower() or "obile" in line]
+    print("   " + "\n   ".join(line[:220] for line in log[-14:]))
+    if not any("uses mobile data" in line for line in log):
+        failures.append("mobile data was not used")
+    tap("^Settings$")
+    see("Used today")
+    shot("boost-used")
+    tap("Wi-Fi and mobile data together")
 
 
 def streams():
@@ -612,7 +645,7 @@ def main():
 
 
 # Two halves, which run side by side on two emulators.
-EXTRA = {"1": [lanes, streams, files], "2": [private_things, youtube, other_sites]}
+EXTRA = {"1": [lanes, boost, streams, files], "2": [private_things, youtube, other_sites]}
 
 if __name__ == "__main__":
     main()

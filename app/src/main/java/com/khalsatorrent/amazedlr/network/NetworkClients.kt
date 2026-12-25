@@ -11,6 +11,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.util.Locale
@@ -107,7 +108,10 @@ object NetworkClients {
         .build()
 
     private fun OkHttpClient.Builder.through(candidate: ProxyCandidate): OkHttpClient.Builder =
-        if (candidate.protocol.equals("https", ignoreCase = true)) {
+        if (candidate.protocol == MobileData.PROTOCOL) {
+            val link = MobileData.link ?: throw IOException("mobile data is off")
+            proxy(Proxy.NO_PROXY).socketFactory(link).dns(link)
+        } else if (candidate.protocol.equals("https", ignoreCase = true)) {
             proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress(candidate.host, candidate.port)))
                 .socketFactory(TlsProxySocketFactory)
         } else if (candidate.protocol.equals("socks4", ignoreCase = true)) {

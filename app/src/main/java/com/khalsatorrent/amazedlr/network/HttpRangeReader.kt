@@ -106,9 +106,9 @@ class HttpRangeReader private constructor(
             try {
                 val code = response.code
                 if (requirePartial) {
-                    if (code != 206) throw HttpStatusException(code)
+                    if (code != 206) throw HttpStatusException(code, HttpStatusException.retryAfter(response.header("Retry-After")))
                 } else if (code != 200 && code != 206) {
-                    throw HttpStatusException(code)
+                    throw HttpStatusException(code, HttpStatusException.retryAfter(response.header("Retry-After")))
                 }
                 if (code == 206) {
                     val headerStart = Format.parseContentRangeStart(response.header("Content-Range"))
@@ -142,7 +142,7 @@ class HttpRangeReader private constructor(
 
         fun forLane(url: String, proxy: ProxyCandidate?, headers: Map<String, String> = emptyMap()): HttpRangeReader {
             if (proxy == null) return direct(url, headers)
-            check(RequestHeaders.canUseProxies(url, headers)) { "Logins never go through a proxy without encryption" }
+            check(proxy.protocol == MobileData.PROTOCOL || RequestHeaders.canUseProxies(url, headers)) { "Logins never go through a proxy without encryption" }
             return HttpRangeReader(NetworkClients.proxyDownloadClient(proxy), url, headers)
         }
     }

@@ -86,6 +86,7 @@ fun AmazeApp(viewModel: AmazeViewModel) {
     val downloads by viewModel.downloads.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val proxyScan by viewModel.proxyScan.collectAsStateWithLifecycle()
+    val boostText by viewModel.boostText.collectAsStateWithLifecycle("")
     val logSize by viewModel.logSize.collectAsStateWithLifecycle()
     val update by viewModel.update.collectAsStateWithLifecycle()
     val siteLink by viewModel.siteLink.collectAsStateWithLifecycle()
@@ -220,7 +221,8 @@ fun AmazeApp(viewModel: AmazeViewModel) {
                             }
                         },
                         onSaveBackup = viewModel::saveBackup,
-                        onRestoreBackup = viewModel::restoreBackup
+                        onRestoreBackup = viewModel::restoreBackup,
+                        boostText = boostText
                     )
                 }
             }

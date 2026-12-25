@@ -1,6 +1,11 @@
 package com.khalsatorrent.amazedlr.download
 
 import android.content.Context
+import java.time.LocalTime
+import com.khalsatorrent.amazedlr.network.MobileData
+import android.os.BatteryManager
+import android.content.IntentFilter
+import android.content.BroadcastReceiver
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -70,6 +75,7 @@ class DownloadManager private constructor(context: Context) {
     private val poolStore = ProxyPoolStore(appContext)
     private val storage = StorageManager(appContext, { _settings.value.sortFolders }, { _settings.value.folder })
     private val network = NetworkMonitor(appContext)
+    private val power = appContext.getSystemService(BatteryManager::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
 
@@ -90,6 +96,9 @@ class DownloadManager private constructor(context: Context) {
 
     /** What is known about proxies, shared by all downloads. */
     private val book = ProxyBook().apply { restore(poolStore.load()) }
+
+    /** Boost: mobile data next to Wi-Fi. */
+    val mobileData = MobileData(appContext, scope) { _settings.value }
 
     private val _proxyScan = MutableStateFlow(initialScanState())
     val proxyScan: StateFlow<ProxyScanState> = _proxyScan.asStateFlow()
@@ -189,7 +198,37 @@ class DownloadManager private constructor(context: Context) {
         _settings.value = clean
         logs.setEnabled(clean.logging)
         applySpeedLimit(clean)
-        startDue()
+        mobileData.review()
+        applyRules()
+    }
+
+    /** What keeps every download from running right now, or null. */
+    private fun blocked(settings: AppSettings = _settings.value): WaitReason? = when {
+        settings.wifiOnly && !network.isUnmetered() -> WaitReason.WIFI
+        settings.onlyCharging && !power.isCharging -> WaitReason.CHARGING
+        settings.onlyHours && !DownloadHours.contains(settings.hoursFrom, settings.hoursUntil, minuteOfDay()) -> WaitReason.HOURS
+        else -> null
+    }
+
+    private fun minuteOfDay() = LocalTime.now().let { it.hour * 60 + it.minute }
+
+    /** Why a download was paused, when it was not the user. */
+    private val notes = ConcurrentHashMap<String, String>()
+
+    /** Running downloads that stop because of a rule and go on by themselves later. */
+    private val held = ConcurrentHashMap<String, WaitReason>()
+
+    /** Stops or starts downloads after something changed that a rule depends on. */
+    fun applyRules() {
+        val reason = blocked()
+        if (reason == null) return startDue()
+        for ((id, job) in activeJobs) {
+            if (job.control.paused || job.control.cancelled) continue
+            held[id] = reason
+            job.control.paused = true
+            job.control.cancelActiveCalls()
+        }
+        setAlarm()
     }
 
     fun scanProxyPool() = scanProxyPool(shouldStop = { false })
@@ -312,9 +351,12 @@ class DownloadManager private constructor(context: Context) {
      * may start downloads in the background; what is overdue therefore gets one as well.
      */
     fun setAlarm() {
+        val settings = _settings.value
+        val unfinished = _downloads.value.any { it.status == DownloadStatus.WAITING || it.status.isActive }
+        val turn = if (settings.onlyHours && unfinished) System.currentTimeMillis() + DownloadHours.minutesToChange(settings.hoursFrom, settings.hoursUntil, minuteOfDay()) * 60_000L else null
         val next = _downloads.value.filter { it.status == DownloadStatus.WAITING && it.wait == WaitReason.TIME }
-            .minOfOrNull { it.startAt }?.coerceAtLeast(System.currentTimeMillis() + 5_000L)
-        runCatching { DownloadAlarms.set(appContext, next) }
+            .minOfOrNull { it.startAt }
+        runCatching { DownloadAlarms.set(appContext, listOfNotNull(next, turn).minOrNull()?.coerceAtLeast(System.currentTimeMillis() + 5_000L)) }
     }
 
     /** Starts what was waiting and can start now, oldest first. */
@@ -325,14 +367,13 @@ class DownloadManager private constructor(context: Context) {
 
     private fun startWaiting() {
         val now = System.currentTimeMillis()
-        val wifi = !_settings.value.wifiOnly || network.isUnmetered()
+        if (blocked() != null) return
         for (item in _downloads.value.filter { it.status == DownloadStatus.WAITING }.sortedBy { it.createdAt }) {
             if (activeJobs.size >= _settings.value.maxActive) break
             val due = when (item.wait) {
                 WaitReason.TIME -> item.startAt <= now
                 WaitReason.RETRY -> item.startAt <= now && network.isOnline()
-                WaitReason.WIFI -> wifi
-                WaitReason.TURN, null -> true
+                WaitReason.WIFI, WaitReason.CHARGING, WaitReason.HOURS, WaitReason.TURN, null -> true
             }
             // It may have been paused in the meantime.
             if (due && item(item.id)?.status == DownloadStatus.WAITING) launchItem(item.id)
@@ -383,6 +424,7 @@ class DownloadManager private constructor(context: Context) {
     }
 
     fun pause(id: String) {
+        held.remove(id)
         val active = activeJobs[id]
         if (active == null) {
             updateItem(id, forcePersist = true) { item ->
@@ -644,8 +686,8 @@ class DownloadManager private constructor(context: Context) {
         }
 
         val appSettings = _settings.value
-        if (appSettings.wifiOnly && !network.isUnmetered()) {
-            hold(id, WaitReason.WIFI)
+        blocked(appSettings)?.let { reason ->
+            hold(id, reason)
             return
         }
 
@@ -675,6 +717,16 @@ class DownloadManager private constructor(context: Context) {
         // 1) Probe the origin directly for name, size and Range support.
         val address = source?.url ?: item.url
         val headers = source?.headers ?: item.headers
+        if (source == null && !item.stream && item.downloadedBytes > 0L && !item.resolvedUrl.isNullOrBlank()) {
+            // Links run out and files change while a download rests. What is there already must not get mixed with something else.
+            updateItem(id) { it.copy(status = DownloadStatus.PROBING, statusMessage = "Checking the link…", error = null) }
+            notifyProgress()
+            when (val now = withContext(Dispatchers.IO) { lookAgain(item, control) }) {
+                is LinkNow.Same -> item = updateItem(id) { it.copy(resolvedUrl = now.url, headers = headersFor(now.url, item.url, it.headers), statusMessage = null) } ?: return
+                is LinkNow.Other -> return fail(id, now.problem, retry = false)
+                LinkNow.Unknown -> Unit // the engine finds out what is wrong
+            }
+        }
         val needsProbe = source != null || (item.resolvedUrl.isNullOrBlank() && !item.stream) ||
             (!item.stream && item.totalBytes <= 0L && item.downloadedBytes <= 0L)
         if (needsProbe) {
@@ -768,6 +820,12 @@ class DownloadManager private constructor(context: Context) {
             return
         }
 
+        val free = storage.freeBytes(item)
+        val needed = item.totalBytes - item.downloadedBytes
+        if (free != null && needed + SPARE_BYTES > free) {
+            return fail(id, "Not enough space: ${Format.formatBytes(needed)} are needed and ${Format.formatBytes(free)} are free", retry = false)
+        }
+
         // 2) Single-stream fallback for small files or servers without Range support.
         if (!item.multipart || item.supportsRanges.not() || item.totalBytes <= 0L || item.chunkSize <= 0L) {
             val directLane = LaneInfo(
@@ -803,6 +861,29 @@ class DownloadManager private constructor(context: Context) {
         runEngine(item, control, inParts = true, source)
     }
 
+    private sealed interface LinkNow {
+        class Same(val url: String) : LinkNow
+        class Other(val problem: String) : LinkNow
+        data object Unknown : LinkNow
+    }
+
+    /** Whether the link of an unfinished download still leads to the same file. Tries the original link when the address behind it has run out. */
+    private fun lookAgain(item: DownloadItem, control: DownloadControl): LinkNow {
+        var page = false
+        for (address in listOfNotNull(item.resolvedUrl, item.url).distinct()) {
+            val probe = runCatching { DirectProbe.probe(address, item.headers, control) }.getOrNull() ?: continue
+            val total = probe.totalBytes
+            when {
+                total > 0L && total == item.totalBytes -> return LinkNow.Same(probe.finalUrl)
+                probe.mimeType == "text/html" && item.mimeType != "text/html" -> page = true
+                total > 0L && item.totalBytes > 0L -> return LinkNow.Other(
+                    "The server now sends another file (${Format.formatBytes(total)} instead of ${Format.formatBytes(item.totalBytes)}). Use a new link, or delete this download and start again."
+                )
+            }
+        }
+        return if (page) LinkNow.Other("The link has run out and now leads to a web page. Open the page again and choose \"Use a new link\" in the menu.") else LinkNow.Unknown
+    }
+
     private fun isStream(probe: ProbeResult): Boolean =
         probe.mimeType.contains("mpegurl", ignoreCase = true) || probe.finalUrl.substringBefore('?').endsWith(".m3u8", ignoreCase = true)
 
@@ -811,6 +892,17 @@ class DownloadManager private constructor(context: Context) {
         val base = name.substringBeforeLast('.').ifBlank { "video" }
         val generic = base.lowercase() in setOf("master", "index", "playlist", "video", "stream", "chunklist", "manifest")
         return (if (generic) "Video from ${Format.hostOf(url)}" else base) + ".mp4"
+    }
+
+    /** Runs [work] with mobile data at hand, if [possible] and the user wants it. */
+    private suspend fun <T> boosted(possible: Boolean, work: suspend () -> T): T {
+        if (!possible) return work()
+        mobileData.begin()
+        return try {
+            work()
+        } finally {
+            mobileData.end()
+        }
     }
 
     /** Shows the progress of something that does not come in lanes. */
@@ -844,15 +936,28 @@ class DownloadManager private constructor(context: Context) {
             )
         } ?: return
         var finder: ProxyFinder? = null
+        var tooFull = false
         val engine = StreamEngine(
             ready, control, storage, storage.streamFolder(item), quality,
             finderFor = { target, allowed, prober ->
                 proxiesFor(ready, control, prober, target, enabled = allowed && quality == null).also { finder = it }
             },
-            maxLanes = if (quality == null) MAX_LANES else 0
+            maxLanes = if (quality == null) MAX_LANES else 0,
+            mobile = mobileData.route.takeIf { quality == null }
         ) { now ->
             updateItem(id) { current ->
                 if (!current.status.isActive) return@updateItem current
+                if (now.speed > 0L && !tooFull) {
+                    // A finished video is copied once, so for a moment it is there twice.
+                    val free = storage.freeBytes(current)
+                    val needed = if (now.bytes > 20_000_000L) (now.total - now.bytes).coerceAtLeast(0L) + now.total else 0L
+                    if (free != null && needed + SPARE_BYTES > free) {
+                        tooFull = true
+                        notes[id] = "Paused: about ${Format.formatBytes(needed)} are needed to finish and ${Format.formatBytes(free)} are free"
+                        control.paused = true
+                        control.cancelActiveCalls()
+                    }
+                }
                 val proxies = finder?.takeIf { it.wanted }?.let { " · " + laneMessage(current, it) }.orEmpty()
                 current.copy(
                     status = DownloadStatus.DOWNLOADING, downloadedBytes = now.bytes, totalBytes = now.total, speedBps = now.speed,
@@ -865,7 +970,7 @@ class DownloadManager private constructor(context: Context) {
             }
             notifyProgress()
         }
-        settle(id, control, engine.run())
+        settle(id, control, boosted(quality == null) { engine.run() })
         saveBook()
         restock()
     }
@@ -953,6 +1058,8 @@ class DownloadManager private constructor(context: Context) {
             storageManager = storage,
             // MEGA gives each file a few fast connections; more of them only draw errors.
             maxLanes = if (item.site == Mega.id) 0 else MAX_LANES,
+            // A second address would get around MEGA's limit for each of them.
+            mobile = mobileData.route.takeIf { item.site != Mega.id },
             finderFor = if (inParts) { prober -> finderFor(item, control, prober, source?.directOnly != true).also { finder = it } } else null,
             transform = source?.key?.let { key -> key::decrypt },
             onProgress = { snapshot ->
@@ -994,7 +1101,7 @@ class DownloadManager private constructor(context: Context) {
             if (current.status.isActive) current.copy(status = DownloadStatus.DOWNLOADING, statusMessage = null) else current
         }
         notifyProgress()
-        val outcome = engine.run()
+        val outcome = boosted(inParts && item.site != Mega.id) { engine.run() }
         settle(id, control, outcome)
         if (inParts) {
             saveBook()
@@ -1046,6 +1153,12 @@ class DownloadManager private constructor(context: Context) {
     }
 
     private fun finishPaused(id: String, downloadedBytes: Long?) {
+        settlePaused(id, downloadedBytes)
+        // Not the user's wish but a rule: it goes on by itself.
+        held.remove(id)?.let { hold(id, it) }
+    }
+
+    private fun settlePaused(id: String, downloadedBytes: Long?) {
         updateItem(id, forcePersist = true) { current ->
             if (current.status == DownloadStatus.COMPLETED || current.status == DownloadStatus.FAILED) current
             else {
@@ -1062,7 +1175,7 @@ class DownloadManager private constructor(context: Context) {
                     speedBps = 0L,
                     averageSpeedBps = 0L,
                     error = null,
-                    statusMessage = pauseMessage ?: if (restartNote) {
+                    statusMessage = notes.remove(id) ?: pauseMessage ?: if (restartNote) {
                         "Paused — server doesn't support resume. Tap resume to restart."
                     } else {
                         "Paused — tap resume to continue"
@@ -1111,6 +1224,19 @@ class DownloadManager private constructor(context: Context) {
 
     private fun withoutLinks(message: String) = message.replace(Regex("""https?://\S+"""), "link")
 
+    private fun listenForPower() {
+        val plugged = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                scope.launch {
+                    delay(1_500L) // the battery reports a little later than the plug
+                    applyRules()
+                }
+            }
+        }
+        val filter = IntentFilter(Intent.ACTION_POWER_CONNECTED).apply { addAction(Intent.ACTION_POWER_DISCONNECTED) }
+        ContextCompat.registerReceiver(appContext, plugged, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
     private fun startService(action: String, id: String?) {
         val intent = Intent(appContext, DownloadService::class.java).apply {
             this.action = action
@@ -1122,7 +1248,8 @@ class DownloadManager private constructor(context: Context) {
 
     init {
         // Last, because it may start downloads right away.
-        network.onChange { startDue() }
+        network.onChange { applyRules() }
+        listenForPower()
     }
 
     companion object {
@@ -1134,6 +1261,8 @@ class DownloadManager private constructor(context: Context) {
 
         const val SITE_STREAM_LANES = 6
 
+        /** Always left free, for the phone itself. */
+        const val SPARE_BYTES = 150L * 1024 * 1024
         private const val RESTOCK_DELAY_MS = 3_000L
         private const val FRESH_MS = 6 * 3_600_000L
 

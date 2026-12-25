@@ -1,5 +1,8 @@
 package com.khalsatorrent.amazedlr.ui.screens
 
+import android.text.format.DateFormat
+import android.content.Context
+import android.app.TimePickerDialog
 import android.app.Activity
 import android.app.KeyguardManager
 import android.net.Uri
@@ -86,6 +89,8 @@ fun SettingsScreen(
     onHidden: (Boolean) -> Unit,
     onSaveBackup: (Uri) -> Unit,
     onRestoreBackup: (Uri) -> Unit,
+    /** What Boost is doing and how much it has used. */
+    boostText: String,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalAmazePalette.current
@@ -310,6 +315,53 @@ fun SettingsScreen(
                         onChange = { onSettingsChange(settings.copy(wifiOnly = it)) },
                         palette = palette
                     )
+                    Spacer(Modifier.height(12.dp))
+                    ToggleRow(
+                        title = "Only while charging",
+                        subtitle = "Downloads wait until the phone is plugged in, and stop when it is not.",
+                        checked = settings.onlyCharging,
+                        onChange = { onSettingsChange(settings.copy(onlyCharging = it)) },
+                        palette = palette
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    ToggleRow(
+                        title = "Download hours",
+                        subtitle = if (settings.onlyHours) "Downloads run from ${clock(settings.hoursFrom)} to ${clock(settings.hoursUntil)}." else "Downloads only run at the time of day you choose, such as at night.",
+                        checked = settings.onlyHours,
+                        onChange = { onSettingsChange(settings.copy(onlyHours = it)) },
+                        palette = palette
+                    )
+                    if (settings.onlyHours) {
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedActionButton("From ${clock(settings.hoursFrom)}", { pickMinute(context, settings.hoursFrom) { onSettingsChange(settings.copy(hoursFrom = it)) } }, height = 42.dp)
+                            OutlinedActionButton("Until ${clock(settings.hoursUntil)}", { pickMinute(context, settings.hoursUntil) { onSettingsChange(settings.copy(hoursUntil = it)) } }, height = 42.dp)
+                        }
+                    }
+                }
+            }
+
+            item(key = "boost") {
+                SettingsCard(kicker = "BOOST", tint = palette.accentMint) {
+                    ToggleRow(
+                        title = "Wi-Fi and mobile data together",
+                        subtitle = "Downloads get the speed of both. Mobile data only adds to Wi-Fi and stops at your limit, while roaming, on a VPN and with a saver on. It costs mobile data and battery.",
+                        checked = settings.boost,
+                        onChange = { onSettingsChange(settings.copy(boost = it)) },
+                        palette = palette
+                    )
+                    if (settings.boost) {
+                        Spacer(Modifier.height(12.dp))
+                        Text("Mobile data limit", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
+                        Spacer(Modifier.height(8.dp))
+                        PillRow(listOf(256, 512, 1024, 2048, 5120, 10240, 0), settings.boostLimitMb, {
+                            if (it == 0) "No limit" else if (it < 1024) "$it MB" else "${it / 1024} GB"
+                        }) { onSettingsChange(settings.copy(boostLimitMb = it)) }
+                        Spacer(Modifier.height(8.dp))
+                        PillRow(listOf(false, true), settings.boostMonthly, { if (it) "per month" else "per day" }) { onSettingsChange(settings.copy(boostMonthly = it)) }
+                        Spacer(Modifier.height(8.dp))
+                        Text(boostText, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    }
                 }
             }
 
@@ -724,7 +776,7 @@ private fun folderName(uri: String?): String {
 }
 
 @Composable
-private fun PillRow(values: List<Int>, selected: Int, label: (Int) -> String, onSelect: (Int) -> Unit) {
+private fun <T> PillRow(values: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -732,6 +784,11 @@ private fun PillRow(values: List<Int>, selected: Int, label: (Int) -> String, on
         values.forEach { value -> FilterPill(label(value), value == selected, { onSelect(value) }) }
     }
 }
+
+private fun clock(minute: Int) = "%02d:%02d".format(minute / 60, minute % 60)
+
+private fun pickMinute(context: Context, now: Int, onPicked: (Int) -> Unit) =
+    TimePickerDialog(context, { _, hour, minute -> onPicked(hour * 60 + minute) }, now / 60, now % 60, DateFormat.is24HourFormat(context)).show()
 
 @Composable
 private fun ToggleRow(

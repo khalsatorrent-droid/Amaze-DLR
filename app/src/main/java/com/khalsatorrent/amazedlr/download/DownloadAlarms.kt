@@ -30,6 +30,6 @@ object DownloadAlarms {
 class StartReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val manager = DownloadManager.get(context)
-        if (intent.action == null) manager.startDue() else manager.setAlarm()
+        if (intent.action == null) manager.applyRules() else manager.setAlarm()
     }
 }

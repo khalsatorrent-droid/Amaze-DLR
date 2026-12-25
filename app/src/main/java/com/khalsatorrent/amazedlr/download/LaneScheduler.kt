@@ -83,6 +83,18 @@ interface ProxySupply {
     fun retire(proxy: ProxyCandidate, reason: String, bytes: Long)
 }
 
+/** A second network of the phone, next to the one everything else uses. */
+interface MobileRoute {
+    /** Stands for the network, or null while it must not be used. May change at any time. */
+    fun route(): ProxyCandidate?
+
+    /** Records [bytes] of use. False when the user's limit is reached. */
+    fun spend(bytes: Int): Boolean
+
+    /** Lanes it may have at most. */
+    val maxLanes: Int
+}
+
 interface LaneListener {
     /** The lane now uses [proxy], or a direct connection when null. */
     fun onRoute(lane: Int, proxy: ProxyCandidate?) {}
@@ -121,7 +133,10 @@ interface LaneListener {
  * first step above shows what one more direct lane adds, and only proxies faster than
  * that are used.
  *
- * Trouble with proxies can never fail a download; only the direct connection can.
+ * With a [mobile] route, further lanes run over mobile data. For the server that is another
+ * address with limits of its own, so these lanes are counted and tuned on their own.
+ *
+ * Trouble with proxies or mobile data can never fail a download; only the direct connection can.
  */
 class LaneScheduler(
     private val board: WorkBoard,
@@ -136,6 +151,8 @@ class LaneScheduler(
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
     /** Lanes from [laneCount] on are always direct and only open while they add speed. */
     private val maxLanes: Int = laneCount,
+    /** Mobile data next to Wi-Fi. Its lanes come after all others. */
+    private val mobile: MobileRoute? = null,
     /** True while the user limits the speed. Then slowness says nothing about a connection. */
     private val limited: () -> Boolean = { false }
 ) {
@@ -143,14 +160,61 @@ class LaneScheduler(
     @Volatile
     private var decided = !directFallback && supply.wanted
 
-    /** What direct lanes brought, how many are at work, and how often the server turned one away. */
-    private val directBytes = AtomicLong()
-    private val directLanes = AtomicInteger()
-    private val directRefusals = AtomicInteger()
+    /** Lanes that share one address: what they brought, how many are at work, and what the server thinks of it. */
+    private inner class Group(val first: Int, val base: Int, val limit: Int) {
+        val bytes = AtomicLong()
+        val busy = AtomicInteger()
+        val refusals = AtomicInteger()
 
-    /** Lanes with this number and above close. */
+        /** Lanes with this number and above close. */
+        @Volatile
+        var open = first + base
+
+        /** Connections the server accepts at once, as far as known, and when to try one more. */
+        @Volatile
+        private var accepted = Int.MAX_VALUE
+        private var tryMoreAt = 0L
+        private var patience = 0
+
+        /** Takes one of the connections the server accepts. */
+        fun enter(): Boolean {
+            if (accepted != Int.MAX_VALUE) synchronized(this) {
+                val now = nowMs()
+                if (now >= tryMoreAt) {
+                    accepted++
+                    tryMoreAt = now + tuning.moreAfterMs
+                    if (accepted >= limit) accepted = Int.MAX_VALUE
+                }
+            }
+            while (true) {
+                val at = busy.get()
+                if (at >= accepted) return false
+                if (busy.compareAndSet(at, at + 1)) return true
+            }
+        }
+
+        fun leave() = busy.decrementAndGet()
+
+        /** The server turned a connection away while others were [running]. */
+        fun refused(running: Int, retryAfterMs: Long) = synchronized(this) {
+            refusals.incrementAndGet()
+            if (running < 1 && retryAfterMs <= 0L) return@synchronized
+            val now = nowMs()
+            // One wave of refusals counts once.
+            if (accepted == Int.MAX_VALUE || running < accepted) {
+                accepted = running.coerceAtLeast(1)
+                patience = (patience + 1).coerceAtMost(4)
+            }
+            tryMoreAt = now + maxOf(tuning.moreAfterMs * patience, retryAfterMs.coerceAtMost(tuning.longestRetryAfterMs))
+        }
+    }
+
+    private val direct = Group(0, laneCount, maxLanes - laneCount)
+    private val cellular = Group(maxLanes, MOBILE_LANES, ((mobile?.maxLanes ?: 0) - MOBILE_LANES).coerceAtLeast(0))
+
+    /** The server does not serve this download on the other network. */
     @Volatile
-    private var openLanes = laneCount
+    private var mobileRefused = false
 
     private val mayGoDirect: Boolean get() = directFallback || !supply.wanted
 
@@ -170,9 +234,15 @@ class LaneScheduler(
         val watching = launch { watchSilence() }
         val measuring = launch {
             while (!mayGoDirect) delay(tuning.pollMs)
-            tuneDirect()
+            tune(direct) { runLane(it) }
+        }
+        val overMobile = if (mobile == null) null else launch {
+            repeat(MOBILE_LANES) { launch { runMobileLane(cellular.first + it, mobile) } }
+            while (cellular.bytes.get() == 0L) delay(tuning.pollMs)
+            tune(cellular) { runMobileLane(it, mobile) }
         }
         List(laneCount) { lane -> launch { runLane(lane) } }.joinAll()
+        overMobile?.cancel()
         measuring.cancel()
         watching.cancel()
         fatal
@@ -183,20 +253,20 @@ class LaneScheduler(
         val each: Double get() = if (lanes < 0.5) 0.0 else mbps / lanes
     }
 
-    private suspend fun pace(millis: Long): Pace {
-        val bytes = directBytes.get()
-        val refusals = directRefusals.get()
+    private suspend fun pace(group: Group, millis: Long): Pace {
+        val bytes = group.bytes.get()
+        val refusals = group.refusals.get()
         var lanes = 0
         var samples = 0
         val until = nowMs() + millis
         val began = nowMs()
         while (nowMs() < until) {
             delay(tuning.idleMs)
-            lanes += directLanes.get()
+            lanes += group.busy.get()
             samples++
         }
         val took = (nowMs() - began).coerceAtLeast(1L)
-        return Pace(lanes.toDouble() / samples, (directBytes.get() - bytes) * 8.0 / 1000.0 / took, directRefusals.get() - refusals)
+        return Pace(lanes.toDouble() / samples, (group.bytes.get() - bytes) * 8.0 / 1000.0 / took, group.refusals.get() - refusals)
     }
 
     /**
@@ -206,46 +276,48 @@ class LaneScheduler(
      * What a direct lane brings is also what a proxy has to beat. Many servers are fast for
      * a few seconds and slow down then, so that is corrected later.
      */
-    private suspend fun CoroutineScope.tuneDirect() {
+    private suspend fun CoroutineScope.tune(group: Group, open: suspend CoroutineScope.(lane: Int) -> Unit) {
+        val isDirect = group === direct
+        val name = if (isDirect) "" else "mobile data: "
         val jobs = HashMap<Int, Job>()
         var extra = 0
-        var step = laneCount
+        var step = group.base
         var hold = tuning.holdMs
         var low = 0
         delay(tuning.warmUpMs)
-        var before = pace(tuning.paceMs)
+        var before = pace(group, tuning.paceMs)
         var waited = 0
         while (before.mbps <= 0.0) { // a server that takes its time to answer
-            if (++waited == 2) decide(gateMbps, before, before, 0.0)
-            before = pace(tuning.paceMs)
+            if (++waited == 2 && isDirect) decide(gateMbps, before, before, 0.0)
+            before = pace(group, tuning.paceMs)
         }
         while (true) {
-            val more = min(step, maxLanes - laneCount - extra)
-            if (more > 0 && mayGoDirect && !limited() && before.refusals == 0 && before.each > 0.0 && worthwhile(before)) {
-                openLanes = laneCount + extra + more
-                for (lane in laneCount until openLanes) {
-                    if (jobs[lane]?.isActive != true) jobs[lane] = launch { runLane(lane) }
+            val more = min(step, group.limit - extra)
+            if (more > 0 && (mayGoDirect || !isDirect) && !limited() && before.refusals == 0 && before.each > 0.0 && worthwhile(before)) {
+                group.open = group.first + group.base + extra + more
+                for (lane in group.first + group.base until group.open) {
+                    if (jobs[lane]?.isActive != true) jobs[lane] = launch { open(lane) }
                 }
                 delay(tuning.warmUpMs)
-                var after = pace(tuning.paceMs)
+                var after = pace(group, tuning.paceMs)
                 var brings = brings(before, after)
                 if (after.refusals == 0 && brings < before.each * tuning.worthOpening) {
                     // New connections may need longer to get going.
-                    after = pace(tuning.paceMs)
+                    after = pace(group, tuning.paceMs)
                     brings = brings(before, after)
                 }
-                decide(if (after.refusals > 0) gateMbps else worth(before), before, after, brings)
+                if (isDirect) decide(if (after.refusals > 0) gateMbps else worth(before), before, after, brings)
                 if (after.refusals == 0 && brings >= before.each * tuning.worthOpening) {
                     extra += more
-                    step = laneCount * 2
+                    step = group.base * 2
                     hold = tuning.holdMs
-                    listener.onExtraLanes(extra, "each adds speed: ${mbps(after)}")
+                    listener.onExtraLanes(extra, name + "each adds speed: ${mbps(after)}")
                     before = after
                     continue
                 }
-                openLanes = laneCount + extra
-                listener.onExtraLanes(extra, if (after.refusals > 0) "the server refuses more" else "more do not help: ${mbps(before)}, then ${mbps(after)}")
-            } else {
+                group.open = group.first + group.base + extra
+                listener.onExtraLanes(extra, name + if (after.refusals > 0) "the server refuses more" else "more do not help: ${mbps(before)}, then ${mbps(after)}")
+            } else if (isDirect) {
                 decide(worth(before), before, before, 0.0)
             }
             // Watch what is there until the next attempt.
@@ -253,8 +325,8 @@ class LaneScheduler(
             hold = (hold * 2).coerceAtMost(tuning.longestHoldMs)
             step = tuning.nextStep
             while (nowMs() < next) {
-                before = pace(tuning.watchMs)
-                if (before.lanes < 1.0) continue
+                before = pace(group, tuning.watchMs)
+                if (before.lanes < 1.0 || !isDirect) continue
                 low = if (before.each < supply.minSpeedMbps * 0.7 && supply.minSpeedMbps > gateMbps) low + 1 else 0
                 if (low >= 2) {
                     low = 0
@@ -300,10 +372,12 @@ class LaneScheduler(
             delay(tuning.idleMs * 3)
             val now = nowMs()
             for ((lane, transfer) in transfers) {
-                if (lane >= openLanes && board.divisible || now - transfer.movedAt > transfer.patienceMs(now)) transfer.piece.abort?.invoke()
+                if (closing(lane) && board.divisible || now - transfer.movedAt > transfer.patienceMs(now)) transfer.piece.abort?.invoke()
             }
         }
     }
+
+    private fun closing(lane: Int) = if (lane < cellular.first) lane >= direct.open else lane >= cellular.open || mobileRefused || mobile?.route() == null
 
     private val running: Boolean get() = !board.isDone && fatal == null && !shouldStop()
 
@@ -318,7 +392,7 @@ class LaneScheduler(
         var silences = 0
         val gauge = Gauge()
 
-        while (running && lane < openLanes) {
+        while (running && !closing(lane)) {
             if (lane in 1 until laneCount && proxy == null) {
                 val version = supply.changes.value
                 proxy = claimed ?: if (decided) supply.take() else null
@@ -344,20 +418,25 @@ class LaneScheduler(
                 announced = true
             }
 
+            // The server accepts only so many connections: wait for one to end instead of asking again and again.
+            if (proxy == null && !direct.enter()) {
+                delay(tuning.idleMs)
+                continue
+            }
             val piece = board.next(lane, nowMs()) ?: board.help(lane, nowMs(), bytesPerMs)
             if (piece == null) {
+                if (proxy == null) direct.leave()
                 delay(tuning.idleMs)
                 continue
             }
             val transfer = Transfer(lane, piece, proxy, gauge, silences)
             val began = nowMs()
-            if (proxy == null) directLanes.incrementAndGet()
             transfers[lane] = transfer
             val problem = try {
                 transfer(proxy, transfer)
             } finally {
                 transfers.remove(lane)
-                if (proxy == null) directLanes.decrementAndGet()
+                if (proxy == null) direct.leave()
             }
             if (problem != null) gauge.pause()
             val millis = (nowMs() - began).coerceAtLeast(1L)
@@ -375,7 +454,7 @@ class LaneScheduler(
                 announced = false
                 continue
             }
-            if (problem == null || !running || lane >= openLanes || transfer.piece.superseded) continue
+            if (problem == null || !running || closing(lane) || transfer.piece.superseded) continue
 
             listener.onProblem(lane, proxy, problem.reason, transfer.bytes, millis)
             if (proxy != null) {
@@ -388,7 +467,7 @@ class LaneScheduler(
                     announced = false
                 }
             } else {
-                if (problem.tired) silences++ else if (problem.final) directRefusals.incrementAndGet()
+                if (problem.tired) silences++ else if (problem.final) direct.refused(receiving(direct), problem.retryAfterMs)
                 countDirectFailure(problem)
                 if (lane >= laneCount && !problem.tired) break // the server does not want this many
                 // Some servers allow only a few connections: ask again less and less often.
@@ -400,8 +479,65 @@ class LaneScheduler(
         if (lane >= laneCount) listener.onClosed(lane)
     }
 
+    /** Lanes over [group]'s address that are getting something right now. */
+    private fun receiving(group: Group): Int {
+        val now = nowMs()
+        return transfers.count { (lane, transfer) -> (lane >= cellular.first) == (group === cellular) && transfer.usesOwnAddress && transfer.bytes > 0L && now - transfer.movedAt < 1_000L }
+    }
+
+    /** A lane over mobile data. It only ever helps: whatever goes wrong here, the others go on. */
+    private suspend fun CoroutineScope.runMobileLane(lane: Int, mobile: MobileRoute) {
+        var shown = false
+        var failures = 0
+        var bytesPerMs = tuning.assumedDirectSpeed / 4
+        while (running && !mobileRefused && lane < cellular.open) {
+            val route = mobile.route()
+            if (route == null) {
+                if (shown) listener.onClosed(lane)
+                shown = false
+                delay(tuning.pollMs)
+                continue
+            }
+            if (!shown) listener.onRoute(lane, route)
+            shown = true
+            if (!cellular.enter()) {
+                delay(tuning.idleMs)
+                continue
+            }
+            val piece = board.next(lane, nowMs()) ?: board.help(lane, nowMs(), bytesPerMs)
+            if (piece == null) {
+                cellular.leave()
+                delay(tuning.idleMs)
+                continue
+            }
+            val transfer = Transfer(lane, piece, route, Gauge(), silences = 0, mobile = mobile)
+            val began = nowMs()
+            transfers[lane] = transfer
+            val problem = try {
+                transfer(route, transfer)
+            } finally {
+                transfers.remove(lane)
+                cellular.leave()
+            }
+            val millis = (nowMs() - began).coerceAtLeast(1L)
+            if (transfer.bytes >= PartBoard.MIN_SPLIT) bytesPerMs = transfer.bytes.toDouble() / millis
+            if (transfer.bytes > 0L) failures = 0
+            board.giveBack(transfer.piece, refused = problem?.final == true)
+            if (problem == null || !running || closing(lane) || transfer.piece.superseded) continue
+            listener.onProblem(lane, route, problem.reason, transfer.bytes, millis)
+            when {
+                // The link belongs to the address it was made for.
+                problem.code in BOUND_TO_ADDRESS && cellular.bytes.get() == 0L -> mobileRefused = true
+                problem.final -> cellular.refused(receiving(cellular), problem.retryAfterMs)
+            }
+            failures++
+            delay(tuning.directBackoffMs shl failures.coerceAtMost(6))
+        }
+        if (shown) listener.onClosed(lane)
+    }
+
     /** [tired]: it worked before and went slow or silent. */
-    private class Problem(val reason: String, val final: Boolean, val tired: Boolean = false)
+    private class Problem(val reason: String, val final: Boolean, val tired: Boolean = false, val code: Int = 0, val retryAfterMs: Long = 0L)
 
     /** Runs one transfer. Returns null when the piece ended normally. */
     private suspend fun CoroutineScope.transfer(proxy: ProxyCandidate?, transfer: Transfer): Problem? {
@@ -413,7 +549,7 @@ class LaneScheduler(
                 fatal = e.message
                 null
             } catch (e: HttpStatusException) {
-                Problem(Failures.describe(e), final = true)
+                Problem(Failures.describe(e), final = true, code = e.code, retryAfterMs = e.retryAfterMs)
             } catch (e: IOException) {
                 Problem(Failures.describe(e), final = false)
             }
@@ -474,8 +610,12 @@ class LaneScheduler(
         private val proxy: ProxyCandidate?,
         private val gauge: Gauge,
         /** Connections before this one that never said anything. */
-        private val silences: Int
+        private val silences: Int,
+        /** Set when this runs over mobile data; [proxy] then only stands for it. */
+        private val mobile: MobileRoute? = null
     ) : PartSink {
+        val usesOwnAddress get() = proxy == null || mobile != null
+
         /** What this transfer works on; it goes on with the next part when that is still free. */
         @Volatile
         override var piece: Piece = first
@@ -507,12 +647,12 @@ class LaneScheduler(
         override fun room(): Long {
             if (shouldStop() || tooSlow && !board.nearlyDone(piece)) return 0L
             // Work that cannot be left half-way is finished first; the lane changes after it.
-            if (board.divisible && (fading || swap || claimed != null || lane >= openLanes)) return 0L
+            if (board.divisible && (fading || swap || claimed != null || closing(lane))) return 0L
             if (board.divisible && lane in 1 until laneCount && proxy == null && decided && bytes >= PartBoard.MIN_SPLIT && supply.available) {
                 claimed = supply.take()
                 if (claimed != null) return 0L
             }
-            if (proxy != null && !supply.wanted && board.divisible) {
+            if (proxy != null && mobile == null && !supply.wanted && board.divisible) {
                 swap = true
                 return 0L
             }
@@ -533,8 +673,13 @@ class LaneScheduler(
             lastByteAt = now
             if (counted > 0) listener.onBytes(lane, counted)
             movedAt = now
+            if (mobile != null) {
+                cellular.bytes.addAndGet(counted.toLong())
+                mobile.spend(count)
+                return
+            }
             if (proxy == null) {
-                directBytes.addAndGet(counted.toLong())
+                direct.bytes.addAndGet(counted.toLong())
                 return
             }
             val mbps = gauge.add(count, now, tuning.speedWindowMs) ?: return
@@ -549,13 +694,15 @@ class LaneScheduler(
         fun patienceMs(now: Long): Long = when {
             // Only when others receive something: without a network, waiting is all one can do.
             now - lastByteAt > 1_000L || limited() -> Long.MAX_VALUE
-            proxy != null -> if (bytes > 0L) tuning.proxySilenceMs else tuning.proxyAnswerMs
+            proxy != null && mobile == null -> if (bytes > 0L) tuning.proxySilenceMs else tuning.proxyAnswerMs
             else -> tuning.directSilenceMs shl silences.coerceAtMost(2)
         }
     }
 
     private companion object {
         const val MIN_FAILURES = 5
+        const val MOBILE_LANES = 2
+        val BOUND_TO_ADDRESS = setOf(401, 403, 404, 410)
     }
 }
 
@@ -577,6 +724,10 @@ data class LaneTuning(
     /** Pause after an attempt that did not help; doubles each time. */
     val holdMs: Long = 15_000L,
     val longestHoldMs: Long = 60_000L,
+
+    /** After a refusal: pause before the server is asked for one more connection again. */
+    val moreAfterMs: Long = 10_000L,
+    val longestRetryAfterMs: Long = 120_000L,
 
     /** Silence after which a connection is given up. */
     val proxySilenceMs: Long = 3_000L,

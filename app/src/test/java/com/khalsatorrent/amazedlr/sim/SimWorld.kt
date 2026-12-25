@@ -43,6 +43,10 @@ data class Scenario(
     val directTotalAfterBurst: Double = 100.0,
     /** Connections the server accepts from one address at the same time; more are answered with 503. */
     val directMax: Int = 1_000,
+    /** How long the server still counts a connection after it has ended. */
+    val lingerMs: Long = 0L,
+    /** Mobile data next to Wi-Fi: its bandwidth, 0 for none. The server's limits hold for its address, too. */
+    val mobileMbps: Double = 0.0,
     /** The link only works from the address that asked for it. */
     val addressBound: Boolean = false,
     /** Busy proxies take their time to open a connection: typical extra wait in milliseconds. */
@@ -100,6 +104,8 @@ class SimWorld(private val scenario: Scenario, seed: Long, private val clock: Vi
     private val lists = ArrayList<List<ProxyCandidate>>()
     private var address = 0
 
+    var refusedDirect = 0
+        private set
     var checks = 0
         private set
     var bytes = 0.0
@@ -257,19 +263,23 @@ class SimWorld(private val scenario: Scenario, seed: Long, private val clock: Vi
     private fun firstByte(host: Host) = (host.toProxy + host.toOrigin + host.queue).toLong()
 
     /** One running transfer: its own speed limit, or null for a direct one. */
-    private class Pipe(var limit: Double?)
+    private class Pipe(var limit: Double?, val mobile: Boolean = false)
 
     private val flows = LinkedHashSet<Pipe>()
     private var directSince = -1L
 
-    /** Max-min fair share of the phone's link for [flow]. */
+    /** When the server stops counting connections that have ended: Wi-Fi and mobile address. */
+    private val lingering = arrayOf(ArrayList<Long>(), ArrayList<Long>())
+
+    /** Max-min fair share of the network that [flow] uses. */
     private fun share(flow: Pipe): Double {
+        val flows = flows.filter { it.mobile == flow.mobile }
         val directs = flows.count { it.limit == null }
         val throttled = directSince >= 0 && clock.now - directSince > scenario.burstSeconds * 1000
         val total = if (throttled) scenario.directTotalAfterBurst else scenario.directTotal
         val direct = min(scenario.directPerConnection, total / directs.coerceAtLeast(1))
         val limits = flows.map { it.limit ?: direct }.sorted()
-        var capacity = scenario.linkMbps
+        var capacity = if (flow.mobile) scenario.mobileMbps else scenario.linkMbps
         var level = 0.0
         for ((index, limit) in limits.withIndex()) {
             val fair = capacity / (limits.size - index)
@@ -298,8 +308,8 @@ class SimWorld(private val scenario: Scenario, seed: Long, private val clock: Vi
     }
 
     /** Moves up to [count] bytes through [host] (null = direct). [moved] returns false to stop. */
-    private suspend fun transfer(host: Host?, count: Long, moved: (Int) -> Boolean = { true }): Long {
-        val flow = Pipe(host?.let(::rateNow))
+    private suspend fun transfer(host: Host?, count: Long, mobile: Boolean = false, moved: (Int) -> Boolean = { true }): Long {
+        val flow = Pipe(host?.let(::rateNow), mobile)
         flows.add(flow)
         if (host == null && directSince < 0) directSince = clock.now
         try {
@@ -331,10 +341,19 @@ class SimWorld(private val scenario: Scenario, seed: Long, private val clock: Vi
      * [readTimeout] is how long the app waits for a silent connection.
      */
     suspend fun download(proxy: ProxyCandidate?, count: Long, connectTimeout: Long, readTimeout: Long, moved: (Int) -> Boolean) {
-        if (proxy == null) {
-            delay(250L)
-            if (flows.count { it.limit == null } >= scenario.directMax) throw HttpStatusException(503)
-            transfer(null, count, moved)
+        val mobile = proxy?.protocol == "mobile"
+        if (proxy == null || mobile) {
+            delay(if (mobile) 400L else 250L)
+            val old = lingering[if (mobile) 1 else 0].apply { removeAll { it <= clock.now } }
+            if (flows.count { it.limit == null && it.mobile == mobile } + old.size >= scenario.directMax) {
+                refusedDirect++
+                throw HttpStatusException(503)
+            }
+            try {
+                transfer(null, count, mobile, moved)
+            } finally {
+                if (scenario.lingerMs > 0) old.add(clock.now + scenario.lingerMs)
+            }
             return
         }
         val host = hostOf(proxy)
@@ -367,7 +386,7 @@ class SimWorld(private val scenario: Scenario, seed: Long, private val clock: Vi
         var left = if (host.cutAfter == Double.MAX_VALUE) Long.MAX_VALUE else (host.cutAfter * (0.5 + random.nextDouble())).toLong()
         var broken = false
         var received = 0L
-        transfer(host, count) { n ->
+        transfer(host, count, false) { n ->
             received += n
             left -= n
             broken = (left <= 0 && received < count) || dead()

@@ -5,6 +5,7 @@ import com.khalsatorrent.amazedlr.core.RequestHeaders
 import com.khalsatorrent.amazedlr.core.SpeedLimiter
 import com.khalsatorrent.amazedlr.core.TransferGuard
 import com.khalsatorrent.amazedlr.network.HttpStatusException
+import com.khalsatorrent.amazedlr.network.MobileData
 import com.khalsatorrent.amazedlr.network.NetworkClients
 import com.khalsatorrent.amazedlr.network.withHeaders
 import okhttp3.Request
@@ -150,7 +151,7 @@ class StreamFetcher(
         url: String, range: String? = null, proxy: ProxyCandidate? = null, guard: TransferGuard = this.guard, read: (okhttp3.Response) -> T
     ): T {
         val own = headersFor(url)
-        if (proxy != null && !RequestHeaders.canUseProxies(url, own)) throw IOException("Logins never go through a proxy without encryption")
+        if (proxy != null && proxy.protocol != MobileData.PROTOCOL && !RequestHeaders.canUseProxies(url, own)) throw IOException("Logins never go through a proxy without encryption")
         val builder = Request.Builder().url(url).withHeaders(url, own)
         if (range != null) builder.header("Range", range)
         val client = if (proxy == null) NetworkClients.directDownloadClient() else NetworkClients.proxyDownloadClient(proxy)
@@ -159,7 +160,7 @@ class StreamFetcher(
         guard.attach(stop)
         try {
             return call.execute().use { response ->
-                if (response.code != 200 && response.code != 206) throw HttpStatusException(response.code)
+                if (response.code != 200 && response.code != 206) throw HttpStatusException(response.code, HttpStatusException.retryAfter(response.header("Retry-After")))
                 read(response)
             }
         } catch (e: IllegalArgumentException) {

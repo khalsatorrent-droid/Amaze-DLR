@@ -5,6 +5,7 @@ import android.content.Context
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
+import android.os.StatFs
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
@@ -91,6 +92,14 @@ class StorageManager(
 ) {
     private val appContext = context.applicationContext
     private val resolver = appContext.contentResolver
+
+    /** Free bytes where [item] is saved, or null when that cannot be told, such as on an SD card. */
+    fun freeBytes(item: DownloadItem): Long? {
+        val chosen = item.storageUri?.takeIf(::isDocument) ?: chosenFolder()
+        if (chosen != null && "primary%3A" !in chosen && "primary:" !in chosen) return null
+        @Suppress("DEPRECATION") // only asked for its free space
+        return runCatching { StatFs(Environment.getExternalStorageDirectory().path).availableBytes }.getOrNull()
+    }
 
     /** Opens the file of [item], or creates it. [inside] is a folder below the usual one, ending with a slash. */
     fun open(item: DownloadItem, totalBytes: Long, inside: String? = null): StorageHandle {

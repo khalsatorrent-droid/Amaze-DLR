@@ -39,6 +39,9 @@ class SettingsStore(context: Context) {
             scanLimit = scanLimit,
             themeMode = theme,
             maxActive = settings.maxActive.coerceIn(1, 10),
+            boostLimitMb = settings.boostLimitMb.coerceIn(0, 1_000_000),
+            hoursFrom = settings.hoursFrom.coerceIn(0, 1439),
+            hoursUntil = settings.hoursUntil.coerceIn(0, 1439),
             speedLimitKb = settings.speedLimitKb.coerceIn(0, 1_000_000)
         )
     }

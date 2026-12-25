@@ -43,6 +43,8 @@ class StreamEngine(
     /** Creates the finder that supplies proxies which can load the target. */
     private val finderFor: (target: ProbeTarget, allowed: Boolean, prober: ProxyProber) -> ProxyFinder,
     private val maxLanes: Int = 0,
+    /** Mobile data next to Wi-Fi, when this stream may use it. */
+    private val mobile: MobileRoute? = null,
     private val onProgress: (StreamProgress) -> Unit
 ) {
     private val tag = "dl ${item.id.take(4)}"
@@ -87,7 +89,7 @@ class StreamEngine(
         val parts = store.segments
         if (done.size == parts.size) return@coroutineScope null
         val board = SegmentBoard(parts.size, done, if (done.isEmpty()) PART_BYTES else store.savedBytes / done.size)
-        val lanes = LaneMeter(item, tag, maxLanes)
+        val lanes = LaneMeter(item, tag, maxLanes, mobile?.maxLanes ?: 0)
         val transport = SegmentTransport(fetcher, board, store, control, onPart = lanes::chunkDone)
         val sample = parts[parts.indices.first { it !in done }].url
         val prober = SampleProber(OkHttpProxyProber(item.headers, wholeFiles = true), board, transport, lanes::onSample)
@@ -115,6 +117,7 @@ class StreamEngine(
             shouldStop = { control.shouldStop },
             listener = lanes,
             maxLanes = lanes.count,
+            mobile = mobile,
             limited = { SpeedLimiter.bytesPerSecond > 0L }
         )
         val startedAt = System.nanoTime()
