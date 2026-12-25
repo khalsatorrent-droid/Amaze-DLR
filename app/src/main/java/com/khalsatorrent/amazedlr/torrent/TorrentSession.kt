@@ -9,6 +9,7 @@ import org.libtorrent4j.SettingsPack
 
 /** The connection to other people's torrents. It only runs while something needs it. */
 internal object TorrentSession {
+    @Volatile
     private var manager: SessionManager? = null
     private var users = 0
 
@@ -18,6 +19,7 @@ internal object TorrentSession {
         val running = manager ?: try {
             SessionManager().also { session ->
                 session.start(SessionParams(SettingsPack().connectionsLimit(120).uploadRateLimit(UPLOAD_LIMIT)))
+                calmListener(session)
                 AppLog.log { "torrent session started" }
             }
         } catch (e: LinkageError) {
@@ -26,6 +28,21 @@ internal object TorrentSession {
         manager = running
         users++
         return running
+    }
+
+    /**
+     * While a session stops, the library's listening thread can still reach for it and fails.
+     * The thread is about to end anyway, so that must not take the whole app down.
+     */
+    private fun calmListener(session: SessionManager) {
+        for (thread in Thread.getAllStackTraces().keys) {
+            // One that has a handler of its own belongs to an earlier session.
+            if (thread.name != "SessionManager-alertsLoop" || thread.uncaughtExceptionHandler !== thread.threadGroup) continue
+            thread.setUncaughtExceptionHandler { failed, problem ->
+                AppLog.log { "torrent listener ended: ${problem.javaClass.simpleName}" }
+                if (manager === session) Thread.getDefaultUncaughtExceptionHandler()?.uncaughtException(failed, problem)
+            }
+        }
     }
 
     @Synchronized

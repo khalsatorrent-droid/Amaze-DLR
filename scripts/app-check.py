@@ -600,7 +600,7 @@ def main():
     shot("downloads")
     tap("^Settings$")
     see("Settings")
-    for extra in EXTRA:
+    for extra in EXTRA[os.environ.get("PART", "1")]:
         extra()
     crashed()
     stored = adb("shell", "ls", "-l", "/sdcard/Download/AmazeDLR/")
@@ -611,7 +611,8 @@ def main():
     sys.exit(1 if failures else 0)
 
 
-EXTRA = [lanes, streams, files, private_things, youtube, other_sites]
+# Two halves, which run side by side on two emulators.
+EXTRA = {"1": [lanes, streams, files], "2": [private_things, youtube, other_sites]}
 
 if __name__ == "__main__":
     main()

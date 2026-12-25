@@ -232,16 +232,17 @@ class StorageManager(
     fun exists(item: DownloadItem): Boolean = runCatching { read(item)?.use { true } }.getOrNull() ?: false
 
     /** Where the parts of a stream are collected. */
-    fun streamFolder(item: DownloadItem): File = File(streams(), item.id)
+    fun streamFolder(item: DownloadItem): File = streamFolders().map { File(it, item.id) }.let { (now, before) -> if (before.isDirectory) before else now }
 
-    private fun streams() = File(appContext.externalCacheDir ?: appContext.cacheDir, "streams")
+    /** Many small files are much quicker inside the app than on the shared storage, where versions before 1.8 kept them. */
+    private fun streamFolders() = listOf(File(appContext.cacheDir, "streams"), File(appContext.externalCacheDir ?: appContext.cacheDir, "streams"))
 
     /**
      * Deletes parts of downloads that are no longer listed. That happens when Android ends
      * the app in the moment a download is deleted.
      */
     fun removeLeftovers(listed: (id: String) -> Boolean) {
-        for (folder in listOf(streams(), torrents())) {
+        for (folder in streamFolders() + torrents()) {
             folder.listFiles()?.filter { it.isDirectory && !listed(it.name) }?.forEach { runCatching { it.deleteRecursively() } }
         }
     }

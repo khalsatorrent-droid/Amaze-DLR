@@ -12,6 +12,7 @@ Write what is new under "Unreleased". The Release workflow turns it into the not
 - The lanes show in the card and in the log, and "Continue without proxies" works for streams too.
 - Every complete part survives an interruption, also those that arrived out of order.
 - Saving a finished video needs about twice its size in free space instead of three times.
+- **Fixed:** the app could close by itself in the moment a torrent finished.
 - Parts of deleted downloads that were left behind because Android closed the app are removed at the next start.
 
 ## 1.7.0
