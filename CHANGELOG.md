@@ -4,6 +4,8 @@ Write what is new under "Unreleased". The Release workflow turns it into the not
 
 ## Unreleased
 
+## 1.4.0
+
 **New: a browser.** Open a site in the Browser tab and tap a download there; Amaze DLR takes it over with all its lanes.
 
 - **Logins work.** A file that needs a login downloads with the login of the browser. Your login only goes to the site it belongs to, and never through a free proxy without encryption.
