@@ -4,6 +4,26 @@ Write what is new under "Unreleased". The Release workflow turns it into the not
 
 ## Unreleased
 
+**Boost: Wi-Fi and mobile data together.** Downloads of files get the speed of both. It is off at first; switch it on under Settings → Boost.
+
+- **You set the limit,** per day or per month (1 GB per day at first). The app stops using mobile data before it is reached and shows how much is used.
+- Mobile data only adds to Wi-Fi. It is never used while roaming, on a VPN, with Data Saver or battery saver on, or when the phone is hot, and it is let go 30 seconds after the last download.
+- Lanes over mobile data have their own label. In the simulator, 200 MB from a server that gives 3.5 Mbps per connection take 17 seconds instead of 22 with 40 Mbps of mobile data next to 100 Mbps of Wi-Fi, and 26 instead of 58 with 30 Mbps of Wi-Fi.
+- The idea and its rules come from [Maglev](https://github.com/Kaos599/Maglev), an open-source download manager.
+
+**When to download.**
+
+- **Only while charging:** downloads wait for the cable and go on by themselves.
+- **Download hours,** for example from 11 pm to 6 am.
+- **Start now** makes an exception for one download.
+
+**Fewer failures.**
+
+- **Servers that limit connections:** the app remembers how many a server accepted, stays at that number, and waits as long as the server asks, instead of trying again and again.
+- **Not enough space** is noticed before a download starts, with the amount that is missing.
+- **Changed files:** before a paused download goes on, the app checks that the link still leads to the same file, so that a file is never put together from two different ones.
+- A link that has run out and now leads to a web page says so, and how to go on.
+
 ## 1.8.0
 
 **Video streams use all lanes.** HLS (.m3u8) and DASH streams used to load six parts at a time, in order, so one slow part held up the rest.
