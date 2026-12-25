@@ -114,6 +114,12 @@ If you need guaranteed proxy throughput, free public proxies are the wrong tool 
 - **Direct origin lane** plus Proxifly/IPLocate-backed proxy lanes and clearly labelled direct fallback lanes.
 - **Speed gate** configurable from 500 Kbps (0.5 Mbps) to 10.0 Mbps in 0.5 Mbps steps (default **1.0 Mbps**). The 500 Kbps floor is an explicit opt-in, and settings saved by v1.0.0 migrate their old 2.0 Mbps default to 1.0 Mbps.
 - **In-place writes** into the final file; no temporary copies or merge step.
+- **Queue**: 1–10 downloads at a time, the rest wait in line. **Start later** at a chosen time, also after a restart of the phone.
+- **Automatic new attempts** after errors (four, over about 15 minutes) and when the network or Wi-Fi is back. A refusal such as "not found" is final.
+- **Speed limit** for all downloads together.
+- **Many links at once**, one per line, with number ranges such as `photo[01-20].jpg`.
+- **New link for an expired one**: the download continues when the file is the same size.
+- **Rename, checksums (MD5, SHA-1, SHA-256), delete, and sorting into folders** by kind of file.
 - **Pause / resume / retry / cancel**, including single-stream resume when the server supports ranges and a clean restart when it does not.
 - **Process-restart recovery**: active items load as paused and resume from persisted chunks.
 - **Foreground service** with `dataSync` type and a partial wake lock, so downloads keep running with the app in the background.
@@ -122,9 +128,15 @@ If you need guaranteed proxy throughput, free public proxies are the wrong tool 
 - **Open and share** completed files through the system chooser (FileProvider on Android 8–9).
 - **Share/open with Amaze DLR** from browsers and other apps (`ACTION_SEND` text links, `ACTION_VIEW` http/https links).
 
+### Videos
+- **Streams**: HLS (also AES-128 encrypted) and DASH are saved in the chosen quality. Six parts load at once; an interrupted stream continues where it stopped.
+- **Separate picture and sound** are joined into one MP4 or WebM file by Android, without encoding anything again, so nothing is lost and it takes seconds.
+- **YouTube** videos and shorts, up to the best quality the phone can join, or only the sound. Read with the [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor).
+- Live broadcasts and copy-protected (DRM) videos cannot be saved.
+
 ### Browser
 - **Takes over downloads** from any page, with the browser's login, browser type and referring page, and asks for name and size first.
-- **Finds media**: videos and music that a page loads are listed behind one button.
+- **Finds media**: a small script watches what the page and the players embedded in it load, so videos are found even when their address says nothing. Each is listed with quality, length and size.
 - **Blocks ads and pop-ups** with a built-in list and the [StevenBlack hosts list](https://github.com/StevenBlack/hosts), refreshed weekly. Both can be switched off.
 - **Tabs, private tabs, bookmarks, history**, search engines, find in page, desktop version, save as PDF, full screen video.
 - **Private tabs** have their own cookies and storage, which are deleted with the last private tab. This needs a current Android System WebView.
@@ -245,7 +257,9 @@ Amaze-DLR/
 │     │  │  │                PartBoard.kt  ProxyFinder.kt  HttpPartTransport.kt  LanePlanner.kt
 │     │  │  │                DownloadControl.kt  DownloadService.kt  DownloadNotifier.kt
 │     │  │  ├─ browser/     Browser.kt  BrowserTab.kt  BrowserStore.kt
-│     │  │  │                HostBlocker.kt  MediaFinder.kt  WebAddress.kt
+│     │  │  │                HostBlocker.kt  MediaFinder.kt  PageWatcher.kt  WebAddress.kt
+│     │  │  ├─ stream/      StreamFetcher.kt  HlsPlaylist.kt  DashManifest.kt  MediaJoiner.kt …
+│     │  │  ├─ sites/       Site.kt  YouTube.kt
 │     │  │  ├─ platform/    DownloadIntents.kt
 │     │  │  ├─ update/      AppUpdate.kt  Updater.kt
 │     │  │  └─ ui/          AmazeApp.kt  AmazeViewModel.kt  NewDownloadSheet.kt
@@ -331,6 +345,7 @@ The repository does not contain a signing key. A local `./gradlew :app:assembleR
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC` | Keep active downloads running in a visible foreground notification |
 | `POST_NOTIFICATIONS` | Completion, failure and progress notifications on Android 13+ |
 | `REQUEST_INSTALL_PACKAGES` | Start the installation of an update of this app after you tap Update |
+| `SCHEDULE_EXACT_ALARM`, `RECEIVE_BOOT_COMPLETED` | Start scheduled downloads on time, also after a restart of the phone |
 | `WAKE_LOCK` | Keep the CPU alive briefly (up to 6 hours) while downloads run in the background |
 
 - **No accounts, analytics, ads or tracking.** The browser keeps bookmarks, history and cookies on the phone only.
@@ -349,14 +364,16 @@ Settings → **Log** keeps a record of every search and lane: which proxies pass
 
 ## Known limits
 
-- **No streams yet.** Video streams (HLS, DASH) are found by the browser but cannot be saved. No YouTube or social media extractors, no BitTorrent, no DRM.
+- **No BitTorrent, no live streams, no DRM.**
+- **YouTube can stop working** when YouTube changes something, until an update of the app. Videos for logged-in users only cannot be saved.
 - **No `blob:` downloads.** Files that a page creates itself in the browser cannot be saved.
 - **No proxy authentication.** The Proxifly and IPLocate free feeds are unauthenticated; authenticated proxies are not supported.
 - **Free-proxy throughput is not guaranteed.** The default 1.0 Mbps gate may legitimately yield zero qualifying proxies; the 500 Kbps floor is available as an explicit opt-in, and direct fallback is the transparent alternative.
 - **Android 8–9 files are app-specific** and removed when the app is uninstalled. Android 10+ public Downloads copies survive uninstall.
 - **Single-stream files without range support cannot resume mid-file**; pausing keeps the partial file, but resuming restarts from byte 0 (the UI says so).
 - **Proxy quality is point-in-time.** A proxy that passes at scan time can die seconds later; its lane then gets a new one.
-- **No predictive "resume after reboot" worker.** The foreground service runs while downloads are active; after process death, items appear paused and resume from persisted chunks on tap or **Resume all**.
+- **After a restart of the phone** scheduled downloads start on their own; those that were running appear paused and continue on tap or **Resume all**.
+- **Six hours a day.** Android 15 and newer stop background downloads after six hours a day. They continue when you open the app and resume them.
 
 ---
 
