@@ -23,7 +23,8 @@ class SitesTest {
     fun knowsYouTubeLinks() {
         for (url in listOf(
             "https://www.youtube.com/watch?v=jNQXAC9IVRw", "https://youtu.be/jNQXAC9IVRw?si=x", "https://m.youtube.com/watch?app=desktop&v=jNQXAC9IVRw",
-            "https://youtube.com/shorts/jNQXAC9IVRw", "https://music.youtube.com/watch?v=jNQXAC9IVRw"
+            "https://youtube.com/shorts/jNQXAC9IVRw", "https://music.youtube.com/watch?v=jNQXAC9IVRw",
+            "https://www.youtube.com/playlist?list=PLabcdefghijk"
         )) assertTrue(url, YouTube.handles(url))
         for (url in listOf("https://www.youtube.com/", "https://www.youtube.com/feed/history", "https://notyoutube.com/watch?v=1", "https://a.example/?u=youtu.be/abcdef")) {
             assertFalse(url, YouTube.handles(url))
