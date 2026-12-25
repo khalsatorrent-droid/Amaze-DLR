@@ -129,7 +129,8 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
         checksums = { id -> withContext(Dispatchers.IO) { manager.checksums(id) } },
         deleteWithFile = manager::deleteWithFile,
         unzip = ::unzip,
-        setHidden = ::setHidden
+        setHidden = ::setHidden,
+        setUseProxies = ::setUseProxies
     )
 
     private val _hiddenOpen = MutableStateFlow(false)
@@ -307,9 +308,9 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
     val pages = _pages.receiveAsFlow()
 
     /** Downloads a link that leads to a file, and opens one that leads to a web page. */
-    private fun downloadOrOpen(link: String, startAt: Long, added: String) {
+    private fun downloadOrOpen(link: String, startAt: Long, added: String, useProxies: Boolean? = null) {
         if (Format.looksLikeFile(link)) {
-            manager.enqueue(DownloadRequest(link, startAt = startAt))
+            manager.enqueue(DownloadRequest(link, startAt = startAt, useProxies = useProxies))
             _messages.trySend(added)
             return
         }
@@ -319,30 +320,36 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
                 _pages.trySend(link)
                 _messages.trySend("This link is a web page, so it opens in the browser")
             } else {
-                manager.enqueue(DownloadRequest(link, startAt = startAt))
+                manager.enqueue(DownloadRequest(link, startAt = startAt, useProxies = useProxies))
                 _messages.trySend(added)
             }
         }
     }
 
     /** Links to known sites that come in a list take the usual quality without asking. */
-    private fun requestFor(url: String, startAt: Long) = DownloadRequest(url, startAt = startAt, site = Sites.of(url)?.id)
+    private fun requestFor(url: String, startAt: Long, useProxies: Boolean?) =
+        DownloadRequest(url, startAt = startAt, site = Sites.of(url)?.id, useProxies = useProxies)
 
     /** One or more links, each with at most one number range such as [01-20]. */
-    fun enqueueAll(text: String, startAt: Long): Boolean {
+    fun enqueueAll(text: String, startAt: Long, useProxies: Boolean? = null): Boolean {
         val links = Batch.links(text)
         if (links.isEmpty()) {
             _messages.trySend("That doesn't look like a valid http(s) link")
             return false
         }
         if (links.size == 1) {
-            if (!askSite(links.first(), startAt)) downloadOrOpen(links.first(), startAt, if (startAt > 0L) scheduleText(startAt) else "Download added — probing file info…")
+            if (!askSite(links.first(), startAt)) downloadOrOpen(links.first(), startAt, if (startAt > 0L) scheduleText(startAt) else "Download added — probing file info…", useProxies)
             return true
         }
-        manager.enqueueAll(links.map { requestFor(it, startAt) })
+        manager.enqueueAll(links.map { requestFor(it, startAt, useProxies) })
         if (startAt > 0L) tellSchedule(startAt)
         else _messages.trySend("Download added: ${links.size} files")
         return true
+    }
+
+    private fun setUseProxies(id: String, use: Boolean) {
+        manager.setUseProxies(id, use)
+        _messages.trySend(if (use) "Proxies are used again" else "Continues without proxies")
     }
 
     fun enqueue(request: DownloadRequest) {

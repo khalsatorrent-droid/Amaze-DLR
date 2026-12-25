@@ -13,6 +13,7 @@ import kotlin.math.min
 object Format {
     const val MIN_MULTIPART_BYTES = 1_048_576L
     const val MIN_CHUNK_SIZE = 65_536L
+    private const val USUAL_MIN_CHUNK_SIZE = 262_144L
     const val MAX_CHUNK_SIZE = 8_388_608L
     const val CHUNK_ALIGNMENT = 65_536L
 
@@ -215,8 +216,11 @@ object Format {
     fun computeChunkSize(totalBytes: Long, connections: Int): Long {
         if (totalBytes <= 0L) return MIN_CHUNK_SIZE
         val lanes = connections.coerceAtLeast(1)
-        val target = totalBytes / (lanes.toLong() * 8L)
-        val clamped = target.coerceIn(MIN_CHUNK_SIZE, MAX_CHUNK_SIZE)
+        // Small parts, because only whole parts survive an interruption. Lanes run on from one
+        // part into the next over the same connection, so small ones cost nothing.
+        val target = totalBytes / (lanes.toLong() * 64L)
+        val least = (totalBytes / (lanes * 2L)).coerceIn(MIN_CHUNK_SIZE, USUAL_MIN_CHUNK_SIZE)
+        val clamped = target.coerceIn(least, MAX_CHUNK_SIZE)
         val aligned = (clamped / CHUNK_ALIGNMENT).coerceAtLeast(1L) * CHUNK_ALIGNMENT
         return aligned.coerceAtMost(max(MIN_CHUNK_SIZE, totalBytes))
     }

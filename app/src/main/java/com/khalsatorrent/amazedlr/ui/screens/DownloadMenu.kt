@@ -45,7 +45,8 @@ class DownloadActions(
     val checksums: suspend (id: String) -> Map<String, String>?,
     val deleteWithFile: (id: String) -> Unit,
     val unzip: (id: String) -> Unit,
-    val setHidden: (id: String, hidden: Boolean) -> Unit
+    val setHidden: (id: String, hidden: Boolean) -> Unit,
+    val setUseProxies: (id: String, use: Boolean) -> Unit
 )
 
 private enum class Question { RENAME, LINK, CHECKSUM, DELETE }
@@ -67,6 +68,7 @@ internal fun DownloadMenu(item: DownloadItem, actions: DownloadActions) {
                 open = false
                 action()
             })
+            if (!done && !item.stream && item.site == null) entry(if (item.useProxies) "Continue without proxies" else "Use proxies") { actions.setUseProxies(item.id, !item.useProxies) }
             if (idle) entry("Rename") { question = Question.RENAME }
             if (idle && !done) {
                 entry("Start later…") { pickTime(context) { actions.schedule(item.id, it) } }

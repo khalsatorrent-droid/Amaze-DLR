@@ -11,7 +11,12 @@ data class LaneLive(
     val bytes: Long = 0L,
     val chunks: Int = 0,
     val speedBps: Long = 0L,
-    val proxiesUsed: Int = 0
+    val proxiesUsed: Int = 0,
+    /** Opened beyond the usual lanes because it adds speed, and closed again when it no longer did. */
+    val extra: Boolean = false,
+    val closed: Boolean = false,
+    /** The user wants no proxies, so a direct lane is not a stopgap. */
+    val direct: Boolean = false
 )
 
 /** Pure mapping between the engine's lanes and what is stored and shown for them. */
@@ -19,9 +24,9 @@ object LanePlanner {
     fun laneCount(connections: Int): Int = connections.coerceIn(8, 16)
 
     /** Lanes at the start of a run. Totals from an earlier run of the same download are kept. */
-    fun start(connections: Int, earlier: List<LaneInfo> = emptyList()): List<LaneInfo> =
+    fun start(connections: Int, earlier: List<LaneInfo> = emptyList(), proxies: Boolean = true): List<LaneInfo> =
         List(laneCount(connections)) { index ->
-            show(LaneInfo(index = index, label = ""), LaneLive(waiting = index > 0)).let { lane ->
+            show(LaneInfo(index = index, label = ""), LaneLive(waiting = index > 0 && proxies)).let { lane ->
                 val before = earlier.getOrNull(index) ?: return@let lane
                 lane.copy(
                     bytesDownloaded = before.bytesDownloaded,
@@ -30,6 +35,10 @@ object LanePlanner {
                 )
             }
         }
+
+    /** All lanes as they are now; [lanes] may be shorter, because extra lanes come and go. */
+    fun showAll(lanes: List<LaneInfo>, live: List<LaneLive>): List<LaneInfo> =
+        live.mapIndexed { index, now -> show(lanes.getOrNull(index) ?: LaneInfo(index = index, label = ""), now) }
 
     /** Updates [lane] with its live state. Totals are taken from [live] as they are. */
     fun show(lane: LaneInfo, live: LaneLive): LaneInfo {
@@ -49,7 +58,8 @@ object LanePlanner {
         )
         val proxy = live.proxy
         return when {
-            lane.index == 0 -> base.copy(label = "$number · Direct", isDirect = true, isFallback = false)
+            live.extra -> base.copy(label = if (live.closed) "$number · Closed" else "$number · Extra direct", isDirect = true, isFallback = false)
+            lane.index == 0 || live.direct && proxy == null -> base.copy(label = "$number · Direct", isDirect = true, isFallback = false)
             proxy != null -> base.copy(
                 label = "$number · ${Format.protocolLabel(proxy.protocol)}",
                 isDirect = false,

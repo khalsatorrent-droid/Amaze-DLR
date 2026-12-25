@@ -270,8 +270,8 @@ fun AmazeApp(viewModel: AmazeViewModel) {
             settings = settings,
             onDismiss = { showSheet = false },
             linksIn = viewModel::linksIn,
-            onSubmit = { text, startAt ->
-                if (viewModel.enqueueAll(text, startAt)) {
+            onSubmit = { text, startAt, useProxies ->
+                if (viewModel.enqueueAll(text, startAt, useProxies)) {
                     showSheet = false
                     tabKey = AmazeTab.DOWNLOADS.key
                 }

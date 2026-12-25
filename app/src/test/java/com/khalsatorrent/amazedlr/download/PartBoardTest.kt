@@ -103,4 +103,33 @@ class PartBoardTest {
             assertNotNull(finished)
         }
     }
+
+    @Test
+    fun lanesStartFarApartAndRunOnUntilTheyMeet() {
+        val done = ArrayList<Int>()
+        val board = PartBoard(1_000, 100, 10, emptyList()) { _, chunk -> done += chunk }
+        val first = board.next(0, 0)!!
+        assertEquals(0, first.chunk)
+        assertEquals(1_000L, board.reach(first))
+        val second = board.next(1, 0)!!
+        assertEquals("half of what was free", 5, second.chunk)
+        assertEquals("up to the second lane", 500L, board.reach(first))
+        board.stored(first, 100, 1)
+        val next = board.follow(first, 1_000L, 1)!!
+        assertEquals(1, next.chunk)
+        assertNull("not finished yet", board.follow(next, 1_000L, 1))
+        board.stored(next, 100, 2)
+        assertNull("beyond what was asked for", board.follow(next, 200L, 2))
+        assertEquals(listOf(0, 1), done)
+
+        var piece: PartBoard.Piece? = second
+        var last = 0
+        while (piece != null) {
+            last = piece.chunk
+            board.stored(piece, 100, 3)
+            piece = board.follow(piece, board.reach(piece), 3)
+        }
+        assertEquals("to the end of the file", 9, last)
+        assertEquals(300L, board.missing)
+    }
 }

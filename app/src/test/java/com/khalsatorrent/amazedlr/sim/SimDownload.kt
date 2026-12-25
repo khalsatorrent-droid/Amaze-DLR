@@ -32,7 +32,7 @@ class DownloadResult(
     val retired: Int
 )
 
-private const val LANES = 8
+internal const val LANES = 8
 private const val GATE = 1.0
 
 /** Runs the app's real scheduler, proxy finder and scanner against [SimWorld]. */
@@ -43,7 +43,8 @@ class SimDownload(
     private val lanes: LaneTuning = LaneTuning(),
     private val finder: FinderTuning = FinderTuning(),
     private val fallback: Boolean = true,
-    private val book: ProxyBook = ProxyBook { clock.now }
+    private val book: ProxyBook = ProxyBook { clock.now },
+    private val maxLanes: Int = 32
 ) {
     suspend fun run(seed: Long): DownloadResult = coroutineScope {
         val chunk = Format.computeChunkSize(fileSize, LANES)
@@ -51,7 +52,7 @@ class SimDownload(
         var proxyBytes = 0L
         var laneTime = 0.0
         var retired = 0
-        val onProxySince = LongArray(LANES) { -1L }
+        val onProxySince = LongArray(maxLanes) { -1L }
         val listener = object : LaneListener {
             override fun onRoute(lane: Int, proxy: ProxyCandidate?) {
                 if (onProxySince[lane] >= 0) laneTime += clock.now - onProxySince[lane]
@@ -60,13 +61,16 @@ class SimDownload(
         }
         val transport = object : PartTransport {
             override suspend fun fetch(proxy: ProxyCandidate?, sink: PartSink) {
-                var position = sink.from
                 val wanted = sink.endExclusive - sink.from
                 world.download(proxy, wanted, 5_000L, 8_000L) { count ->
-                    val useful = min(count.toLong(), sink.room())
-                    if (proxy != null) proxyBytes += useful
-                    position += useful
-                    if (useful > 0) sink.stored(useful.toInt())
+                    var left = count.toLong()
+                    while (left > 0) {
+                        val useful = min(left, sink.room())
+                        if (useful <= 0) break
+                        if (proxy != null) proxyBytes += useful
+                        sink.stored(useful.toInt())
+                        left -= useful
+                    }
                     sink.room() > 0
                 }
             }
@@ -75,7 +79,7 @@ class SimDownload(
         val supply = ProxyFinder(LANES - 1, book, { request ->
             ProxyScanner(book, world, prober, ScanTuning.background(request.round), clock, { clock.now }, { seed + request.round }).scan(
                 ScanRequest(
-                    target = ProxyScanner.target(world.target.url, fileSize, chunk),
+                    target = ProxyScanner.target(world.target.url, fileSize, 4_194_304L),
                     server = "files.example",
                     count = request.count,
                     gateMbps = GATE,
@@ -85,10 +89,10 @@ class SimDownload(
                 ),
                 onFound = request.onFound
             )
-        }, { _, _, _ -> retired++ }, finder)
+        }, { _, _, _ -> retired++ }, finder, nowMs = { clock.now })
         val started = clock.now
         val search = launch { supply.run() }
-        val error = LaneScheduler(board, transport, supply, LANES, fallback, GATE, { false }, listener, lanes, { clock.now }).run()
+        val error = LaneScheduler(board, transport, supply, LANES, fallback, GATE, { false }, listener, lanes, { clock.now }, maxLanes).run()
         search.cancel()
         check(error == null) { "download failed: $error" }
         check(board.isDone)
@@ -101,7 +105,7 @@ class SimDownload(
 /** 1.1.0: scan first, then two tries per proxy from the start of the part, then direct for good. */
 class LegacyDownload(private val world: SimWorld, private val clock: VirtualTime, private val fileSize: Long) {
     suspend fun run(seed: Long): DownloadResult = coroutineScope {
-        val chunk = Format.computeChunkSize(fileSize, LANES)
+        val chunk = (fileSize / (LANES * 8) / 65_536L).coerceIn(1L, 128L) * 65_536L
         val started = clock.now
         val proxies = ProxyScanner(ProxyBook { clock.now }, world, world, ScanTuning(), clock, { clock.now }, { seed }).scan(
             ScanRequest(ProxyScanner.target(world.target.url, fileSize, chunk), "files.example", LANES - 1, GATE, maxCandidates = ProxyGate.DEFAULT_SCAN_LIMIT)

@@ -41,6 +41,8 @@ data class Scenario(
     /** Many servers are fast for a few seconds and slow down then: [directTotal] from that moment on. */
     val burstSeconds: Double = 1e9,
     val directTotalAfterBurst: Double = 100.0,
+    /** Connections the server accepts from one address at the same time; more are answered with 503. */
+    val directMax: Int = 1_000,
     /** The link only works from the address that asked for it. */
     val addressBound: Boolean = false,
     /** Busy proxies take their time to open a connection: typical extra wait in milliseconds. */
@@ -57,7 +59,13 @@ data class Trouble(
     /** Typical time until a proxy disappears for good. */
     val lifeSeconds: Double = 1e9,
     /** Share of proxies that become very slow after a first burst. */
-    val throttles: Double = 0.0
+    val throttles: Double = 0.0,
+    /** Share of proxies that become very slow after about [tireSeconds] of work on one connection. */
+    val tires: Double = 0.0,
+    val tireSeconds: Double = 6.0,
+    /** What wakes them up: a new connection, or only a rest of [napSeconds]. */
+    val newConnectionHelps: Boolean = true,
+    val napSeconds: Double = 12.0
 )
 
 /**
@@ -74,6 +82,9 @@ class SimWorld(private val scenario: Scenario, seed: Long, private val clock: Vi
         var life = Double.MAX_VALUE
         var firstUsed = -1L
         var idleSince = 0L
+        var tireAfter = Double.MAX_VALUE
+        var freshSince = 0L
+        var asleepUntil = 0L
         var carried = 0.0
 
         /** Extra time this proxy needs to open a connection. */
@@ -148,6 +159,7 @@ class SimWorld(private val scenario: Scenario, seed: Long, private val clock: Vi
             val trouble = scenario.trouble
             if (random.nextDouble() < trouble.cuts) made.cutAfter = logNormal(trouble.cutAfterBytes, 0.8)
             if (random.nextDouble() < trouble.throttles) made.burst = 300_000.0 + random.nextInt(600_000)
+            if (trouble.tires > 0 && random.nextDouble() < trouble.tires) made.tireAfter = logNormal(trouble.tireSeconds * 1000, 0.4)
             if (trouble.lifeSeconds < 1e8) made.life = -Math.log(1 - random.nextDouble()) * trouble.lifeSeconds * 1000
         }
         return ProxyCandidate(
@@ -235,6 +247,7 @@ class SimWorld(private val scenario: Scenario, seed: Long, private val clock: Vi
             else -> {
                 delay(setupMs(candidate, host))
                 host.connected = true
+                if (scenario.trouble.newConnectionHelps || host.freshSince == 0L) host.freshSince = clock.now
                 host.window = FIRST_WINDOW
                 true
             }
@@ -244,7 +257,7 @@ class SimWorld(private val scenario: Scenario, seed: Long, private val clock: Vi
     private fun firstByte(host: Host) = (host.toProxy + host.toOrigin + host.queue).toLong()
 
     /** One running transfer: its own speed limit, or null for a direct one. */
-    private class Pipe(val limit: Double?)
+    private class Pipe(var limit: Double?)
 
     private val flows = LinkedHashSet<Pipe>()
     private var directSince = -1L
@@ -267,14 +280,32 @@ class SimWorld(private val scenario: Scenario, seed: Long, private val clock: Vi
         return min(flow.limit ?: direct, level)
     }
 
+    /** What [host] gives at the moment, tired or not. */
+    private fun rateNow(host: Host): Double {
+        if (host.carried > host.burst) return host.rate * 0.08
+        if (host.tireAfter == Double.MAX_VALUE) return host.rate
+        val now = clock.now
+        if (now < host.asleepUntil) return host.rate * 0.08
+        if (now - host.freshSince < host.tireAfter) return host.rate
+        if (!scenario.trouble.newConnectionHelps) {
+            if (host.asleepUntil > host.freshSince) { // has slept
+                host.freshSince = now
+                return host.rate
+            }
+            host.asleepUntil = now + (scenario.trouble.napSeconds * 1000).toLong()
+        }
+        return host.rate * 0.08
+    }
+
     /** Moves up to [count] bytes through [host] (null = direct). [moved] returns false to stop. */
     private suspend fun transfer(host: Host?, count: Long, moved: (Int) -> Boolean = { true }): Long {
-        val flow = Pipe(host?.let { if (it.carried > it.burst) it.rate * 0.08 else it.rate })
+        val flow = Pipe(host?.let(::rateNow))
         flows.add(flow)
         if (host == null && directSince < 0) directSince = clock.now
         try {
             var done = 0L
             while (done < count) {
+                if (host != null) flow.limit = rateNow(host)
                 val ramp = if (host == null) Double.MAX_VALUE else host.window * 8 / 1000.0 / host.toProxy
                 val rate = min(share(flow), ramp)
                 val room = count - done
@@ -302,6 +333,7 @@ class SimWorld(private val scenario: Scenario, seed: Long, private val clock: Vi
     suspend fun download(proxy: ProxyCandidate?, count: Long, connectTimeout: Long, readTimeout: Long, moved: (Int) -> Boolean) {
         if (proxy == null) {
             delay(250L)
+            if (flows.count { it.limit == null } >= scenario.directMax) throw HttpStatusException(503)
             transfer(null, count, moved)
             return
         }
@@ -324,6 +356,7 @@ class SimWorld(private val scenario: Scenario, seed: Long, private val clock: Vi
             delay(min(setup, readTimeout))
             if (setup > readTimeout) throw IOException("read timed out")
             host.connected = true
+                if (scenario.trouble.newConnectionHelps || host.freshSince == 0L) host.freshSince = clock.now
             host.window = FIRST_WINDOW
         }
         if (scenario.addressBound) {

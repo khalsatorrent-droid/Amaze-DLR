@@ -33,6 +33,7 @@ import com.khalsatorrent.amazedlr.storage.ProxyPoolStore
 import com.khalsatorrent.amazedlr.storage.SettingsStore
 import com.khalsatorrent.amazedlr.storage.StorageHandle
 import com.khalsatorrent.amazedlr.storage.StorageManager
+import com.khalsatorrent.amazedlr.sites.Mega
 import com.khalsatorrent.amazedlr.sites.SiteLoginNeeded
 import com.khalsatorrent.amazedlr.sites.SiteSource
 import com.khalsatorrent.amazedlr.sites.Sites
@@ -114,11 +115,14 @@ class DownloadManager private constructor(context: Context) {
             tested = fresh.size,
             totalCandidates = fresh.size,
             found = fresh.sortedByDescending { it.speedMbps },
-            target = (_settings.value.connections - 1).coerceAtLeast(0),
+            target = poolTarget(_settings.value),
             message = "Cached results from earlier scans — every proxy is re-tested before use",
             finishedAt = fresh.maxOfOrNull { it.lastTestedAt }
         )
     }
+
+    /** Good proxies to have at hand: three for every proxy lane. */
+    private fun poolTarget(settings: AppSettings) = (settings.connections - 1) * FinderTuning().poolFactor
 
     private fun saveBook() = poolStore.save(book.snapshot())
 
@@ -186,7 +190,24 @@ class DownloadManager private constructor(context: Context) {
         startDue()
     }
 
-    fun scanProxyPool() {
+    fun scanProxyPool() = scanProxyPool(shouldStop = { false })
+
+    /**
+     * Fills the stock of good proxies after a download, so that the next one starts with
+     * them. Not on mobile data, because the speed tests take some, and never in the way of
+     * a download.
+     */
+    private fun restock() {
+        scope.launch {
+            delay(RESTOCK_DELAY_MS)
+            val settings = _settings.value
+            val fresh = book.snapshot().count { System.currentTimeMillis() - it.lastTestedAt < FRESH_MS }
+            if (!settings.useProxies || activeJobs.isNotEmpty() || fresh >= poolTarget(settings) || !network.isUnmetered()) return@launch
+            scanProxyPool(shouldStop = { activeJobs.isNotEmpty() })
+        }
+    }
+
+    private fun scanProxyPool(shouldStop: () -> Boolean) {
         if (_proxyScan.value.active) return
         if (!manualScanRunning.compareAndSet(false, true)) return
         scope.launch {
@@ -201,11 +222,12 @@ class DownloadManager private constructor(context: Context) {
                                 Format.computeChunkSize(ProxyScanner.POOL_TEST_SIZE, s.connections)
                             ),
                             server = Format.hostOf(ProxyScanner.POOL_TEST_URL),
-                            count = (s.connections - 1).coerceAtLeast(1),
+                            count = poolTarget(s),
                             gateMbps = s.minProxySpeedMbps,
                             maxCandidates = s.scanLimit
                         ),
-                        onState = { state -> _proxyScan.value = state }
+                        shouldStop = shouldStop,
+                        onState = { state -> _proxyScan.value = state.copy(found = (state.found + book.snapshot()).distinctBy { it.url }) }
                     )
                 }
                 saveBook()
@@ -222,6 +244,12 @@ class DownloadManager private constructor(context: Context) {
                 manualScanRunning.set(false)
             }
         }
+    }
+
+    /** Works at once, also while the download runs. */
+    fun setUseProxies(id: String, use: Boolean) {
+        updateItem(id, forcePersist = true) { it.copy(useProxies = use) }
+        AppLog.log { "dl ${id.take(4)} proxies ${if (use) "on" else "off"}" }
     }
 
     fun enqueue(request: DownloadRequest) = enqueueAll(listOf(request))
@@ -241,6 +269,7 @@ class DownloadManager private constructor(context: Context) {
                 connections = settings.connections.coerceIn(8, 16),
                 minProxySpeedMbps = ProxyGate.sanitize(settings.minProxySpeedMbps),
                 directFallback = settings.directFallback,
+                useProxies = request.useProxies ?: settings.useProxies,
                 stream = request.stream,
                 streamHeight = request.streamHeight,
                 site = request.site,
@@ -761,7 +790,7 @@ class DownloadManager private constructor(context: Context) {
         // 3) Multipart: start at once on direct lanes; the finder adds proxies as it finds them.
         item = updateItem(id, forcePersist = true) { current ->
             current.copy(
-                lanes = LanePlanner.start(current.connections, current.lanes),
+                lanes = LanePlanner.start(current.connections, current.lanes, current.useProxies),
                 status = DownloadStatus.QUEUED,
                 scanTested = 0,
                 scanTotal = 0,
@@ -831,7 +860,7 @@ class DownloadManager private constructor(context: Context) {
                 scanLock.withLock {
                     ProxyScanner(book, prober = prober, tuning = ScanTuning.background(request.round)).scan(
                         ScanRequest(
-                            target = ProxyScanner.target(url, item.totalBytes, item.chunkSize),
+                            target = ProxyScanner.target(url, item.totalBytes, RUN_BYTES),
                             server = Format.hostOf(url),
                             count = request.count,
                             gateMbps = item.minProxySpeedMbps,
@@ -839,10 +868,11 @@ class DownloadManager private constructor(context: Context) {
                             maxCandidates = _settings.value.scanLimit,
                             skip = request.skip
                         ),
-                        shouldStop = { control.shouldStop },
+                        shouldStop = { control.shouldStop || !wants(item.id) },
                         onFound = request.onFound,
                         onState = { state ->
-                            _proxyScan.value = state
+                            // Shows everything that is at hand, not only what this search found.
+                            _proxyScan.value = state.copy(found = (state.found + book.snapshot()).distinctBy { it.url }, target = poolTarget(_settings.value))
                             val total = searched.get() + state.tested
                             if (!state.active) searched.set(total)
                             updateItem(item.id) { it.copy(scanTested = total.toInt(), scanTotal = if (state.active) state.totalCandidates else 0) }
@@ -853,16 +883,20 @@ class DownloadManager private constructor(context: Context) {
             onRetired = { proxy, reason, bytes ->
                 AppLog.log { "dl ${item.id.take(4)} dropped ${proxy.url} \"$reason\" delivered=$bytes" }
             },
-            enabled = proxies && RequestHeaders.canUseProxies(url, item.headers)
+            enabled = proxies && RequestHeaders.canUseProxies(url, item.headers),
+            allowed = { wants(item.id) }
         )
     }
 
+    private fun wants(id: String): Boolean = item(id)?.useProxies != false
+
     /** One line about the proxy lanes while a download runs. */
     private fun laneMessage(item: DownloadItem, finder: ProxyFinder): String {
-        val lanes = item.lanes.size - 1
+        val lanes = LanePlanner.laneCount(item.connections) - 1
         val active = finder.activeCount
         val fastDirect = finder.minSpeedMbps > item.minProxySpeedMbps
         return when {
+            !item.useProxies -> "Without proxies"
             !finder.enabled && item.site != null -> "Direct lanes only on ${Sites.byId(item.site)?.label}"
             !finder.enabled -> "Direct only, so that your login never passes through a proxy unencrypted"
             finder.addressBound -> "This link only works from your own address, so proxies can't help"
@@ -880,6 +914,8 @@ class DownloadManager private constructor(context: Context) {
             item = item,
             control = control,
             storageManager = storage,
+            // MEGA gives each file a few fast connections; more of them only draw errors.
+            maxLanes = if (item.site == Mega.id) 0 else MAX_LANES,
             finderFor = if (inParts) { prober -> finderFor(item, control, prober, source?.directOnly != true).also { finder = it } } else null,
             transform = source?.key?.let { key -> key::decrypt },
             onProgress = { snapshot ->
@@ -894,9 +930,7 @@ class DownloadManager private constructor(context: Context) {
                             proxyBytes = snapshot.proxyBytes,
                             proxiesFound = finder?.activeCount ?: 0,
                             retries = if (snapshot.speedBps > 0L) 0 else current.retries,
-                            lanes = current.lanes.mapIndexed { index, lane ->
-                                snapshot.lanes.getOrNull(index)?.let { LanePlanner.show(lane, it) } ?: lane
-                            },
+                            lanes = if (snapshot.lanes.isEmpty()) current.lanes else LanePlanner.showAll(current.lanes, snapshot.lanes),
                             statusMessage = finder?.let { laneMessage(current, it) }
                         )
                     }
@@ -924,8 +958,11 @@ class DownloadManager private constructor(context: Context) {
         }
         notifyProgress()
         val outcome = engine.run()
-        if (inParts) saveBook()
         settle(id, control, outcome)
+        if (inParts) {
+            saveBook()
+            restock()
+        }
     }
 
     /** Records how a run ended. */
@@ -1052,6 +1089,15 @@ class DownloadManager private constructor(context: Context) {
     }
 
     companion object {
+        /** Direct connections one download may open when each of them adds speed. */
+        const val MAX_LANES = 32
+
+        /** What a proxy usually delivers over one connection; its start-up time counts against that. */
+        const val RUN_BYTES = 4_194_304L
+
+        private const val RESTOCK_DELAY_MS = 3_000L
+        private const val FRESH_MS = 6 * 3_600_000L
+
         /** Pauses before each automatic new attempt. */
         private val RETRY_AFTER_MS = longArrayOf(15_000L, 60_000L, 180_000L, 600_000L)
         private const val PERSIST_INTERVAL_MS = 1_200L

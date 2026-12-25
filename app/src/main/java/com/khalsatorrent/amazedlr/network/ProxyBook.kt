@@ -101,7 +101,7 @@ class ProxyBook(private val now: () -> Long = System::currentTimeMillis) {
 
     companion object {
         const val KEEP_MS = 24 * 3_600_000L
-        const val MAX_KNOWN = 80
+        const val MAX_KNOWN = 300
         private const val DEAD_MS = 30 * 60_000L
         private const val SLOW_MS = 15 * 60_000L
         private const val REFUSED_MS = 20 * 60_000L

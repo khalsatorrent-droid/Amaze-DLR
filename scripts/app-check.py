@@ -369,6 +369,10 @@ def private_things():
     tap("^Restore$")
     time.sleep(4)
     tap("AmazeDLR backup")
+    tile = find("AmazeDLR backup")
+    if tile:  # in Android's grid the picture above the name opens the file, the name does not always
+        x1, y1, x2, _ = map(int, re.findall(r"\d+", tile["bounds"]))
+        adb("shell", "input", "tap", str((x1 + x2) // 2), str(y1 - 200))
     see("Backup restored")
     shot("restored")
 

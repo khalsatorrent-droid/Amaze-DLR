@@ -340,9 +340,13 @@ private fun ProgressSection(
                 )
                 Spacer(Modifier.height(9.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StatusPill("≥ ${Format.formatMbps(item.minProxySpeedMbps)} gate", palette.accentAmber)
-                    StatusPill("${item.proxiesFound} found", palette.accentMint)
-                    if (item.directFallback) {
+                    if (!item.useProxies) {
+                        StatusPill("Without proxies", palette.accentMint)
+                    } else {
+                        StatusPill("≥ ${Format.formatMbps(item.minProxySpeedMbps)} gate", palette.accentAmber)
+                        StatusPill("${item.proxiesFound} found", palette.accentMint)
+                    }
+                    if (item.directFallback && item.useProxies) {
                         StatusPill("Direct fallback", palette.textSecondary)
                     }
                 }
@@ -645,6 +649,7 @@ private fun LaneDetailRow(item: DownloadItem, lane: LaneInfo, palette: AmazePale
     val color = laneColor(lane, palette)
     val subtitle = buildString {
         when {
+            lane.label.endsWith("Closed") -> append("DIRECT · no longer added speed")
             lane.isFallback -> append("DIRECT · fallback lane")
             lane.isDirect -> append("DIRECT · origin lane")
             lane.waiting -> append("starts as soon as one passes the speed test")

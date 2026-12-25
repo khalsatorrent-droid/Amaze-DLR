@@ -491,7 +491,7 @@ private fun EmptyDownloadsState(
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "Paste a direct link and Amaze DLR pulls it through up to ${settings.connections} parallel lanes — lane 1 direct, the rest via free Proxifly and IPLocate proxies speed-tested at ${Format.formatMbps(settings.minProxySpeedMbps)} or faster.",
+            text = "Paste a link and Amaze DLR opens as many connections as really add speed, up to 32" + if (settings.useProxies) ", and uses free proxies where they are faster." else ".",
             style = MaterialTheme.typography.bodyMedium,
             color = palette.textSecondary,
             textAlign = TextAlign.Center,
@@ -500,8 +500,7 @@ private fun EmptyDownloadsState(
         Spacer(Modifier.height(16.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             StatusPill("${settings.connections} lanes", palette.accentMint)
-            StatusPill("≥ ${Format.formatMbps(settings.minProxySpeedMbps)}", palette.accentCyan)
-            StatusPill(if (settings.directFallback) "Direct fallback on" else "Proxies only", palette.accentAmber)
+            if (settings.useProxies) StatusPill("Proxies ≥ ${Format.formatMbps(settings.minProxySpeedMbps)}", palette.accentCyan) else StatusPill("Without proxies", palette.accentCyan)
         }
         Spacer(Modifier.height(18.dp))
         GradientButton(

@@ -73,6 +73,8 @@ data class DownloadItem(
     val minProxySpeedMbps: Double = ProxyGate.DEFAULT_MBPS,
     val proxiesFound: Int = 0,
     val directFallback: Boolean = true,
+    /** False downloads with direct connections only. Can be changed while it runs. */
+    val useProxies: Boolean = true,
     val statusMessage: String? = null,
     val scanTested: Int = 0,
     val scanTotal: Int = 0,
@@ -159,6 +161,8 @@ data class AppSettings(
     val minProxySpeedMbps: Double = ProxyGate.DEFAULT_MBPS,
     val scanLimit: Int = ProxyGate.DEFAULT_SCAN_LIMIT,
     val directFallback: Boolean = true,
+    /** For new downloads; each one can be changed. */
+    val useProxies: Boolean = true,
     val wifiOnly: Boolean = false,
     val themeMode: String = "dark",
     val autoStartShared: Boolean = true,

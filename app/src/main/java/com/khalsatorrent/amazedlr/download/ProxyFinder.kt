@@ -12,9 +12,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 /**
  * Keeps a download supplied with working proxies.
  *
- * Runs for as long as the download does. It searches until every proxy lane is filled and
- * a few spares are ready, and again as soon as proxies fail. When all lanes are filled but
- * some are slow, it keeps looking for faster ones and lets them take the slowest places.
+ * Runs for as long as the download does. It first fills every proxy lane, then quietly
+ * collects a reserve until three times as many good proxies are known as there are lanes,
+ * and again as soon as proxies fail. When all that is there but some lanes are slow, it
+ * keeps looking for faster ones and lets them take the slowest places.
+ *
+ * Free proxies often tire after some seconds and recover. Those rest for a while and come
+ * back, while one of the reserve takes over.
  */
 class ProxyFinder(
     private val lanes: Int,
@@ -23,7 +27,10 @@ class ProxyFinder(
     private val onRetired: (ProxyCandidate, String, Long) -> Unit = { _, _, _ -> },
     private val tuning: FinderTuning = FinderTuning(),
     /** False when this download must not use proxies at all. */
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    /** What the user wants, which may change at any time. */
+    private val allowed: () -> Boolean = { true },
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L }
 ) : ProxySupply {
     class Request(
         val count: Int,
@@ -40,11 +47,28 @@ class ProxyFinder(
     /** Proxies at work, with the speed they deliver right now. */
     private val working = HashMap<String, ProxyCandidate>()
     private val used = HashSet<String>()
+
+    /** Tired proxies, and how often each has tired. */
+    private class Resting(val proxy: ProxyCandidate, val until: Long)
+    private val resting = ArrayList<Resting>()
+    private val tiredTimes = HashMap<String, Int>()
     private val version = MutableStateFlow(0)
 
     override val changes: StateFlow<Int> get() = version
 
-    override val available: Boolean get() = synchronized(lock) { ready.any(::fastEnough) }
+    override val available: Boolean get() = synchronized(lock) {
+        wake()
+        wanted && ready.any(::fastEnough)
+    }
+
+    /** Puts rested proxies back in line. */
+    private fun wake() {
+        if (resting.isEmpty()) return
+        val now = nowMs()
+        resting.removeAll { (it.until <= now).also { over -> if (over) ready.add(it.proxy) } }
+    }
+
+    override val wanted: Boolean get() = enabled && allowed()
 
     @Volatile
     override var minSpeedMbps: Double = 0.0
@@ -62,7 +86,13 @@ class ProxyFinder(
     val activeCount: Int get() = synchronized(lock) { working.size }
 
     /** Proxies tested and waiting for their turn. */
-    val readyCount: Int get() = synchronized(lock) { ready.count(::fastEnough) }
+    val readyCount: Int get() = synchronized(lock) {
+        wake()
+        ready.count(::fastEnough)
+    }
+
+    /** Tired proxies that will be used again. */
+    val restingCount: Int get() = synchronized(lock) { resting.size }
 
     suspend fun run() {
         if (!enabled) return
@@ -70,12 +100,19 @@ class ProxyFinder(
         var emptyRounds = 0
         try {
             while (!addressBound) {
+                if (!wanted) {
+                    delay(tuning.pauseMs)
+                    continue
+                }
                 val seen = version.value
-                val missing = synchronized(lock) { lanes - working.size - ready.count(::fastEnough) }
-                // Top up before the last spare is gone, but do not search for a single spare.
-                val short = missing + tuning.spares > tuning.spares / 2
+                val waiting = readyCount
+                val missing = synchronized(lock) { lanes - working.size - waiting }
+                val reserve = lanes * (tuning.poolFactor - 1)
+                // What is missing for full lanes and the reserve; tired proxies count, they come back.
+                val short = missing + reserve - restingCount
+                val collect = missing > 0 || short > reserve / 4
                 val slowest = slowest()
-                if (!short && slowest == null) {
+                if (!collect && slowest == null) {
                     // Speeds change all the time, so look again even if nothing happened.
                     withTimeoutOrNull(tuning.reviewMs) { version.first { it != seen } }
                     delay(tuning.pauseMs)
@@ -84,9 +121,10 @@ class ProxyFinder(
                 var found = 0
                 val outcome = search(
                     Request(
-                        count = if (short) missing + tuning.spares else tuning.improveCount,
+                        // Lanes first: a search for the whole reserve would not end before they are needed.
+                        count = if (missing > 0) missing + tuning.spares else if (collect) short else tuning.improveCount,
                         round = round,
-                        minSpeedMbps = if (short || slowest == null) minSpeedMbps else maxOf(minSpeedMbps, slowest.speedMbps * BETTER),
+                        minSpeedMbps = if (collect || slowest == null) minSpeedMbps else maxOf(minSpeedMbps, slowest.speedMbps * BETTER),
                         skip = synchronized(lock) { used.toHashSet() }
                     ) { proxy ->
                         if (add(proxy)) found++
@@ -96,7 +134,7 @@ class ProxyFinder(
                 round++
                 changed()
                 emptyRounds = if (found == 0) emptyRounds + 1 else 0
-                val pause = if (short) tuning.emptyPauseMs else tuning.improvePauseMs
+                val pause = if (missing > 0) tuning.emptyPauseMs else tuning.improvePauseMs
                 delay(if (emptyRounds == 0) tuning.pauseMs else pause shl (emptyRounds - 1).coerceAtMost(3))
             }
         } finally {
@@ -116,6 +154,8 @@ class ProxyFinder(
 
     /** The fastest proxy ready, preferring a network that no other lane uses. */
     override fun take(): ProxyCandidate? = synchronized(lock) {
+        if (!wanted) return null
+        wake()
         val networks = working.values.mapTo(HashSet()) { networkOf(it) }
         val best = ready.filter(::fastEnough).maxWithOrNull(compareBy({ networkOf(it) !in networks }, { it.speedMbps })) ?: return null
         ready.remove(best)
@@ -147,6 +187,22 @@ class ProxyFinder(
         changed()
     }
 
+    override fun rest(proxy: ProxyCandidate, reason: String, bytes: Long): Boolean {
+        val times = synchronized(lock) { tiredTimes.merge(proxy.url, 1, Int::plus)!! }
+        // It has to have been of use, and not to tire again and again.
+        if (bytes < tuning.usefulBytes || times > tuning.maxRests) {
+            retire(proxy, reason, bytes)
+            return false
+        }
+        synchronized(lock) {
+            val last = working.remove(proxy.url) ?: proxy
+            // Its speed when it was found counts, not the one at the end.
+            resting.add(Resting(last.copy(speedMbps = maxOf(last.speedMbps, proxy.speedMbps * 0.8)), nowMs() + tuning.restMs * times))
+        }
+        changed()
+        return true
+    }
+
     override fun retire(proxy: ProxyCandidate, reason: String, bytes: Long) {
         synchronized(lock) { working.remove(proxy.url) }
         book.broke(proxy.url)
@@ -157,8 +213,9 @@ class ProxyFinder(
 
     /** Gives all proxies back for other downloads. */
     private fun close() = synchronized(lock) {
-        for (proxy in ready + working.values) book.release(proxy.url)
+        for (proxy in ready + working.values + resting.map { it.proxy }) book.release(proxy.url)
         ready.clear()
+        resting.clear()
         working.clear()
     }
 
@@ -178,8 +235,14 @@ class ProxyFinder(
 }
 
 data class FinderTuning(
-    /** Proxies kept ready beyond the number of lanes. */
-    val spares: Int = 3,
+    /** Good proxies kept for each proxy lane, the one at work included. */
+    val poolFactor: Int = 3,
+    /** Found together with those that lanes are waiting for. */
+    val spares: Int = 7,
+    /** A tired proxy that brought this much may come back after a rest, a few times. */
+    val usefulBytes: Long = 1_048_576L,
+    val restMs: Long = 15_000L,
+    val maxRests: Int = 4,
     val pauseMs: Long = 1_000L,
     val emptyPauseMs: Long = 15_000L,
     /** Lanes slower than this are worth replacing. */

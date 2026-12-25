@@ -82,7 +82,7 @@ private val QUICK_LINKS = listOf(
 fun NewDownloadSheet(
     settings: AppSettings,
     onDismiss: () -> Unit,
-    onSubmit: (text: String, startAt: Long) -> Unit,
+    onSubmit: (text: String, startAt: Long, useProxies: Boolean) -> Unit,
     linksIn: suspend (Uri) -> List<String>
 ) {
     val palette = LocalAmazePalette.current
@@ -90,6 +90,7 @@ fun NewDownloadSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var url by rememberSaveable { mutableStateOf("") }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
+    var useProxies by rememberSaveable { mutableStateOf(settings.useProxies) }
 
     fun pasteFromClipboard() {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -120,7 +121,7 @@ fun NewDownloadSheet(
             error = "That doesn't look like a valid http:// or https:// link"
         } else {
             error = null
-            onSubmit(url, startAt)
+            onSubmit(url, startAt, useProxies)
         }
     }
 
@@ -297,21 +298,18 @@ fun NewDownloadSheet(
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StatusPill("${settings.connections} lanes", palette.accentMint)
-                    StatusPill("≥ ${Format.formatMbps(settings.minProxySpeedMbps)} proxies", palette.accentCyan)
-                    StatusPill(
-                        if (settings.directFallback) "Direct fallback" else "Proxies only",
-                        palette.accentAmber
-                    )
+                    FilterPill(text = "With proxies", selected = useProxies, onClick = { useProxies = true })
+                    FilterPill(text = "Without proxies", selected = !useProxies, onClick = { useProxies = false })
                 }
                 Spacer(Modifier.height(10.dp))
                 Text(
                     text = buildString {
-                        append("Lane 1 is always direct. Up to ${settings.connections - 1} more lanes pull through free Proxifly and IPLocate proxies that pass the ${Format.formatMbps(settings.minProxySpeedMbps)} speed test on this exact URL.")
-                        if (settings.directFallback) {
-                            append(" If the free lists come up short, unused lanes switch to clearly-labelled direct fallbacks so the download still completes.")
+                        if (!useProxies) {
+                            append("Only direct connections: ${settings.connections} at first, and up to 32 while each one adds speed.")
+                        } else if (settings.directFallback) {
+                            append("Direct connections, up to 32 while each one adds speed. Up to ${settings.connections - 1} of the lanes switch to free proxies that are faster than a direct one.")
                         } else {
-                            append(" With direct fallback off, only qualified proxies join lane 1.")
+                            append("One direct lane and up to ${settings.connections - 1} free proxies that pass the ${Format.formatMbps(settings.minProxySpeedMbps)} speed test on this link.")
                         }
                         if (settings.wifiOnly) {
                             append(" Wi-Fi only is on, so on mobile data this waits until Wi-Fi connects.")

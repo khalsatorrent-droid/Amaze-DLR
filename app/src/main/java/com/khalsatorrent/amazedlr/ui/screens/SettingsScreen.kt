@@ -139,7 +139,7 @@ fun SettingsScreen(
                             )
                             Spacer(Modifier.height(3.dp))
                             Text(
-                                text = "Lane 1 is always direct from your device. The rest use speed-tested Proxifly and IPLocate proxies — or labelled direct fallbacks when needed.",
+                                text = "How many a download starts with. More direct ones open by themselves, up to 32, while each adds speed.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.textSecondary
                             )
@@ -163,14 +163,22 @@ fun SettingsScreen(
                     ScaleLabels("8 lanes", "12", "16 lanes", palette)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "1 direct lane + ${settings.connections - 1} proxy-ready lanes. More lanes split the file into smaller parts and can finish sooner on fast connections.",
+                        text = if (settings.useProxies) "Up to ${settings.connections - 1} of them use a proxy when it is faster than a direct connection. More lanes help most with servers that limit each address." else "All of them are direct.",
                         style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.1.sp, lineHeight = 16.sp),
                         color = palette.textTertiary
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    ToggleRow(
+                        title = "Use proxies",
+                        subtitle = "Off downloads with direct connections only. You can also choose this for each download.",
+                        checked = settings.useProxies,
+                        onChange = { onSettingsChange(settings.copy(useProxies = it)) },
+                        palette = palette
                     )
                 }
             }
 
-            item(key = "gate") {
+            if (settings.useProxies) item(key = "gate") {
                 SettingsCard(kicker = "PROXY SPEED GATE", tint = palette.accentCyan) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -210,7 +218,7 @@ fun SettingsScreen(
                 }
             }
 
-            item(key = "scan") {
+            if (settings.useProxies) item(key = "scan") {
                 SettingsCard(kicker = "SCAN DEPTH", tint = palette.accentAmber) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -221,7 +229,7 @@ fun SettingsScreen(
                             )
                             Spacer(Modifier.height(3.dp))
                             Text(
-                                text = "Up to ${settings.scanLimit} entries from Proxifly and IPLocate are tried, 100 at a time. Scanning stops as soon as enough fast proxies fill the proxy lanes, and never takes longer than 45 seconds.",
+                                text = "Up to ${settings.scanLimit} entries from Proxifly and IPLocate are tried, 100 at a time. Scanning stops as soon as there are three good proxies for each proxy lane, and never takes longer than 45 seconds.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.textSecondary
                             )
@@ -252,9 +260,10 @@ fun SettingsScreen(
 
             item(key = "behavior") {
                 SettingsCard(kicker = "LANE BEHAVIOR", tint = palette.accentViolet) {
+                    if (settings.useProxies) {
                     ToggleRow(
                         title = "Direct fallback lanes",
-                        subtitle = "Lanes without a proxy download directly until one is found. Fallback lanes are always labelled amber in the download card — nothing is disguised.",
+                        subtitle = "Lanes without a proxy download directly, and more direct lanes open while they add speed. Off uses one direct lane and proxies only.",
                         checked = settings.directFallback,
                         onChange = { onSettingsChange(settings.copy(directFallback = it)) },
                         palette = palette
@@ -293,6 +302,7 @@ fun SettingsScreen(
                             .background(palette.cardBorderTop)
                     )
                     Spacer(Modifier.height(13.dp))
+                    }
                     ToggleRow(
                         title = "Wi-Fi only",
                         subtitle = "New downloads and resumes wait until Wi-Fi or Ethernet is connected. While waiting, the download shows a Waiting pill instead of using mobile data.",
