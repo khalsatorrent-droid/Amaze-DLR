@@ -68,7 +68,7 @@ class Site(http.server.BaseHTTPRequestHandler):
                 return self.reply(200, open(file, "rb").read(), {"Content-Type": "text/plain"})
         if path == "/files":
             return self.reply(200, b"<html><head><title>Files</title><meta name=viewport content='width=device-width'></head><body style='font-size:22px'><p><a href='/small.torrent'>Small torrent</a></p>"
-                              b"<p><a href='/books/one.pdf'>One</a> <a href='/books/two.pdf'>Two</a> <a href='/pack.zip'>Pack</a> <a href='/second'>No file</a></p><p><button onclick='make()'>Make a file</button></p><script>function make(){var a=document.createElement(\"a\");"
+                              b"<p><a href='/books/one.pdf'>One</a> <a href='/books/two.pdf'>Two</a> <a href='/pack.zip'>Pack</a> <a href='/second'>No file</a></p><p><button onclick='make()'>Make a file</button> <button onclick='copy()'>Copy a link</button></p><script>function copy(){var i=document.createElement(\"input\");i.value=location.origin+\"/books/copied.pdf\";document.body.appendChild(i);i.select();document.execCommand(\"copy\");i.remove()}function make(){var a=document.createElement(\"a\");"
                               b"a.href=URL.createObjectURL(new Blob([\"made here \".repeat(200000)],{type:\"text/plain\"}));a.download=\"made.txt\";a.click();URL.revokeObjectURL(a.href)}</script></body></html>", {"Content-Type": "text/html"})
         if path == "/small.torrent":
             return self.reply(200, torrent_file(), {"Content-Type": "application/x-bittorrent"})
@@ -292,6 +292,87 @@ def files():
         failures.append("the archive was not unpacked correctly")
 
 
+def scroll_to(what):
+    for _ in range(9):
+        if find(what):
+            return
+        adb("shell", "input", "swipe", "500", "1700", "500", "700", "300")
+        time.sleep(1)
+
+
+def private_things():
+    """Hides a file, copies a link, saves elsewhere, and makes a backup. Uses Android's own windows as well."""
+    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+    tap("^Browser$")
+    go(SITE + "/files")
+    tap("Copy a link")
+    adb("shell", "input", "keyevent", "HOME")
+    time.sleep(2)
+    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+    see("Download the copied link")
+    shot("copied")
+    tap("^Download$")
+    time.sleep(3)
+
+    tap("^Downloads$")
+    scroll_to("More for copied.pdf")
+    tap("More for copied.pdf")
+    tap("^Hide$")
+    see("Hidden. Find it")
+    if "copied.pdf" in adb("shell", "ls", "/sdcard/Download/AmazeDLR/") or find("More for copied.pdf"):
+        failures.append("the file is not hidden")
+    adb("shell", "locksettings", "set-pin", "1234")
+    tap("^Settings$")
+    scroll_to("Open hidden downloads")
+    tap("Open hidden downloads")
+    time.sleep(3)
+    shot("unlock")
+    adb("shell", "input", "text", "1234")
+    adb("shell", "input", "keyevent", "ENTER")
+    see("^Hidden downloads$")
+    see("copied.pdf")
+    shot("hidden")
+    tap("More for copied.pdf")
+    tap("Show again")
+    time.sleep(3)
+    if "copied.pdf" not in adb("shell", "ls", "/sdcard/Download/AmazeDLR/"):
+        failures.append("the hidden file did not come back")
+    adb("shell", "locksettings", "clear", "--old", "1234")
+
+    adb("shell", "mkdir", "-p", "/sdcard/Films")
+    tap("^Settings$")
+    scroll_to("Choose folder")
+    tap("Choose folder")
+    time.sleep(4)
+    shot("folder-picker")
+    print("   " + words())
+    scroll_to("^Films$")
+    tap("^Films$")
+    tap("(?i)use this folder")
+    tap("(?i)^allow$")
+    see("Phone/Films")
+    shot("folder")
+    send(SITE + "/books/elsewhere.pdf")
+    time.sleep(4)
+    print("   Films: " + adb("shell", "ls", "/sdcard/Films/"))
+    if "elsewhere.pdf" not in adb("shell", "ls", "/sdcard/Films/"):
+        failures.append("the file is not in the chosen folder")
+        print("   " + words())
+
+    tap("^Settings$")
+    scroll_to("Save backup")
+    tap("Save backup")
+    time.sleep(4)
+    shot("backup-picker")
+    tap("(?i)^save$")
+    see("Backup saved")
+    tap("^Restore$")
+    time.sleep(4)
+    tap("AmazeDLR backup")
+    see("Backup restored")
+    shot("restored")
+
+
 def send(link):
     """Shares a link with the app, as other apps do."""
     adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity", "-a", "android.intent.action.SEND", "-t", "text/plain",
@@ -455,7 +536,7 @@ def main():
     sys.exit(1 if failures else 0)
 
 
-EXTRA = [streams, files, youtube, other_sites]
+EXTRA = [streams, files, private_things, youtube, other_sites]
 
 if __name__ == "__main__":
     main()

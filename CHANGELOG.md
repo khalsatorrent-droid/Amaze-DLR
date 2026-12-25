@@ -4,6 +4,19 @@ Write what is new under "Unreleased". The Release workflow turns it into the not
 
 ## Unreleased
 
+**Torrents.** Tap a magnet link or .torrent file in the browser or another app, or paste a magnet link, and choose the files you want. An interrupted torrent continues where it stopped. While a torrent downloads, others get parts of it from you, at 200 KB/s at most; that ends as soon as it is complete. Needs Android 9 or newer.
+
+**Save anywhere.** Choose any folder in Settings, also on the SD card.
+
+- **All files on a page:** the browser menu lists every file a page links to, sorted by kind. Take one or all.
+- **Copied links:** copy a link to a file, open the app, and it offers to download it. Can be switched off.
+- **Links from a text file:** in the New download window.
+- **Unpack ZIP files** from the menu of a finished download.
+- **YouTube playlists and subtitles.**
+- **Files that a page makes itself** can now be saved from the browser.
+- **Hidden downloads:** move a finished file into the app, where galleries and file managers do not see it. It opens with your screen lock.
+- **Backup:** settings, bookmarks, history and the download list in one file, to move to another phone.
+
 ## 1.6.0
 
 **Links to cloud storage.** Paste or share a link, or open it in the browser, and choose what to download.
