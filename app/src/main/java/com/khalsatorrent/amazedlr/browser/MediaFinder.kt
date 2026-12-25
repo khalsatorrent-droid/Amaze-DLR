@@ -52,7 +52,7 @@ object MediaFinder {
         val base = file.substringBeforeLast('.')
         val generic = base.length < 4 || base.lowercase() in GENERIC || base.none(Char::isLetter) || looksRandom(base)
         val extension = if (kind == MediaKind.STREAM) "mp4" else extensionOf(url).takeIf { it in video || it in audio } ?: if (kind == MediaKind.AUDIO) "mp3" else "mp4"
-        val name = Format.sanitizeFileName((if (generic && title.isNotBlank()) title.take(90) else base.ifBlank { "video" }) + "." + extension)
+        val name = Format.fileNameFromTitle((if (generic && title.isNotBlank()) title.take(90) else base.ifBlank { "video" }) + "." + extension)
         return MediaLink(whole(url), kind, name, referer, seconds, height)
     }
 

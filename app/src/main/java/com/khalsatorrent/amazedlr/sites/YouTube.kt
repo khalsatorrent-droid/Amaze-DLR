@@ -56,7 +56,7 @@ object YouTube : Site {
 
     override fun offer(url: String): SiteOffer {
         val info = read(url)
-        val name = Format.sanitizeFileName(info.name.take(120))
+        val name = Format.fileNameFromTitle(info.name.take(100))
         val sound = sound(info)
         val videos = videos(info, sound).map { (choice, quality, video) ->
             val bytes = size(quality)
