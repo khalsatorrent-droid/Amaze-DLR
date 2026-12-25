@@ -44,6 +44,6 @@ class ProxyListClientTest {
         val body = listOf("192.168.1.1", "10.0.0.7", "172.16.0.1", "127.0.0.1", "169.254.1.1", "100.64.0.1", "0.0.0.0", "224.0.0.1", "8.8.8.8")
             .joinToString("\n") { "$it:8080" }
         assertEquals(listOf("8.8.8.8"), ProxyListClient().parsePlainFeed(body, "http").map { it.host })
-        assertTrue(client.parsePlainFeed("", "http").isEmpty())
+        assertTrue(ProxyListClient().parsePlainFeed("", "http").isEmpty())
     }
 }
