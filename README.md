@@ -121,6 +121,7 @@ If you need guaranteed proxy throughput, free public proxies are the wrong tool 
 - **New link for an expired one**: the download continues when the file is the same size.
 - **Any folder**, also on the SD card, chosen with Android's folder picker.
 - **Copied links** are offered when you open the app. **Text files** with links can be read. **ZIP files** can be unpacked.
+- **Hidden downloads** move into the app's private storage and are only listed after the phone's screen lock. They are deleted with the app.
 - **Backup** of settings, bookmarks, history and the download list in one file.
 - **Rename, checksums (MD5, SHA-1, SHA-256), delete, and sorting into folders** by kind of file.
 - **Pause / resume / retry / cancel**, including single-stream resume when the server supports ranges and a clean restart when it does not.

@@ -445,6 +445,14 @@ class DownloadManager private constructor(context: Context) {
         digests.mapValues { (_, digest) -> digest.digest().joinToString("") { "%02x".format(it) } }
     }.getOrNull()
 
+    /** Hides a finished download or shows it again. */
+    fun setHidden(id: String, hidden: Boolean): Result<Unit> = runCatching {
+        val item = item(id) ?: throw IOException("The download is no longer there")
+        if (item.files.size > 1) throw IOException("Downloads with several files cannot be hidden")
+        val moved = storage.move(item, intoApp = hidden)
+        updateItem(id, forcePersist = true) { it.copy(hidden = moved.hidden, storageUri = moved.storageUri, localPath = moved.localPath, files = emptyList()) }
+    }
+
     private class PageFile(val item: DownloadItem, val handle: StorageHandle)
 
     private val pageFiles = HashMap<String, PageFile>()

@@ -190,6 +190,43 @@ class StorageManager(
         if (item.storageUri.isNullOrBlank()) item.localPath?.let { File(it).inputStream() } else resolver.openInputStream(uri)
     }
 
+    /** Moves a finished file into the app, where galleries and file managers do not see it, or back out. */
+    fun move(item: DownloadItem, intoApp: Boolean): DownloadItem {
+        val source = read(item) ?: throw IOException("The file is no longer there")
+        val moved = source.use { input ->
+            if (intoApp) {
+                val target = File(File(appContext.filesDir, "hidden/${item.id}").apply { mkdirs() }, item.fileName)
+                try {
+                    target.outputStream().use { input.copyTo(it, 256 * 1024) }
+                } catch (e: IOException) {
+                    target.delete()
+                    throw e
+                }
+                item.copy(hidden = true, storageUri = null, localPath = target.path)
+            } else {
+                val handle = open(item.copy(storageUri = null, localPath = null), item.totalBytes)
+                try {
+                    val buffer = ByteBuffer.allocate(256 * 1024)
+                    var position = 0L
+                    while (true) {
+                        val read = input.read(buffer.array())
+                        if (read < 0) break
+                        buffer.position(0).limit(read)
+                        while (buffer.hasRemaining()) position += handle.writeAt(buffer, position)
+                        buffer.clear()
+                    }
+                    handle.finalizeFile()
+                } catch (e: IOException) {
+                    handle.deleteFile()
+                    throw e
+                }
+                item.copy(hidden = false, storageUri = handle.uri, localPath = handle.localPath)
+            }
+        }
+        (item.storageUri?.takeIf { it.isNotBlank() } ?: item.localPath)?.let(::delete)
+        return moved
+    }
+
     fun exists(item: DownloadItem): Boolean = runCatching { read(item)?.use { true } }.getOrNull() ?: false
 
     /** Where the parts of a stream are collected. */

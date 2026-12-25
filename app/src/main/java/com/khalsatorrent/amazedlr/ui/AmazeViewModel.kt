@@ -127,8 +127,27 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
         schedule = ::schedule,
         checksums = { id -> withContext(Dispatchers.IO) { manager.checksums(id) } },
         deleteWithFile = manager::deleteWithFile,
-        unzip = ::unzip
+        unzip = ::unzip,
+        setHidden = ::setHidden
     )
+
+    private val _hiddenOpen = MutableStateFlow(false)
+
+    /** The list shows the hidden downloads instead of the others. */
+    val hiddenOpen = _hiddenOpen.asStateFlow()
+
+    fun openHidden(open: Boolean) {
+        _hiddenOpen.value = open
+    }
+
+    private fun setHidden(id: String, hidden: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            manager.setHidden(id, hidden).fold(
+                { _messages.trySend(if (hidden) "Hidden. Find it in Settings under Hidden downloads." else "Moved back to your downloads") },
+                { _messages.trySend("Not moved: ${it.message}") }
+            )
+        }
+    }
 
     private fun unzip(id: String) {
         _messages.trySend("Unpacking…")

@@ -44,7 +44,8 @@ class DownloadActions(
     val schedule: (id: String, at: Long) -> Unit,
     val checksums: suspend (id: String) -> Map<String, String>?,
     val deleteWithFile: (id: String) -> Unit,
-    val unzip: (id: String) -> Unit
+    val unzip: (id: String) -> Unit,
+    val setHidden: (id: String, hidden: Boolean) -> Unit
 )
 
 private enum class Question { RENAME, LINK, CHECKSUM, DELETE }
@@ -72,6 +73,7 @@ internal fun DownloadMenu(item: DownloadItem, actions: DownloadActions) {
                 entry("Use a new link…") { question = Question.LINK }
             }
             if (done && item.fileName.endsWith(".zip", ignoreCase = true)) entry("Unpack") { actions.unzip(item.id) }
+            if (done && item.files.size <= 1) entry(if (item.hidden) "Show again" else "Hide") { actions.setHidden(item.id, !item.hidden) }
             if (done) entry("Checksums") { question = Question.CHECKSUM }
             entry("Copy link") { copyText(context, item.url) }
             if (idle) entry(if (done) "Delete file" else "Delete download") { question = Question.DELETE }

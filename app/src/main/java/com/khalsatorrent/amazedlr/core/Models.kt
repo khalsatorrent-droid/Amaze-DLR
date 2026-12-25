@@ -91,6 +91,8 @@ data class DownloadItem(
     val choice: String = "",
     /** Everything a download with several files has saved. [storageUri] or [localPath] is the largest. */
     val files: List<String> = emptyList(),
+    /** Kept inside the app and only listed after unlocking. */
+    val hidden: Boolean = false,
     val wait: WaitReason? = null,
     /** When a waiting download starts, 0 when that depends on something else. */
     val startAt: Long = 0,

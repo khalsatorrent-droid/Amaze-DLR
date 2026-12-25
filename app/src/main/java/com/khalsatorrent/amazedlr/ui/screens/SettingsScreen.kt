@@ -1,5 +1,7 @@
 package com.khalsatorrent.amazedlr.ui.screens
 
+import android.app.Activity
+import android.app.KeyguardManager
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -46,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -79,6 +82,8 @@ fun SettingsScreen(
     onCheckUpdate: () -> Unit,
     onShowUpdate: () -> Unit,
     onFolder: (Uri) -> Unit,
+    /** Called with true after unlocking, with false when the phone has no screen lock. */
+    onHidden: (Boolean) -> Unit,
     onSaveBackup: (Uri) -> Unit,
     onRestoreBackup: (Uri) -> Unit,
     modifier: Modifier = Modifier
@@ -86,6 +91,8 @@ fun SettingsScreen(
     val palette = LocalAmazePalette.current
     val uriHandler = LocalUriHandler.current
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { it?.let(onFolder) }
+    val context = LocalContext.current
+    val unlock = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { if (it.resultCode == Activity.RESULT_OK) onHidden(true) }
     val backupSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { it?.let(onSaveBackup) }
     val backupPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(onRestoreBackup) }
     val openUrl: (String) -> Unit = { url -> runCatching { uriHandler.openUri(url) } }
@@ -365,6 +372,18 @@ fun SettingsScreen(
                         onChange = { onSettingsChange(settings.copy(sortFolders = it)) },
                         palette = palette
                     )
+                }
+            }
+
+            item(key = "hidden") {
+                SettingsCard(kicker = "HIDDEN DOWNLOADS", tint = palette.accentViolet) {
+                    Text("Hide a finished download from its menu. It moves into the app, where galleries and file managers do not see it, and opens with your screen lock. If you delete the app, hidden files are deleted too.", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedActionButton("Open hidden downloads", {
+                        @Suppress("DEPRECATION")
+                        val ask = context.getSystemService(KeyguardManager::class.java).createConfirmDeviceCredentialIntent("Hidden downloads", null)
+                        if (ask == null) onHidden(false) else runCatching { unlock.launch(ask) }
+                    }, height = 42.dp)
                 }
             }
 

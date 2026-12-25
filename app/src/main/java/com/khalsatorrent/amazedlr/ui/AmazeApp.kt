@@ -61,6 +61,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.khalsatorrent.amazedlr.core.DownloadStatus
 import com.khalsatorrent.amazedlr.ui.components.AuroraBackground
@@ -88,6 +90,8 @@ fun AmazeApp(viewModel: AmazeViewModel) {
     val update by viewModel.update.collectAsStateWithLifecycle()
     val siteLink by viewModel.siteLink.collectAsStateWithLifecycle()
     val copied by viewModel.copied.collectAsStateWithLifecycle()
+    val hiddenOpen by viewModel.hiddenOpen.collectAsStateWithLifecycle()
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.openHidden(false) }
 
     var tabKey by rememberSaveable { mutableStateOf(AmazeTab.DOWNLOADS.key) }
     var showSheet by rememberSaveable { mutableStateOf(false) }
@@ -160,7 +164,9 @@ fun AmazeApp(viewModel: AmazeViewModel) {
             ) {
                 when (activeTab) {
                     AmazeTab.DOWNLOADS -> DownloadsScreen(
-                        downloads = downloads,
+                        downloads = downloads.filter { it.hidden == hiddenOpen },
+                        hiddenOpen = hiddenOpen,
+                        onCloseHidden = { viewModel.openHidden(false) },
                         settings = settings,
                         proxyScan = proxyScan,
                         onPause = viewModel::pause,
@@ -198,6 +204,14 @@ fun AmazeApp(viewModel: AmazeViewModel) {
                         onCheckUpdate = viewModel::checkForUpdate,
                         onShowUpdate = viewModel::showUpdate,
                         onFolder = viewModel::chooseFolder,
+                        onHidden = { unlocked ->
+                            if (unlocked) {
+                                viewModel.openHidden(true)
+                                tabKey = AmazeTab.DOWNLOADS.key
+                            } else {
+                                viewModel.message("Set a screen lock on your phone first. It protects your hidden downloads.")
+                            }
+                        },
                         onSaveBackup = viewModel::saveBackup,
                         onRestoreBackup = viewModel::restoreBackup
                     )

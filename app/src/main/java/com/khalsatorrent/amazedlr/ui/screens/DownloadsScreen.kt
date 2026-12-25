@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -89,6 +90,8 @@ fun DownloadsScreen(
     onResumeAll: () -> Unit,
     onNewDownload: () -> Unit,
     onOpenProxies: () -> Unit,
+    hiddenOpen: Boolean = false,
+    onCloseHidden: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalAmazePalette.current
@@ -135,6 +138,12 @@ fun DownloadsScreen(
             .fillMaxSize()
             .padding(horizontal = 18.dp)
     ) {
+        if (hiddenOpen) {
+            Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Hidden downloads", style = MaterialTheme.typography.titleMedium, color = palette.accentViolet, modifier = Modifier.weight(1f))
+                TextButton(onCloseHidden) { Text("Close") }
+            }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
