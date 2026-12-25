@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -60,6 +61,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.khalsatorrent.amazedlr.core.DownloadStatus
 import com.khalsatorrent.amazedlr.ui.components.AuroraBackground
+import com.khalsatorrent.amazedlr.ui.browser.BrowserScreen
 import com.khalsatorrent.amazedlr.ui.screens.DownloadsScreen
 import com.khalsatorrent.amazedlr.ui.screens.ProxiesScreen
 import com.khalsatorrent.amazedlr.ui.screens.SettingsScreen
@@ -68,6 +70,7 @@ import com.khalsatorrent.amazedlr.ui.theme.TnumStyle
 
 private enum class AmazeTab(val key: String, val label: String, val icon: ImageVector) {
     DOWNLOADS("downloads", "Downloads", Icons.Rounded.Download),
+    BROWSER("browser", "Browser", Icons.Rounded.Language),
     PROXIES("proxies", "Proxies", Icons.Rounded.CloudQueue),
     SETTINGS("settings", "Settings", Icons.Rounded.Tune)
 }
@@ -164,6 +167,12 @@ fun AmazeApp(viewModel: AmazeViewModel) {
                         onNewDownload = { showSheet = true },
                         onOpenProxies = { tabKey = AmazeTab.PROXIES.key }
                     )
+                    AmazeTab.BROWSER -> BrowserScreen(
+                        browser = viewModel.browser,
+                        settings = settings,
+                        onSettingsChange = viewModel::updateSettings,
+                        onDownload = viewModel::enqueue
+                    )
                     AmazeTab.PROXIES -> ProxiesScreen(
                         settings = settings,
                         scan = proxyScan,
@@ -228,7 +237,7 @@ private fun AmazeBottomBar(
                 val isSelected = tab == selected
                 Row(
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(if (isSelected) 1.9f else 1f)
                         .clip(RoundedCornerShape(20.dp))
                         .then(
                             if (isSelected) {
@@ -289,16 +298,19 @@ private fun AmazeBottomBar(
                             )
                         }
                     }
+                    // Four names do not fit next to their icons, so only the selected one shows.
+                    if (isSelected) {
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = tab.label,
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                         ),
-                        color = if (isSelected) palette.textPrimary else palette.textTertiary,
+                        color = palette.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    }
                 }
             }
         }

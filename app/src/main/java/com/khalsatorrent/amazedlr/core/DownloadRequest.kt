@@ -1,0 +1,29 @@
+package com.khalsatorrent.amazedlr.core
+
+/** A download as somebody asks for it. */
+data class DownloadRequest(
+    val url: String,
+    /** What the browser would send: User-Agent, Referer and, for sites with a login, Cookie. */
+    val headers: Map<String, String> = emptyMap(),
+    /** Name to save under; null takes the server's. */
+    val fileName: String? = null,
+    /** Size if already known. */
+    val bytes: Long = -1L
+)
+
+/**
+ * Rules for headers that belong to the user's login.
+ *
+ * They are only sent to the site they came from, and never through a proxy without
+ * encryption, where the proxy could read them and take over the account.
+ */
+object RequestHeaders {
+    private val secret = setOf("cookie", "authorization")
+
+    fun isSecret(name: String): Boolean = name.lowercase() in secret
+
+    fun canUseProxies(url: String, headers: Map<String, String>): Boolean =
+        url.startsWith("https://", ignoreCase = true) || headers.keys.none(::isSecret)
+
+    fun withoutSecrets(headers: Map<String, String>): Map<String, String> = headers.filterKeys { !isSecret(it) }
+}

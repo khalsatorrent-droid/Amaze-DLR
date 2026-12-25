@@ -2,15 +2,18 @@ package com.khalsatorrent.amazedlr.download
 
 import android.content.Context
 import android.content.Intent
+import android.webkit.CookieManager
 import androidx.core.content.ContextCompat
 import com.khalsatorrent.amazedlr.core.AppLog
 import com.khalsatorrent.amazedlr.core.AppSettings
 import com.khalsatorrent.amazedlr.core.DownloadItem
+import com.khalsatorrent.amazedlr.core.DownloadRequest
 import com.khalsatorrent.amazedlr.core.DownloadStatus
 import com.khalsatorrent.amazedlr.core.Format
 import com.khalsatorrent.amazedlr.core.LaneInfo
 import com.khalsatorrent.amazedlr.core.ProxyGate
 import com.khalsatorrent.amazedlr.core.ProxyScanState
+import com.khalsatorrent.amazedlr.core.RequestHeaders
 import com.khalsatorrent.amazedlr.network.DirectProbe
 import com.khalsatorrent.amazedlr.network.NetworkMonitor
 import com.khalsatorrent.amazedlr.network.ProbeException
@@ -197,13 +200,18 @@ class DownloadManager private constructor(context: Context) {
         }
     }
 
-    fun enqueue(rawUrl: String): String? {
-        val url = Format.normalizeUrl(rawUrl) ?: return null
+    fun enqueue(rawUrl: String): String? =
+        Format.normalizeUrl(rawUrl)?.let { enqueue(DownloadRequest(it)) }
+
+    fun enqueue(request: DownloadRequest): String {
         val settings = _settings.value
         val id = UUID.randomUUID().toString()
         val item = DownloadItem(
             id = id,
-            url = url,
+            url = request.url,
+            headers = request.headers,
+            chosenName = request.fileName?.let(Format::sanitizeFileName),
+            fileName = request.fileName?.let(Format::sanitizeFileName) ?: "Preparing…",
             connections = settings.connections.coerceIn(8, 16),
             minProxySpeedMbps = ProxyGate.sanitize(settings.minProxySpeedMbps),
             directFallback = settings.directFallback,
@@ -366,7 +374,7 @@ class DownloadManager private constructor(context: Context) {
             updateItem(id) { it.copy(status = DownloadStatus.PROBING, statusMessage = "Reading file info from server…", error = null) }
             notifyProgress()
             val probe = try {
-                DirectProbe.probe(item.url, control)
+                DirectProbe.probe(item.url, item.headers, control)
             } catch (e: ProbeException) {
                 when {
                     control.cancelled -> {
@@ -407,7 +415,8 @@ class DownloadManager private constructor(context: Context) {
             item = updateItem(id, forcePersist = true) { current ->
                 current.copy(
                     resolvedUrl = probe.finalUrl,
-                    fileName = probe.fileName,
+                    fileName = current.chosenName?.let { Format.ensureExtension(it, probe.mimeType) } ?: probe.fileName,
+                    headers = headersFor(probe.finalUrl, current),
                     mimeType = probe.mimeType,
                     totalBytes = total,
                     supportsRanges = probe.supportsRanges && total > 0L,
@@ -450,7 +459,7 @@ class DownloadManager private constructor(context: Context) {
                     statusMessage = if (resumable && current.downloadedBytes > 0L) "Resuming…" else "Starting download…"
                 )
             } ?: return
-            runEngine(item, control, useProxies = false)
+            runEngine(item, control, inParts = false)
             return
         }
 
@@ -465,7 +474,19 @@ class DownloadManager private constructor(context: Context) {
                 statusMessage = null
             )
         } ?: return
-        runEngine(item, control, useProxies = true)
+        runEngine(item, control, inParts = true)
+    }
+
+    /**
+     * After a redirect to another site the first site's login is of no use and none of its
+     * business. If the browser is logged in there as well, that login is taken instead.
+     */
+    private fun headersFor(finalUrl: String, item: DownloadItem): Map<String, String> {
+        if (Format.hostOf(finalUrl) == Format.hostOf(item.url)) return item.headers
+        val rest = RequestHeaders.withoutSecrets(item.headers)
+        if (rest.size == item.headers.size) return rest
+        val login = runCatching { CookieManager.getInstance().getCookie(finalUrl) }.getOrNull()
+        return if (login.isNullOrBlank()) rest else rest + ("Cookie" to login)
     }
 
     private fun finderFor(item: DownloadItem, control: DownloadControl, prober: ProxyProber): ProxyFinder {
@@ -499,7 +520,8 @@ class DownloadManager private constructor(context: Context) {
             },
             onRetired = { proxy, reason, bytes ->
                 AppLog.log { "dl ${item.id.take(4)} dropped ${proxy.url} \"$reason\" delivered=$bytes" }
-            }
+            },
+            enabled = RequestHeaders.canUseProxies(url, item.headers)
         )
     }
 
@@ -509,6 +531,7 @@ class DownloadManager private constructor(context: Context) {
         val active = finder.activeCount
         val fastDirect = finder.minSpeedMbps > item.minProxySpeedMbps
         return when {
+            !finder.enabled -> "Direct only, so that your login never passes through a proxy unencrypted"
             finder.addressBound -> "This link only works from your own address, so proxies can't help"
             active >= lanes -> "All $lanes proxy lanes running"
             fastDirect -> "$active of $lanes lanes on proxies · direct is fast here, so proxies must beat ${Format.formatMbps(finder.minSpeedMbps)}"
@@ -517,14 +540,14 @@ class DownloadManager private constructor(context: Context) {
         }
     }
 
-    private suspend fun runEngine(item: DownloadItem, control: DownloadControl, useProxies: Boolean) {
+    private suspend fun runEngine(item: DownloadItem, control: DownloadControl, inParts: Boolean) {
         val id = item.id
         var finder: ProxyFinder? = null
         val engine = DownloadEngine(
             item = item,
             control = control,
             storageManager = storage,
-            finderFor = if (useProxies) { prober -> finderFor(item, control, prober).also { finder = it } } else null,
+            finderFor = if (inParts) { prober -> finderFor(item, control, prober).also { finder = it } } else null,
             onProgress = { snapshot ->
                 updateItem(id) { current ->
                     if (current.status != DownloadStatus.QUEUED && current.status != DownloadStatus.DOWNLOADING) {
@@ -566,7 +589,7 @@ class DownloadManager private constructor(context: Context) {
         }
         notifyProgress()
         val outcome = engine.run()
-        if (useProxies) saveBook()
+        if (inParts) saveBook()
         if (control.cancelled) {
             item(id)?.let { storage.deletePartial(it) } ?: run {
                 // The record is already gone; the engine has deleted its own handle.
@@ -582,6 +605,7 @@ class DownloadManager private constructor(context: Context) {
                         totalBytes = total,
                         downloadedBytes = outcome.totalBytes,
                         completedAt = System.currentTimeMillis(),
+                        headers = emptyMap(),
                         speedBps = 0L,
                         averageSpeedBps = if (current.totalBytes > 0L) current.averageSpeedBps else current.averageSpeedBps,
                         error = null,

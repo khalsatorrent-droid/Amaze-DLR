@@ -25,14 +25,12 @@ class ProbeException(message: String) : IOException(message)
  * is cooperative through [TransferGuard].
  */
 object DirectProbe {
-    fun probe(url: String, guard: TransferGuard? = null): ProbeResult {
+    fun probe(url: String, headers: Map<String, String> = emptyMap(), guard: TransferGuard? = null): ProbeResult {
         val client = NetworkClients.directProbeClient()
         val request = Request.Builder()
             .url(url)
+            .withHeaders(url, headers)
             .header("Range", "bytes=0-0")
-            .header("Accept-Encoding", "identity")
-            .header("User-Agent", NetworkClients.USER_AGENT)
-            .header("Accept", "*/*")
             .build()
         val call = client.newCall(request)
         val stopHandle: () -> Unit = { call.cancel() }

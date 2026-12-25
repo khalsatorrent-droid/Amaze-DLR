@@ -21,6 +21,7 @@ import kotlin.math.min
  * connection opened by [check] is reused by [measure] and then by the lane.
  */
 class OkHttpProxyProber(
+    private val headers: Map<String, String> = emptyMap(),
     private val clientFor: (ProxyCandidate) -> OkHttpClient = NetworkClients::proxyTestClient,
     private val directClient: () -> OkHttpClient = NetworkClients::directProbeClient,
     private val io: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(MAX_THREADS)
@@ -102,10 +103,8 @@ class OkHttpProxyProber(
 
     private fun rangeRequest(target: ProbeTarget, lastByte: Long): Request = Request.Builder()
         .url(target.url)
+        .withHeaders(target.url, headers)
         .header("Range", "bytes=0-$lastByte")
-        .header("Accept-Encoding", "identity")
-        .header("User-Agent", NetworkClients.USER_AGENT)
-        .header("Accept", "*/*")
         .build()
 
     /** Runs one request; returns null when [handle] was satisfied, otherwise the problem. */

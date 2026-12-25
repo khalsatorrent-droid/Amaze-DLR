@@ -4,10 +4,15 @@ import android.app.Application
 import android.content.Intent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.khalsatorrent.amazedlr.browser.Browser
+import com.khalsatorrent.amazedlr.browser.BrowserStore
+import com.khalsatorrent.amazedlr.browser.HostBlocker
 import com.khalsatorrent.amazedlr.core.AppSettings
 import com.khalsatorrent.amazedlr.core.DownloadItem
+import com.khalsatorrent.amazedlr.core.DownloadRequest
 import com.khalsatorrent.amazedlr.core.Format
 import com.khalsatorrent.amazedlr.download.DownloadManager
+import com.khalsatorrent.amazedlr.network.BlockListClient
 import com.khalsatorrent.amazedlr.platform.DownloadIntents
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -24,6 +29,36 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _messages = Channel<String>(Channel.BUFFERED)
     val messages = _messages.receiveAsFlow()
+
+    val browser by lazy {
+        Browser(application, BrowserStore(application), { settings.value }, { _messages.trySend(it) }).also(::loadBlockList)
+    }
+    private var browserUsed = false
+
+    /** Uses the saved list at once and fetches a new one when it is older than a week. */
+    private fun loadBlockList(browser: Browser) {
+        browserUsed = true
+        viewModelScope.launch(Dispatchers.IO) {
+            val file = browser.store.blockList
+            fun load() = runCatching { file.useLines { HostBlocker(it) } }.getOrNull()?.let { browser.blocker = it }
+            if (file.exists()) load()
+            if (System.currentTimeMillis() - browser.store.data.value.blockListAt < BLOCK_LIST_MAX_AGE_MS && file.exists()) return@launch
+            val names = BlockListClient.fetch() ?: return@launch
+            runCatching { file.writeText(names.joinToString("\n")) }.onSuccess {
+                browser.store.change { it.copy(blockListAt = System.currentTimeMillis()) }
+                load()
+            }
+        }
+    }
+
+    override fun onCleared() {
+        if (browserUsed) browser.destroy()
+    }
+
+    fun enqueue(request: DownloadRequest) {
+        manager.enqueue(request)
+        _messages.trySend("Download started. You can keep browsing.")
+    }
 
     fun enqueue(raw: String, source: String? = null): Boolean {
         val normalized = Format.normalizeUrl(raw)
@@ -100,5 +135,9 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
     fun shareDownload(item: DownloadItem) {
         val error = DownloadIntents.share(getApplication(), item)
         if (error != null) _messages.trySend(error)
+    }
+
+    private companion object {
+        const val BLOCK_LIST_MAX_AGE_MS = 7L * 24 * 3_600_000L
     }
 }

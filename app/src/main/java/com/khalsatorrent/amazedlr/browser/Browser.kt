@@ -1,0 +1,539 @@
+package com.khalsatorrent.amazedlr.browser
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.MutableContextWrapper
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
+import android.print.PrintAttributes
+import android.print.PrintManager
+import android.view.View
+import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
+import android.webkit.HttpAuthHandler
+import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebStorage
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import com.khalsatorrent.amazedlr.core.AppSettings
+import com.khalsatorrent.amazedlr.core.DownloadRequest
+import com.khalsatorrent.amazedlr.core.Format
+import org.json.JSONArray
+import java.io.ByteArrayInputStream
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * The browser behind the screen: tabs, pages and what happens on them. It lives as long as
+ * the app's view model, so pages survive switching to another part of the app.
+ *
+ * Pages get no access to the app: there is no JavaScript bridge, no file access, and
+ * camera, microphone and location are refused. Main thread only, except where noted.
+ */
+class Browser(
+    context: Context,
+    val store: BrowserStore,
+    private val settings: () -> AppSettings,
+    private val say: (String) -> Unit
+) {
+    private val app = context.applicationContext
+    private val main = Handler(Looper.getMainLooper())
+    private val ids = AtomicLong(System.currentTimeMillis())
+
+    /** Pages need an activity for menus and dialogs, but must outlive it. */
+    private val holder = MutableContextWrapper(app)
+
+    val tabs = mutableStateListOf<BrowserTab>()
+    var currentIndex by mutableIntStateOf(0)
+        private set
+    val current: BrowserTab get() = tabs[currentIndex.coerceIn(0, tabs.lastIndex)]
+
+    var prompt by mutableStateOf<BrowserPrompt?>(null)
+    var fullScreen by mutableStateOf<FullScreenVideo?>(null)
+        private set
+
+    /** Set by the screen; opens the system's file picker for uploads. */
+    var chooseFiles: ((WebChromeClient.FileChooserParams, ValueCallback<Array<Uri>>) -> Boolean)? = null
+
+    @Volatile
+    var blocker: HostBlocker = HostBlocker()
+
+    /** Private tabs need cookies of their own, which older versions of WebView do not offer. */
+    val privateTabsAvailable: Boolean by lazy { WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) }
+
+    private val phoneAgent: String by lazy {
+        // A browser of its own, not a page inside some app: without this mark sites treat it as one.
+        WebSettings.getDefaultUserAgent(app).replace("; wv)", ")").replace(Regex("""Version/\S+ """), "")
+    }
+    private val desktopAgent: String by lazy {
+        val chrome = Regex("""Chrome/\S+""").find(phoneAgent)?.value ?: "Chrome/140.0.0.0"
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) $chrome Safari/537.36"
+    }
+
+    init {
+        val saved = store.data.value
+        saved.tabs.forEach { tabs.add(BrowserTab(ids.incrementAndGet(), private = false, it.url, it.title)) }
+        if (tabs.isEmpty()) tabs.add(BrowserTab(ids.incrementAndGet(), private = false))
+        currentIndex = saved.currentTab.coerceIn(0, tabs.lastIndex)
+    }
+
+    // ---------------------------------------------------------------- the screen comes and goes
+
+    fun attach(activity: Activity) {
+        holder.baseContext = activity
+        current.web?.onResume()
+    }
+
+    fun detach() {
+        leaveFullScreen()
+        tabs.forEach { it.web?.onPause() }
+        CookieManager.getInstance().flush()
+        holder.baseContext = app
+        chooseFiles = null
+    }
+
+    fun destroy() {
+        tabs.forEach(::dropPage)
+        forgetPrivateData()
+    }
+
+    /** The view of [tab], created when it is first needed. */
+    fun pageOf(tab: BrowserTab): WebView = tab.web ?: createPage(tab).also { page ->
+        tab.web = page
+        if (!tab.isStart) page.loadUrl(tab.url)
+    }
+
+    // ---------------------------------------------------------------- tabs
+
+    fun newTab(url: String = "", private: Boolean = false, show: Boolean = true): BrowserTab? {
+        if (private && !privateTabsAvailable) {
+            say("Private tabs need a newer Android System WebView. Update it in the Play Store.")
+            return null
+        }
+        val tab = BrowserTab(ids.incrementAndGet(), private, url)
+        tabs.add(currentIndex + 1, tab)
+        if (show) select(currentIndex + 1) else pageOf(tab)
+        saveTabs()
+        return tab
+    }
+
+    fun select(index: Int) {
+        if (index !in tabs.indices) return
+        if (index != currentIndex) current.web?.onPause()
+        currentIndex = index
+        current.web?.onResume()
+        saveTabs()
+    }
+
+    fun close(tab: BrowserTab) {
+        val index = tabs.indexOf(tab)
+        if (index < 0) return
+        dropPage(tab)
+        tabs.removeAt(index)
+        if (tabs.isEmpty()) tabs.add(BrowserTab(ids.incrementAndGet(), private = false))
+        currentIndex = (if (index <= currentIndex) currentIndex - 1 else currentIndex).coerceIn(0, tabs.lastIndex)
+        if (tab.private && tabs.none { it.private }) forgetPrivateData()
+        current.web?.onResume()
+        saveTabs()
+    }
+
+    fun closeAll() {
+        tabs.toList().forEach(::dropPage)
+        tabs.clear()
+        tabs.add(BrowserTab(ids.incrementAndGet(), private = false))
+        currentIndex = 0
+        forgetPrivateData()
+        saveTabs()
+    }
+
+    private fun dropPage(tab: BrowserTab) {
+        val page = tab.web ?: return
+        tab.web = null
+        (page.parent as? android.view.ViewGroup)?.removeView(page)
+        page.stopLoading()
+        page.destroy()
+    }
+
+    private fun forgetPrivateData() {
+        if (!privateTabsAvailable) return
+        // Fails while a page still uses it; it is then deleted the next time.
+        runCatching { ProfileStore.getInstance().deleteProfile(PRIVATE_PROFILE) }
+    }
+
+    private fun saveTabs() {
+        val open = tabs.filterNot { it.private }
+        val shown = open.indexOf(current).coerceAtLeast(0)
+        store.change { data -> data.copy(tabs = open.map { SavedPage(it.url, it.title) }, currentTab = shown) }
+    }
+
+    // ---------------------------------------------------------------- moving around
+
+    fun open(input: String) {
+        val url = WebAddress.from(input, SearchEngine.of(settings().searchEngine)) ?: return
+        val tab = current
+        val fresh = tab.web == null
+        tab.url = url
+        tab.host = WebAddress.hostOf(url)
+        val page = pageOf(tab)
+        if (!fresh) page.loadUrl(url)
+    }
+
+    /** True when there was somewhere to go back to. */
+    fun back(): Boolean {
+        val tab = current
+        val page = tab.web
+        return when {
+            fullScreen != null -> true.also { leaveFullScreen() }
+            tab.isStart -> false
+            page != null && page.canGoBack() -> true.also { page.goBack() }
+            tab.popup && tabs.size > 1 -> true.also { close(tab) }
+            else -> true.also { goToStart() }
+        }
+    }
+
+    fun forward() = current.web?.goForward()
+
+    fun reload() {
+        val tab = current
+        if (tab.progress < 1f) tab.web?.stopLoading() else tab.web?.reload()
+    }
+
+    fun goToStart() {
+        val tab = current
+        dropPage(tab)
+        tab.url = ""
+        tab.title = ""
+        tab.host = ""
+        tab.icon = null
+        tab.progress = 1f
+        tab.media.clear()
+        saveTabs()
+    }
+
+    fun toggleDesktop() {
+        val tab = current
+        tab.desktop = !tab.desktop
+        val page = tab.web ?: return
+        page.settings.userAgentString = if (tab.desktop) desktopAgent else phoneAgent
+        page.reload()
+    }
+
+    fun find(text: String) {
+        val page = current.web ?: return
+        if (text.isEmpty()) page.clearMatches() else page.findAllAsync(text)
+        if (text.isEmpty()) current.found = 0 to 0
+    }
+
+    fun findNext(forward: Boolean) = current.web?.findNext(forward)
+
+    /** Android's print dialog, which can also save the page as a PDF. */
+    fun print() {
+        val page = current.web ?: return
+        val activity = holder.baseContext as? Activity ?: return
+        val name = current.name
+        activity.getSystemService(PrintManager::class.java)
+            .print(name, page.createPrintDocumentAdapter(name), PrintAttributes.Builder().build())
+    }
+
+    fun toggleAdsForSite() {
+        val host = current.host.removePrefix("www.")
+        if (host.isEmpty()) return
+        store.change { data ->
+            data.copy(adsAllowed = if (host in data.adsAllowed) data.adsAllowed - host else data.adsAllowed + host)
+        }
+        current.web?.reload()
+    }
+
+    fun adsAllowedHere(): Boolean = adsAllowed(current.host)
+
+    private fun adsAllowed(host: String) = host.removePrefix("www.") in store.data.value.adsAllowed
+
+    fun clearData(history: Boolean, siteData: Boolean) {
+        if (history) store.change { it.copy(history = emptyList()) }
+        if (siteData) {
+            CookieManager.getInstance().removeAllCookies(null)
+            WebStorage.getInstance().deleteAllData()
+            WebView(app).apply { clearCache(true) }.destroy()
+        }
+        say("Browser data cleared")
+    }
+
+    // ---------------------------------------------------------------- downloads
+
+    /** What the site has to see to hand out the file: the same browser, page and login. */
+    fun request(tab: BrowserTab, url: String, name: String? = null, bytes: Long = -1L): DownloadRequest {
+        val headers = LinkedHashMap<String, String>()
+        headers["User-Agent"] = if (tab.desktop) desktopAgent else phoneAgent
+        // As browsers do it: the full address only to the same site, otherwise just the site.
+        if (tab.url.startsWith("http") && !(tab.url.startsWith("https://") && url.startsWith("http://"))) {
+            val sameSite = WebAddress.hostOf(tab.url) == WebAddress.hostOf(url)
+            headers["Referer"] = if (sameSite) tab.url.substringBefore('#') else tab.url.substringBefore("://") + "://" + WebAddress.hostOf(tab.url) + "/"
+        }
+        cookies(tab)?.getCookie(url)?.takeIf { it.isNotBlank() }?.let { headers["Cookie"] = it }
+        return DownloadRequest(url, headers, name, bytes)
+    }
+
+    private fun cookies(tab: BrowserTab): CookieManager? = runCatching {
+        if (tab.private) ProfileStore.getInstance().getProfile(PRIVATE_PROFILE)?.cookieManager else CookieManager.getInstance()
+    }.getOrNull()
+
+    fun offer(tab: BrowserTab, link: MediaLink) {
+        prompt = BrowserPrompt.Download(request(tab, link.url, link.name), link.name)
+    }
+
+    fun offer(tab: BrowserTab, url: String) {
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            say("This kind of link cannot be downloaded")
+            return
+        }
+        val name = Format.sanitizeFileName(url.substringBefore('?').substringBefore('#').substringAfterLast('/'))
+        prompt = BrowserPrompt.Download(request(tab, url), name)
+    }
+
+    /** Looks for players on the page, in addition to what was seen on the network. */
+    fun scanForMedia(tab: BrowserTab = current) {
+        tab.web?.evaluateJavascript(FIND_PLAYERS) { result ->
+            val list = runCatching { JSONArray(result) }.getOrNull() ?: return@evaluateJavascript
+            for (i in 0 until list.length()) list.optString(i).takeIf { it.isNotBlank() }?.let { addMedia(tab, it, "video/mp4") }
+        }
+    }
+
+    private fun addMedia(tab: BrowserTab, url: String, mime: String? = null) {
+        if (tab.media.any { it.url == url }) return
+        val known = MediaFinder.find(url, tab.title) ?: MediaFinder.find(url, tab.title, mime) ?: return
+        if (tab.media.size < MAX_MEDIA) tab.media.add(known)
+    }
+
+    // ---------------------------------------------------------------- one page
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createPage(tab: BrowserTab): WebView = WebView(holder).apply {
+        // Before anything else: it decides where cookies and storage of this page go.
+        if (tab.private) WebViewCompat.setProfile(this, ProfileStore.getInstance().getOrCreateProfile(PRIVATE_PROFILE).name)
+        settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            builtInZoomControls = true
+            displayZoomControls = false
+            setSupportMultipleWindows(true)
+            javaScriptCanOpenWindowsAutomatically = false
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            userAgentString = if (tab.desktop) desktopAgent else phoneAgent
+        }
+        webViewClient = PageEvents(tab)
+        webChromeClient = WindowEvents(tab)
+        setFindListener { index, total, _ -> tab.found = (if (total == 0) 0 else index + 1) to total }
+        setDownloadListener { url, _, disposition, mime, length ->
+            when {
+                url.startsWith("blob:") || url.startsWith("data:") -> say("This site builds the file inside the page, which cannot be downloaded yet")
+                else -> {
+                    val name = Format.parseContentDisposition(disposition)?.let(Format::sanitizeFileName)
+                        ?: Format.ensureExtension(
+                            Format.sanitizeFileName(url.substringBefore('?').substringBefore('#').substringAfterLast('/')),
+                            Format.cleanMimeType(mime) ?: "application/octet-stream"
+                        )
+                    prompt = BrowserPrompt.Download(request(tab, url, bytes = length), name)
+                }
+            }
+            // A tab that was opened only for this download has nothing to show.
+            if (tab.popup && copyBackForwardList().size == 0) main.post { close(tab) }
+        }
+        setOnLongClickListener { onLongPress(this) }
+    }
+
+    private fun onLongPress(page: WebView): Boolean {
+        val hit = page.hitTestResult
+        val extra = hit.extra
+        when (hit.type) {
+            WebView.HitTestResult.SRC_ANCHOR_TYPE -> prompt = BrowserPrompt.Link(extra, null)
+            WebView.HitTestResult.IMAGE_TYPE -> prompt = BrowserPrompt.Link(null, extra)
+            WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
+                // The image is known; the link around it has to be asked for.
+                val answer = Handler(Looper.getMainLooper()) { message ->
+                    prompt = BrowserPrompt.Link(message.data.getString("url"), extra)
+                    true
+                }.obtainMessage()
+                page.requestFocusNodeHref(answer)
+            }
+            else -> return false
+        }
+        return true
+    }
+
+    private inner class PageEvents(private val tab: BrowserTab) : WebViewClient() {
+        /** Runs on a network thread. */
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            val url = request.url.toString()
+            if (!request.isForMainFrame && this@Browser.settings().blockAds &&
+                blocker.blocks(request.url.host.orEmpty()) && !adsAllowed(tab.host)
+            ) {
+                main.post { tab.blocked++ }
+                return WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+            }
+            if (!request.isForMainFrame && request.method == "GET" && MediaFinder.kindOf(url) != null) {
+                main.post { addMedia(tab, url) }
+            }
+            return null
+        }
+
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val address = request.url
+            if (address.scheme == "http" || address.scheme == "https") {
+                if (tab.popup && request.isForMainFrame && this@Browser.settings().blockAds && blocker.blocks(address.host.orEmpty())) {
+                    main.post { close(tab) }
+                    return true
+                }
+                return false
+            }
+            if (request.isForMainFrame && request.hasGesture()) offerApp(address.toString())
+            return true
+        }
+
+        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+            tab.url = url
+            tab.host = WebAddress.hostOf(url)
+            tab.blocked = 0
+            tab.icon = favicon
+            tab.media.clear()
+            tab.progress = 0.05f
+        }
+
+        override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+            if (url == "about:blank") return
+            tab.url = url
+            tab.host = WebAddress.hostOf(url)
+            tab.canGoForward = view.canGoForward()
+        }
+
+        override fun onPageFinished(view: WebView, url: String) {
+            tab.progress = 1f
+            tab.canGoForward = view.canGoForward()
+            if (url == "about:blank") return
+            tab.title = view.title.orEmpty()
+            if (!tab.private && url.startsWith("http")) store.visited(url, tab.title)
+            saveTabs()
+            scanForMedia(tab)
+        }
+
+        override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: android.net.http.SslError) {
+            handler.cancel()
+            if (error.url == view.url || error.url == tab.url) say("The certificate of ${WebAddress.hostOf(error.url)} is not valid, so the page was not opened")
+        }
+
+        override fun onReceivedHttpAuthRequest(view: WebView, handler: HttpAuthHandler, host: String, realm: String) {
+            prompt = BrowserPrompt.Login(host, answer = handler::proceed, cancel = handler::cancel)
+        }
+
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            // The page crashed or Android needed the memory: load it again when it is shown.
+            tabs.filter { it.web === view }.forEach { it.web = null }
+            (view.parent as? android.view.ViewGroup)?.removeView(view)
+            view.destroy()
+            crashes++
+            return true
+        }
+    }
+
+    /** Changes when a page went away, so that the screen asks for a new one. */
+    var crashes by mutableIntStateOf(0)
+        private set
+
+    private fun offerApp(address: String) {
+        val intent = runCatching {
+            if (address.startsWith("intent:")) Intent.parseUri(address, Intent.URI_INTENT_SCHEME) else Intent(Intent.ACTION_VIEW, Uri.parse(address))
+        }.getOrNull() ?: return
+        // A page may only start what any app offers to browsers, never a certain part of an app.
+        intent.addCategory(Intent.CATEGORY_BROWSABLE)
+        intent.component = null
+        intent.selector = null
+        intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        prompt = BrowserPrompt.OpenApp(intent, address.substringBefore(':'))
+    }
+
+    private inner class WindowEvents(private val tab: BrowserTab) : WebChromeClient() {
+        override fun onProgressChanged(view: WebView, newProgress: Int) {
+            tab.progress = newProgress / 100f
+        }
+
+        override fun onReceivedTitle(view: WebView, title: String?) {
+            tab.title = title.orEmpty()
+        }
+
+        override fun onReceivedIcon(view: WebView, icon: Bitmap?) {
+            tab.icon = icon
+        }
+
+        override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
+            if (!isUserGesture && this@Browser.settings().blockPopups) {
+                say("Pop-up blocked")
+                return false
+            }
+            val opened = BrowserTab(ids.incrementAndGet(), tab.private).apply { popup = true; url = "about:blank" }
+            val page = createPage(opened)
+            opened.web = page
+            tabs.add(tabs.indexOf(tab) + 1, opened)
+            select(tabs.indexOf(opened))
+            (resultMsg.obj as WebView.WebViewTransport).webView = page
+            resultMsg.sendToTarget()
+            return true
+        }
+
+        override fun onCloseWindow(window: WebView) {
+            tabs.firstOrNull { it.web === window && it.popup }?.let(::close)
+        }
+
+        override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean =
+            chooseFiles?.invoke(params, callback) ?: false
+
+        override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+            leaveFullScreen()
+            fullScreen = FullScreenVideo(view) { callback.onCustomViewHidden() }
+        }
+
+        override fun onHideCustomView() {
+            fullScreen = null
+        }
+
+        override fun onPermissionRequest(request: PermissionRequest) = request.deny()
+
+        override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) =
+            callback.invoke(origin, false, false)
+    }
+
+    fun leaveFullScreen() {
+        val video = fullScreen ?: return
+        fullScreen = null
+        video.close()
+    }
+
+    private companion object {
+        const val PRIVATE_PROFILE = "amaze-private"
+        const val MAX_MEDIA = 60
+        const val FIND_PLAYERS = "(function(){var r=[];document.querySelectorAll('video,audio').forEach(function(v){" +
+            "[v.currentSrc,v.src].concat([].map.call(v.querySelectorAll('source'),function(s){return s.src}))" +
+            ".forEach(function(u){if(u&&u.indexOf('http')===0&&r.indexOf(u)<0)r.push(u)})});return r})()"
+    }
+}

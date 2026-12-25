@@ -22,8 +22,13 @@ class HttpPartTransport(
     private val control: TransferGuard,
     private val io: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(MAX_THREADS)
 ) : PartTransport {
-    constructor(url: String, write: (ByteBuffer, Long) -> Int, control: TransferGuard) : this(
-        open = { proxy, start, end, guard -> HttpRangeReader.forLane(url, proxy).openRange(start, end, guard) },
+    constructor(
+        url: String,
+        write: (ByteBuffer, Long) -> Int,
+        control: TransferGuard,
+        headers: Map<String, String> = emptyMap()
+    ) : this(
+        open = { proxy, start, end, guard -> HttpRangeReader.forLane(url, proxy, headers).openRange(start, end, guard) },
         write = write,
         control = control
     )
