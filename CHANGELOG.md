@@ -4,6 +4,8 @@ Write what is new under "Unreleased". The Release workflow turns it into the not
 
 ## Unreleased
 
+## 1.5.0
+
 **Finds videos the way 1DM does.** The browser now watches everything a page and the players inside it load, not only addresses that look like a video. Each video is listed with its quality, length and size.
 
 - **Saves streams.** HLS (.m3u8) and DASH (.mpd) streams become one MP4 or WebM file, in the quality you choose. Separate picture and sound are joined. An interrupted stream continues where it stopped.
