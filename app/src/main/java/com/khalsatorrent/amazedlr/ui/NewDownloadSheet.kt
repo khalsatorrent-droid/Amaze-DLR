@@ -2,6 +2,9 @@ package com.khalsatorrent.amazedlr.ui
 
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
+import android.net.Uri
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -36,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -63,6 +67,7 @@ import com.khalsatorrent.amazedlr.ui.components.OutlinedActionButton
 import com.khalsatorrent.amazedlr.ui.components.StatusPill
 import com.khalsatorrent.amazedlr.ui.screens.pickTime
 import com.khalsatorrent.amazedlr.ui.theme.LocalAmazePalette
+import kotlinx.coroutines.launch
 
 private data class QuickLink(val label: String, val url: String)
 
@@ -77,13 +82,15 @@ private val QUICK_LINKS = listOf(
 fun NewDownloadSheet(
     settings: AppSettings,
     onDismiss: () -> Unit,
-    onSubmit: (text: String, startAt: Long) -> Unit
+    onSubmit: (text: String, startAt: Long, useProxies: Boolean) -> Unit,
+    linksIn: suspend (Uri) -> List<String>
 ) {
     val palette = LocalAmazePalette.current
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var url by rememberSaveable { mutableStateOf("") }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
+    var useProxies by rememberSaveable { mutableStateOf(settings.useProxies) }
 
     fun pasteFromClipboard() {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -98,13 +105,23 @@ fun NewDownloadSheet(
     }
 
     val links = remember(url) { Batch.links(url) }
+    val scope = rememberCoroutineScope()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { file ->
+        if (file != null) scope.launch {
+            val found = linksIn(file)
+            if (found.isEmpty()) error = "There are no links in this file" else {
+                url = found.joinToString("\n")
+                error = null
+            }
+        }
+    }
 
     fun submit(startAt: Long = 0L) {
         if (links.isEmpty()) {
             error = "That doesn't look like a valid http:// or https:// link"
         } else {
             error = null
-            onSubmit(url, startAt)
+            onSubmit(url, startAt, useProxies)
         }
     }
 
@@ -281,21 +298,18 @@ fun NewDownloadSheet(
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StatusPill("${settings.connections} lanes", palette.accentMint)
-                    StatusPill("≥ ${Format.formatMbps(settings.minProxySpeedMbps)} proxies", palette.accentCyan)
-                    StatusPill(
-                        if (settings.directFallback) "Direct fallback" else "Proxies only",
-                        palette.accentAmber
-                    )
+                    FilterPill(text = "With proxies", selected = useProxies, onClick = { useProxies = true })
+                    FilterPill(text = "Without proxies", selected = !useProxies, onClick = { useProxies = false })
                 }
                 Spacer(Modifier.height(10.dp))
                 Text(
                     text = buildString {
-                        append("Lane 1 is always direct. Up to ${settings.connections - 1} more lanes pull through free Proxifly and IPLocate proxies that pass the ${Format.formatMbps(settings.minProxySpeedMbps)} speed test on this exact URL.")
-                        if (settings.directFallback) {
-                            append(" If the free lists come up short, unused lanes switch to clearly-labelled direct fallbacks so the download still completes.")
+                        if (!useProxies) {
+                            append("Only direct connections: ${settings.connections} at first, and up to 32 while each one adds speed.")
+                        } else if (settings.directFallback) {
+                            append("Direct connections, up to 32 while each one adds speed. Up to ${settings.connections - 1} of the lanes switch to free proxies that are faster than a direct one.")
                         } else {
-                            append(" With direct fallback off, only qualified proxies join lane 1.")
+                            append("One direct lane and up to ${settings.connections - 1} free proxies that pass the ${Format.formatMbps(settings.minProxySpeedMbps)} speed test on this link.")
                         }
                         if (settings.wifiOnly) {
                             append(" Wi-Fi only is on, so on mobile data this waits until Wi-Fi connects.")
@@ -316,12 +330,19 @@ fun NewDownloadSheet(
                 height = 56.dp
             )
             Spacer(Modifier.height(8.dp))
-            OutlinedActionButton(
-                text = "Start later…",
-                onClick = { if (links.isEmpty()) submit() else pickTime(context) { submit(it) } },
-                enabled = url.isNotBlank(),
-                modifier = Modifier.fillMaxWidth()
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedActionButton(
+                    text = "Start later…",
+                    onClick = { if (links.isEmpty()) submit() else pickTime(context) { submit(it) } },
+                    enabled = url.isNotBlank(),
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedActionButton(
+                    text = "Links from a file",
+                    onClick = { picker.launch(arrayOf("text/*", "application/octet-stream")) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
             Spacer(Modifier.height(9.dp))
             Text(
                 text = "Parts are written straight into the final file in Downloads/AmazeDLR — no merge step.",

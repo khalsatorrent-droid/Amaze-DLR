@@ -99,12 +99,12 @@ class FormatTest {
     fun chunkSize_isAlignedBoundedAndCoversWholeFile() {
         val total = 104_857_600L
         val chunk = Format.computeChunkSize(total, 8)
-        assertEquals(1_638_400L, chunk)
+        assertEquals(262_144L, chunk)
         assertEquals(0L, chunk % Format.CHUNK_ALIGNMENT)
         assertTrue(chunk in Format.MIN_CHUNK_SIZE..Format.MAX_CHUNK_SIZE)
 
         val count = Format.chunkCount(total, chunk)
-        assertEquals(64, count)
+        assertEquals(400, count)
         assertEquals(total, Format.completedBytes((0 until count).toList(), chunk, total))
 
         val evenChunks = (0 until count).filter { it % 2 == 0 }

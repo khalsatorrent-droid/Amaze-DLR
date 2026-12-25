@@ -38,12 +38,15 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.khalsatorrent.amazedlr.core.AppSettings
 import com.khalsatorrent.amazedlr.core.DownloadRequest
+import com.khalsatorrent.amazedlr.core.FileKind
 import com.khalsatorrent.amazedlr.core.Format
 import com.khalsatorrent.amazedlr.core.TransferGuard
 import com.khalsatorrent.amazedlr.network.DirectProbe
 import com.khalsatorrent.amazedlr.stream.StreamFetcher
 import com.khalsatorrent.amazedlr.stream.StreamRefused
 import com.khalsatorrent.amazedlr.stream.TrackSource
+import com.khalsatorrent.amazedlr.sites.SiteWeb
+import com.khalsatorrent.amazedlr.torrent.Torrents
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -54,6 +57,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.io.ByteArrayInputStream
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -87,6 +91,9 @@ class Browser(
     var prompt by mutableStateOf<BrowserPrompt?>(null)
     var fullScreen by mutableStateOf<FullScreenVideo?>(null)
         private set
+
+    /** Set by the screen; opens links the app has its own way for, such as magnet links. */
+    var openSite: ((String) -> Unit)? = null
 
     /** Set by the screen; opens the system's file picker for uploads. */
     var chooseFiles: ((WebChromeClient.FileChooserParams, ValueCallback<Array<Uri>>) -> Boolean)? = null
@@ -350,6 +357,23 @@ class Browser(
         }
     }
 
+    /** Files the page links to or shows, in the order of the page. */
+    fun filesOnPage(tab: BrowserTab, answer: (List<MediaLink>) -> Unit) {
+        val page = tab.web ?: return answer(emptyList())
+        page.evaluateJavascript(FIND_FILES) { result ->
+            val list = runCatching { JSONArray(result) }.getOrNull() ?: JSONArray()
+            val files = (0 until list.length()).mapNotNull { index ->
+                val entry = list.optJSONArray(index) ?: return@mapNotNull null
+                val url = entry.optString(0)
+                val isPicture = entry.optInt(1) == 1
+                if (!url.startsWith("http") || (!isPicture && !Format.looksLikeFile(url))) return@mapNotNull null
+                val name = Format.sanitizeFileName(url.substringBefore('?').substringBefore('#').substringAfterLast('/'))
+                MediaLink(url, MediaKind.FILE, if (isPicture && Format.fileKind(name) == FileKind.OTHER) "$name.jpg" else name)
+            }
+            answer(files.distinctBy { it.url })
+        }
+    }
+
     private fun addMedia(tab: BrowserTab, link: MediaLink) {
         val index = tab.media.indexOfFirst { MediaFinder.same(it.url, link.url) }
         if (index >= 0) {
@@ -419,7 +443,8 @@ class Browser(
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addWebMessageListener(this, PageWatcher.CHANNEL, setOf("*")) { _, message, origin, isMainFrame, _ ->
-                message.data?.let(PageWatcher::read)?.let { onReport(tab, it, origin, isMainFrame) }
+                val text = message.data.orEmpty()
+                PageWatcher.readPiece(text)?.let(::onPiece) ?: PageWatcher.read(text)?.let { onReport(tab, it, origin, isMainFrame) }
             }
             WebViewCompat.addDocumentStartJavaScript(this, PageWatcher.SCRIPT, setOf("*"))
         }
@@ -428,7 +453,14 @@ class Browser(
         setFindListener { index, total, _ -> tab.found = (if (total == 0) 0 else index + 1) to total }
         setDownloadListener { url, _, disposition, mime, length ->
             when {
-                url.startsWith("blob:") || url.startsWith("data:") -> say("This site builds the file inside the page, which cannot be downloaded yet")
+                url.startsWith("blob:") || url.startsWith("data:") -> {
+                    val ticket = UUID.randomUUID().toString()
+                    tickets += ticket
+                    evaluateJavascript(PageWatcher.askFor(url, ticket), null)
+                    say("Saving the file…")
+                }
+                mime == "application/x-bittorrent" || Format.parseContentDisposition(disposition)?.endsWith(".torrent", ignoreCase = true) == true ||
+                    url.substringBefore('?').endsWith(".torrent", ignoreCase = true) -> loadTorrent(tab, url)
                 else -> {
                     val name = Format.parseContentDisposition(disposition)?.let(Format::sanitizeFileName)
                         ?: Format.ensureExtension(
@@ -442,6 +474,27 @@ class Browser(
             if (tab.popup && copyBackForwardList().size == 0) main.post { close(tab) }
         }
         setOnLongClickListener { onLongPress(this) }
+    }
+
+    /** Files that pages were asked for. Everything else a page sends is ignored. */
+    private val tickets = HashSet<String>()
+
+    /** Set by the screen; stores a file that a page has made itself. */
+    var savePiece: ((PageWatcher.Piece) -> Unit)? = null
+
+    private fun onPiece(piece: PageWatcher.Piece) {
+        if (piece.ticket !in tickets) return
+        if (piece.failed || piece.offset + piece.data.size >= piece.size) tickets.remove(piece.ticket)
+        if (piece.failed) say("The page did not hand out this file") else savePiece?.invoke(piece)
+    }
+
+    /** A .torrent file only describes what to download, so it is opened instead of saved. */
+    private fun loadTorrent(tab: BrowserTab, url: String) {
+        val request = request(tab, url)
+        scope.launch {
+            val link = withContext(Dispatchers.IO) { runCatching { Torrents.import(SiteWeb.bytes(url, headers = request.headers)) } }
+            link.onSuccess { openSite?.invoke(it) }.onFailure { say((it as? StreamRefused)?.message ?: "The torrent could not be loaded") }
+        }
     }
 
     private fun onReport(tab: BrowserTab, report: PageWatcher.Report, origin: Uri, isMainFrame: Boolean) {
@@ -503,7 +556,15 @@ class Browser(
                 }
                 return false
             }
-            if (request.isForMainFrame && request.hasGesture()) offerApp(address.toString())
+            if (address.scheme == "magnet") {
+                // Often opened by a script or in a window of its own, so a tap is not required.
+                main.post {
+                    openSite?.invoke(address.toString())
+                    if (tab.popup && view.copyBackForwardList().size == 0) close(tab)
+                }
+            } else if (request.isForMainFrame && request.hasGesture()) {
+                offerApp(address.toString())
+            }
             return true
         }
 
@@ -627,6 +688,11 @@ class Browser(
     private companion object {
         const val PRIVATE_PROFILE = "amaze-private"
         const val MAX_MEDIA = 60
+
+        /** Links, and pictures that are more than an icon. */
+        const val FIND_FILES = "(function(){var r=[];document.querySelectorAll('a[href]').forEach(function(a){r.push([a.href,0])});" +
+            "document.querySelectorAll('img').forEach(function(i){if(i.naturalWidth>=200&&i.naturalHeight>=200)r.push([i.currentSrc||i.src,1])});" +
+            "document.querySelectorAll('video,audio,source').forEach(function(v){if(v.src)r.push([v.src,0])});return r.slice(0,3000)})()"
         const val FIND_PLAYERS = "(function(){var r=[];document.querySelectorAll('video,audio').forEach(function(v){" +
             "[v.currentSrc,v.src].concat([].map.call(v.querySelectorAll('source'),function(s){return s.src}))" +
             ".forEach(function(u){if(u&&u.indexOf('http')===0&&r.indexOf(u)<0)r.push(u)})});return r})()"

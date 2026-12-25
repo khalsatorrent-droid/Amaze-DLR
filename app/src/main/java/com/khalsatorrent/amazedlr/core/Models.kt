@@ -73,6 +73,8 @@ data class DownloadItem(
     val minProxySpeedMbps: Double = ProxyGate.DEFAULT_MBPS,
     val proxiesFound: Int = 0,
     val directFallback: Boolean = true,
+    /** False downloads with direct connections only. Can be changed while it runs. */
+    val useProxies: Boolean = true,
     val statusMessage: String? = null,
     val scanTested: Int = 0,
     val scanTotal: Int = 0,
@@ -89,6 +91,10 @@ data class DownloadItem(
     /** The site that has to be asked for the file at every start, and what was chosen there. */
     val site: String? = null,
     val choice: String = "",
+    /** Everything a download with several files has saved. [storageUri] or [localPath] is the largest. */
+    val files: List<String> = emptyList(),
+    /** Kept inside the app and only listed after unlocking. */
+    val hidden: Boolean = false,
     val wait: WaitReason? = null,
     /** When a waiting download starts, 0 when that depends on something else. */
     val startAt: Long = 0,
@@ -155,6 +161,8 @@ data class AppSettings(
     val minProxySpeedMbps: Double = ProxyGate.DEFAULT_MBPS,
     val scanLimit: Int = ProxyGate.DEFAULT_SCAN_LIMIT,
     val directFallback: Boolean = true,
+    /** For new downloads; each one can be changed. */
+    val useProxies: Boolean = true,
     val wifiOnly: Boolean = false,
     val themeMode: String = "dark",
     val autoStartShared: Boolean = true,
@@ -170,6 +178,10 @@ data class AppSettings(
     val autoRetry: Boolean = true,
     /** Videos, music and so on each get a folder of their own. */
     val sortFolders: Boolean = false,
+    /** Chosen with Android's folder picker; null is Downloads/AmazeDLR. */
+    val folder: String? = null,
+    /** Offer to download a link that was copied in another app. */
+    val watchClipboard: Boolean = true,
     /** Look for new versions of the app when it starts. */
     val checkUpdates: Boolean = true
 )

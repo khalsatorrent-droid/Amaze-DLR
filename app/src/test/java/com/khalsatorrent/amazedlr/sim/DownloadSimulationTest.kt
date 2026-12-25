@@ -33,11 +33,25 @@ class DownloadSimulationTest {
 
     @Test
     fun replacingFailedProxiesKeepsTheLanesBusy() {
-        for (scenario in listOf(BAD_LIMITED, BAD_PER_CONNECTION, FEW_BAD_LIMITED, GOOD_LIMITED, THROTTLES_LATER)) {
+        for (scenario in listOf(BAD_LIMITED, FEW_BAD_LIMITED, GOOD_LIMITED, THROTTLES_LATER)) {
             val (before, after) = compare(scenario)
             assertTrue("${scenario.name}: ${before[0]} s -> ${after[0]} s", after[0] < before[0] * 0.8)
             assertTrue("${scenario.name}: lanes on proxies ${after[1]}", after[1] > before[1])
         }
+    }
+
+    @Test
+    fun opensMoreDirectLanesWhereTheServerLimitsEachConnection() {
+        val (before, after) = compare(BAD_PER_CONNECTION)
+        assertTrue("${before[0]} s -> ${after[0]} s", after[0] < before[0] * 0.4)
+        // As in the log of a real download: 100 Mbps at home, 3.5 for each connection, which ran at 32 Mbps.
+        val fast = average(FAST_PHONE) { world, clock, seed -> SimDownload(world, clock, SIZE).run(seed) }
+        val usual = average(FAST_PHONE) { world, clock, seed -> SimDownload(world, clock, SIZE, maxLanes = 8).run(seed) }
+        assertTrue("${usual[0]} s with 8 lanes, ${fast[0]} s with more", fast[0] < usual[0] * 0.75)
+        // A server that accepts only a few connections: nothing is lost by trying.
+        val few = average(FEW_CONNECTIONS) { world, clock, seed -> SimDownload(world, clock, SIZE).run(seed) }
+        val asBefore = average(FEW_CONNECTIONS) { world, clock, seed -> SimDownload(world, clock, SIZE, maxLanes = 8).run(seed) }
+        assertTrue("${asBefore[0]} s, ${few[0]} s", few[0] < asBefore[0] * 1.1)
     }
 
     @Test
@@ -63,6 +77,8 @@ class DownloadSimulationTest {
             name = "better proxies, server fast for 10 s and limited then", trouble = GOOD, burstSeconds = 10.0, directTotalAfterBurst = 4.0
         )
         private val BAD_PER_CONNECTION = BASE.copy(name = "bad proxies, 1 Mbps per connection", trouble = BAD, directPerConnection = 1.0)
+        private val FAST_PHONE = BASE.copy(name = "phone on 100 Mbps, 3.5 Mbps per connection", trouble = BAD, linkMbps = 100.0, directPerConnection = 3.5, directTotal = 1_000.0, medianMbps = 8.0)
+        private val FEW_CONNECTIONS = FAST_PHONE.copy(name = "the same, at most 6 connections", directMax = 6)
         private val BAD_UNLIMITED = BASE.copy(name = "bad proxies, server without limits", trouble = BAD)
         private val GOOD_SLOW_PHONE = BASE.copy(name = "better proxies, phone on 10 Mbps", trouble = GOOD, linkMbps = 10.0)
 

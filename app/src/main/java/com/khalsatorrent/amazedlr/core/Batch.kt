@@ -4,7 +4,7 @@ package com.khalsatorrent.amazedlr.core
 object Batch {
     const val MAX_LINKS = 500
     private val range = Regex("""\[(\d+)-(\d+)]""")
-    private val link = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
+    private val link = Regex("""(?:https?://|magnet:\?)\S+""", RegexOption.IGNORE_CASE)
 
     /**
      * Finds every link in [text]. A link may contain one range of numbers:

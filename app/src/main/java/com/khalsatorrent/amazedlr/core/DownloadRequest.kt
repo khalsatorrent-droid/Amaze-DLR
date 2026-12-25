@@ -16,7 +16,9 @@ data class DownloadRequest(
     val site: String? = null,
     val choice: String = "",
     /** Start at this time instead of now. */
-    val startAt: Long = 0L
+    val startAt: Long = 0L,
+    /** Null takes what the settings say. */
+    val useProxies: Boolean? = null
 )
 
 /**

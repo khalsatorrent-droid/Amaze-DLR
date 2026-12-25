@@ -1,5 +1,6 @@
 package com.khalsatorrent.amazedlr.download
 
+import java.util.BitSet
 import kotlin.math.min
 
 /**
@@ -10,12 +11,16 @@ import kotlin.math.min
  * downloaded is fetched twice. Near the end of a file, idle lanes take over part of
  * the slowest remaining piece instead of waiting for it.
  *
+ * Lanes start far apart, each in the middle of the largest stretch nobody works on, and
+ * go on into the next part over the same connection. Asking for every part anew would
+ * cost a round trip each time, which through a proxy is often half a second.
+ *
  * Thread-safe.
  */
 class PartBoard(
     private val totalBytes: Long,
     private val chunkSize: Long,
-    totalChunks: Int,
+    private val totalChunks: Int,
     completed: Collection<Int>,
     private val onChunkComplete: (lane: Int, chunk: Int) -> Unit = { _, _ -> }
 ) {
@@ -35,7 +40,9 @@ class PartBoard(
 
     private val lock = Any()
     private val returned = ArrayDeque<Missing>()
-    private val fresh = ArrayDeque<Int>()
+
+    /** Parts nobody has started. */
+    private val fresh = BitSet(totalChunks)
     private val left = HashMap<Int, Long>()
     private val active = LinkedHashSet<Piece>()
     private var missingBytes = 0L
@@ -44,13 +51,16 @@ class PartBoard(
         val done = completed.toHashSet()
         for (chunk in 0 until totalChunks) {
             if (chunk in done) continue
-            fresh.add(chunk)
+            fresh.set(chunk)
             left[chunk] = endOf(chunk) - startOf(chunk)
             missingBytes += endOf(chunk) - startOf(chunk)
         }
     }
 
     val isDone: Boolean get() = synchronized(lock) { left.isEmpty() }
+
+    /** Bytes still to come. */
+    val missing: Long get() = synchronized(lock) { missingBytes }
 
     private fun startOf(chunk: Int) = chunk * chunkSize
     private fun endOf(chunk: Int) = min(totalBytes, startOf(chunk) + chunkSize)
@@ -71,8 +81,43 @@ class PartBoard(
 
     private fun nextGap(): Missing? {
         returned.removeFirstOrNull()?.let { return it }
-        val chunk = fresh.removeFirstOrNull() ?: return null
+        val chunk = farthestFresh() ?: return null
+        fresh.clear(chunk)
         return Missing(chunk, startOf(chunk), endOf(chunk))
+    }
+
+    /** Where a new lane can work longest before it meets another one. */
+    private fun farthestFresh(): Int? {
+        val busy = active.mapNotNullTo(HashSet()) { piece -> piece.chunk.takeIf { piece.end == endOf(it) } }
+        var best: Int? = null
+        var longest = 0
+        var start = fresh.nextSetBit(0)
+        while (start >= 0) {
+            val end = fresh.nextClearBit(start)
+            val length = end - start
+            // The lane before this stretch is on its way into it: leave it the first half.
+            val mine = if (start - 1 in busy) (length + 1) / 2 else length
+            if (mine > longest) {
+                longest = mine
+                best = end - mine
+            }
+            start = fresh.nextSetBit(end)
+        }
+        return best
+    }
+
+    /** How far a request for [piece] may reach: to the end of the free parts that follow it. */
+    fun reach(piece: Piece): Long = synchronized(lock) {
+        if (piece.end < endOf(piece.chunk)) return piece.end
+        min(totalBytes, fresh.nextClearBit(piece.chunk + 1) * chunkSize)
+    }
+
+    /** The part after the finished [piece], if it is still free and within [reach]. */
+    fun follow(piece: Piece, reach: Long, now: Long): Piece? = synchronized(lock) {
+        val chunk = piece.chunk + 1
+        if (chunk >= totalChunks || piece.position < endOf(piece.chunk) || endOf(chunk) > reach || !fresh.get(chunk)) return null
+        fresh.clear(chunk)
+        activate(piece.lane, chunk, startOf(chunk), endOf(chunk), now)
     }
 
     /**

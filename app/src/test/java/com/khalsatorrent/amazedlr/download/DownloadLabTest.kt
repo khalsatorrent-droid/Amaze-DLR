@@ -89,10 +89,10 @@ class DownloadLabTest {
                 if (proxy != null) served += proxy.url
             }
         }
-        val tuning = LaneTuning(warmUpMs = 200, measureOneMs = 300, measureAllMs = 500)
+        val tuning = LaneTuning(warmUpMs = 200, paceMs = 400, worthTuningMs = 500)
         val error = withTimeout(60_000) {
             val search = launch { finder.run() }
-            LaneScheduler(board, transport, finder, 5, fallback, 1.0, { control.shouldStop }, listener, tuning).run()
+            LaneScheduler(board, transport, finder, 5, fallback, 1.0, { control.shouldStop }, listener, tuning, maxLanes = 32).run()
                 .also { search.cancel() }
         }
         Outcome(error, retired, served)
@@ -119,6 +119,7 @@ class DownloadLabTest {
         assertNull(outcome.error)
         assertArrayEquals(file, received)
         assertEquals(emptyList<String>(), outcome.retired)
-        assertTrue("${clients.size} connections", clients.size >= 5)
+        // The server gives each connection 5 Mbps, so more than the usual five lanes pay off.
+        assertTrue("${clients.size} connections", clients.size > 9)
     }
 }

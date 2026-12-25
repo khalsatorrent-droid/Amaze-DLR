@@ -1,0 +1,43 @@
+package com.khalsatorrent.amazedlr.torrent
+
+import android.os.Build
+import com.khalsatorrent.amazedlr.core.AppLog
+import com.khalsatorrent.amazedlr.stream.StreamRefused
+import org.libtorrent4j.SessionManager
+import org.libtorrent4j.SessionParams
+import org.libtorrent4j.SettingsPack
+
+/** The connection to other people's torrents. It only runs while something needs it. */
+internal object TorrentSession {
+    private var manager: SessionManager? = null
+    private var users = 0
+
+    @Synchronized
+    fun acquire(): SessionManager {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) throw StreamRefused("Torrents need Android 9 or newer")
+        val running = manager ?: try {
+            SessionManager().also { session ->
+                session.start(SessionParams(SettingsPack().connectionsLimit(120).uploadRateLimit(UPLOAD_LIMIT)))
+                AppLog.log { "torrent session started" }
+            }
+        } catch (e: LinkageError) {
+            throw StreamRefused("Torrents do not work on this phone (${e.javaClass.simpleName})")
+        }
+        manager = running
+        users++
+        return running
+    }
+
+    @Synchronized
+    fun release() {
+        if (--users > 0) return
+        users = 0
+        val last = manager ?: return
+        manager = null
+        Thread({ runCatching { last.stop() } }, "amaze-torrent-stop").start()
+        AppLog.log { "torrent session stopped" }
+    }
+
+    /** Whoever downloads a torrent also gives parts of it to others; this keeps that small on mobile networks. */
+    private const val UPLOAD_LIMIT = 200 * 1024
+}

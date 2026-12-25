@@ -42,7 +42,7 @@ class LaneSchedulerTest {
             override suspend fun fetch(proxy: ProxyCandidate?, sink: PartSink) = fetch(proxy, sink)
         }
         val error = clock.run {
-            LaneScheduler(board, transport, supply, 8, fallback, 1.0, stop, nowMs = { clock.now }).run()
+            LaneScheduler(board, transport, supply, 8, fallback, 1.0, stop, nowMs = { clock.now }, maxLanes = 32).run()
         }
         return Triple(error, board, clock.now / 1000.0)
     }
@@ -125,7 +125,7 @@ class LaneSchedulerTest {
             }
         }
         val error = clock.run {
-            LaneScheduler(board, transport, Supply(proxies(0)), 8, true, 1.0, { false }, nowMs = { clock.now }).run()
+            LaneScheduler(board, transport, Supply(proxies(0)), 8, true, 1.0, { false }, nowMs = { clock.now }, maxLanes = 32).run()
         }
         assertNull(error)
         assertTrue(board.isDone)
@@ -157,5 +157,91 @@ class LaneSchedulerTest {
             }
         }
         assertEquals(1.0, limited.minSpeedMbps, 0.0)
+    }
+
+    @Test
+    fun aSilentConnectionIsReplacedWithinSeconds() {
+        // The second direct connection never says anything; the network library would wait 20 s.
+        var opened = 0
+        val (error, board, seconds) = download(Supply(proxies(0))) { _, sink ->
+            if (++opened == 2) delay(600_000) else flow(sink)
+        }
+        assertNull(error)
+        assertTrue(board.isDone)
+        assertTrue("$seconds s", seconds < 12)
+    }
+
+    @Test
+    fun aProxyThatFadesMakesRoomForTheNext() {
+        val supply = Supply(proxies(9))
+        val used = HashMap<String, Long>()
+        download(supply, fallback = false) { proxy, sink ->
+            if (proxy == null) while (sink.room() > 0) { delay(500); sink.stored(minOf(sink.room(), 16_384L).toInt()) }
+            else {
+                var got = 0L
+                while (sink.room() > 0) {
+                    delay(100)
+                    // 10 Mbps at first, then 2, which is still above the limit of 1; 7 lanes, 9 proxies.
+                    val count = minOf(sink.room(), if (used.getOrDefault(proxy.url, 0L) + got < 2_000_000L) 131_072L else 25_000L).toInt()
+                    sink.stored(count)
+                    got += count
+                }
+                used.merge(proxy.url, got, Long::plus)
+            }
+        }
+        assertTrue("${supply.retired}", "slowed down" in supply.retired)
+        assertEquals(9, used.size)
+    }
+
+    @Test
+    fun withoutProxies_everyLaneIsDirect() {
+        val clock = VirtualTime()
+        val board = PartBoard(size * 4, 1024 * 1024, 80, emptyList())
+        val supply = object : ProxySupply {
+            override val wanted get() = false
+            override val changes = MutableStateFlow(0)
+            override var minSpeedMbps = 0.0
+            override val available get() = false
+            override fun take(): ProxyCandidate? = null
+            override fun retire(proxy: ProxyCandidate, reason: String, bytes: Long) = Unit
+        }
+        var most = 0
+        var now = 0
+        val transport = object : PartTransport {
+            override suspend fun fetch(proxy: ProxyCandidate?, sink: PartSink) {
+                assertNull(proxy)
+                most = maxOf(most, ++now)
+                try { flow(sink) } finally { now-- }
+            }
+        }
+        // Even when the user otherwise wants proxies only.
+        val error = clock.run { LaneScheduler(board, transport, supply, 8, false, 1.0, { false }, nowMs = { clock.now }, maxLanes = 32).run() }
+        assertNull(error)
+        assertTrue(board.isDone)
+        assertEquals(32, most)
+    }
+
+    @Test
+    fun extraLanesCloseWhenTheyBringNothing() {
+        // The server gives this address 40 Mbps, however many connections there are.
+        var now = 0
+        val open = ArrayList<Int>()
+        val clock = VirtualTime()
+        val board = PartBoard(size * 8, 1024 * 1024, 160, emptyList())
+        val transport = object : PartTransport {
+            override suspend fun fetch(proxy: ProxyCandidate?, sink: PartSink) {
+                now++
+                try {
+                    while (sink.room() > 0) {
+                        delay(100)
+                        open += now
+                        sink.stored(minOf(sink.room(), 500_000L / now).toInt())
+                    }
+                } finally { now-- }
+            }
+        }
+        assertNull(clock.run { LaneScheduler(board, transport, Supply(proxies(0)), 8, true, 1.0, { false }, nowMs = { clock.now }, maxLanes = 32).run() })
+        assertEquals(16, open.max())
+        assertTrue("mostly the usual lanes", open.count { it <= 8 } > open.size / 2)
     }
 }

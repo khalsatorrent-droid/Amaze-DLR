@@ -3,6 +3,7 @@ package com.khalsatorrent.amazedlr.sites
 import com.khalsatorrent.amazedlr.core.DownloadRequest
 import com.khalsatorrent.amazedlr.stream.StreamQuality
 import com.khalsatorrent.amazedlr.stream.StreamRefused
+import com.khalsatorrent.amazedlr.torrent.Torrents
 
 /** Something behind a link to a site, for the user to choose from. */
 data class SiteChoice(
@@ -18,8 +19,12 @@ data class SiteOffer(
     val detail: String,
     val choices: List<SiteChoice>,
     /** Files of a folder can be taken together; qualities of one video cannot. */
-    val pickMany: Boolean = false
+    val pickMany: Boolean = false,
+    /** Set when everything chosen is one download, given the positions in [choices]. */
+    val combine: ((List<Int>) -> DownloadRequest)? = null
 )
+
+internal fun filesText(count: Int) = if (count == 1) "One file" else "$count files"
 
 /** Where the chosen thing is at this moment. */
 sealed interface SiteSource {
@@ -33,6 +38,8 @@ sealed interface SiteSource {
         /** For sites that count or check the address the file goes to. */
         val directOnly: Boolean = false
     ) : SiteSource
+
+    class Torrent(val description: ByteArray, val files: Set<Int>) : SiteSource
 }
 
 /** The site only gives this to people who are logged in. [page] is where to do that. */
@@ -60,7 +67,7 @@ interface Site {
 }
 
 object Sites {
-    private val all: List<Site> = listOf(YouTube, Mega, GoogleDrive, TeraBox)
+    private val all: List<Site> = listOf(YouTube, Mega, GoogleDrive, TeraBox, Torrents)
 
     fun of(url: String): Site? = all.firstOrNull { it.handles(url) }
 

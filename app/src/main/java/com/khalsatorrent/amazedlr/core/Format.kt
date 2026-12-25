@@ -13,6 +13,7 @@ import kotlin.math.min
 object Format {
     const val MIN_MULTIPART_BYTES = 1_048_576L
     const val MIN_CHUNK_SIZE = 65_536L
+    private const val USUAL_MIN_CHUNK_SIZE = 262_144L
     const val MAX_CHUNK_SIZE = 8_388_608L
     const val CHUNK_ALIGNMENT = 65_536L
 
@@ -90,6 +91,7 @@ object Format {
     fun normalizeUrl(input: String): String? {
         val trimmed = input.trim()
         if (trimmed.isEmpty()) return null
+        if (trimmed.startsWith("magnet:?", ignoreCase = true)) return trimmed.takeWhile { !it.isWhitespace() }
         val match = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE).find(trimmed) ?: return null
         var candidate = match.value.trimEnd('.', ',', ';', '!', '?', ')', ']', '}')
         while (candidate.endsWith(")") && candidate.count { it == '(' } < candidate.count { it == ')' }) {
@@ -214,8 +216,11 @@ object Format {
     fun computeChunkSize(totalBytes: Long, connections: Int): Long {
         if (totalBytes <= 0L) return MIN_CHUNK_SIZE
         val lanes = connections.coerceAtLeast(1)
-        val target = totalBytes / (lanes.toLong() * 8L)
-        val clamped = target.coerceIn(MIN_CHUNK_SIZE, MAX_CHUNK_SIZE)
+        // Small parts, because only whole parts survive an interruption. Lanes run on from one
+        // part into the next over the same connection, so small ones cost nothing.
+        val target = totalBytes / (lanes.toLong() * 64L)
+        val least = (totalBytes / (lanes * 2L)).coerceIn(MIN_CHUNK_SIZE, USUAL_MIN_CHUNK_SIZE)
+        val clamped = target.coerceIn(least, MAX_CHUNK_SIZE)
         val aligned = (clamped / CHUNK_ALIGNMENT).coerceAtLeast(1L) * CHUNK_ALIGNMENT
         return aligned.coerceAtMost(max(MIN_CHUNK_SIZE, totalBytes))
     }
@@ -248,6 +253,12 @@ object Format {
     }
 
     fun countryLabel(country: String?): String = country?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.US) ?: "??"
+
+    /** Whether a link leads to a file rather than a page, judging by its end. */
+    fun looksLikeFile(url: String): Boolean {
+        val name = url.substringBefore('?').substringBefore('#').substringAfter("://").substringAfter('/', "").substringAfterLast('/')
+        return '.' in name && fileKind(name) != FileKind.OTHER
+    }
 
     /** Folder inside Downloads for a file, ending with a slash. */
     fun folderFor(fileName: String, sorted: Boolean): String = "AmazeDLR/" + if (!sorted) "" else when (fileKind(fileName)) {

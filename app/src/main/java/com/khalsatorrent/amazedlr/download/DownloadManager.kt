@@ -3,6 +3,7 @@ package com.khalsatorrent.amazedlr.download
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.webkit.CookieManager
 import androidx.core.content.ContextCompat
 import com.khalsatorrent.amazedlr.core.AppLog
@@ -30,13 +31,18 @@ import com.khalsatorrent.amazedlr.storage.DownloadStore
 import com.khalsatorrent.amazedlr.storage.LogStore
 import com.khalsatorrent.amazedlr.storage.ProxyPoolStore
 import com.khalsatorrent.amazedlr.storage.SettingsStore
+import com.khalsatorrent.amazedlr.storage.StorageHandle
 import com.khalsatorrent.amazedlr.storage.StorageManager
+import com.khalsatorrent.amazedlr.sites.Mega
 import com.khalsatorrent.amazedlr.sites.SiteLoginNeeded
 import com.khalsatorrent.amazedlr.sites.SiteSource
 import com.khalsatorrent.amazedlr.sites.Sites
 import com.khalsatorrent.amazedlr.stream.StreamQuality
 import com.khalsatorrent.amazedlr.stream.StreamRefused
+import com.khalsatorrent.amazedlr.torrent.TorrentEngine
 import java.io.IOException
+import java.util.zip.ZipInputStream
+import java.nio.ByteBuffer
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -61,7 +67,7 @@ class DownloadManager private constructor(context: Context) {
     private val store = DownloadStore(appContext)
     private val settingsStore = SettingsStore(appContext)
     private val poolStore = ProxyPoolStore(appContext)
-    private val storage = StorageManager(appContext) { _settings.value.sortFolders }
+    private val storage = StorageManager(appContext, { _settings.value.sortFolders }, { _settings.value.folder })
     private val network = NetworkMonitor(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
@@ -109,11 +115,14 @@ class DownloadManager private constructor(context: Context) {
             tested = fresh.size,
             totalCandidates = fresh.size,
             found = fresh.sortedByDescending { it.speedMbps },
-            target = (_settings.value.connections - 1).coerceAtLeast(0),
+            target = poolTarget(_settings.value),
             message = "Cached results from earlier scans — every proxy is re-tested before use",
             finishedAt = fresh.maxOfOrNull { it.lastTestedAt }
         )
     }
+
+    /** Good proxies to have at hand: three for every proxy lane. */
+    private fun poolTarget(settings: AppSettings) = (settings.connections - 1) * FinderTuning().poolFactor
 
     private fun saveBook() = poolStore.save(book.snapshot())
 
@@ -181,7 +190,24 @@ class DownloadManager private constructor(context: Context) {
         startDue()
     }
 
-    fun scanProxyPool() {
+    fun scanProxyPool() = scanProxyPool(shouldStop = { false })
+
+    /**
+     * Fills the stock of good proxies after a download, so that the next one starts with
+     * them. Not on mobile data, because the speed tests take some, and never in the way of
+     * a download.
+     */
+    private fun restock() {
+        scope.launch {
+            delay(RESTOCK_DELAY_MS)
+            val settings = _settings.value
+            val fresh = book.snapshot().count { System.currentTimeMillis() - it.lastTestedAt < FRESH_MS }
+            if (!settings.useProxies || activeJobs.isNotEmpty() || fresh >= poolTarget(settings) || !network.isUnmetered()) return@launch
+            scanProxyPool(shouldStop = { activeJobs.isNotEmpty() })
+        }
+    }
+
+    private fun scanProxyPool(shouldStop: () -> Boolean) {
         if (_proxyScan.value.active) return
         if (!manualScanRunning.compareAndSet(false, true)) return
         scope.launch {
@@ -196,11 +222,12 @@ class DownloadManager private constructor(context: Context) {
                                 Format.computeChunkSize(ProxyScanner.POOL_TEST_SIZE, s.connections)
                             ),
                             server = Format.hostOf(ProxyScanner.POOL_TEST_URL),
-                            count = (s.connections - 1).coerceAtLeast(1),
+                            count = poolTarget(s),
                             gateMbps = s.minProxySpeedMbps,
                             maxCandidates = s.scanLimit
                         ),
-                        onState = { state -> _proxyScan.value = state }
+                        shouldStop = shouldStop,
+                        onState = { state -> _proxyScan.value = state.copy(found = (state.found + book.snapshot()).distinctBy { it.url }) }
                     )
                 }
                 saveBook()
@@ -217,6 +244,12 @@ class DownloadManager private constructor(context: Context) {
                 manualScanRunning.set(false)
             }
         }
+    }
+
+    /** Works at once, also while the download runs. */
+    fun setUseProxies(id: String, use: Boolean) {
+        updateItem(id, forcePersist = true) { it.copy(useProxies = use) }
+        AppLog.log { "dl ${id.take(4)} proxies ${if (use) "on" else "off"}" }
     }
 
     fun enqueue(request: DownloadRequest) = enqueueAll(listOf(request))
@@ -236,7 +269,8 @@ class DownloadManager private constructor(context: Context) {
                 connections = settings.connections.coerceIn(8, 16),
                 minProxySpeedMbps = ProxyGate.sanitize(settings.minProxySpeedMbps),
                 directFallback = settings.directFallback,
-                stream = request.stream || request.site != null,
+                useProxies = request.useProxies ?: settings.useProxies,
+                stream = request.stream,
                 streamHeight = request.streamHeight,
                 site = request.site,
                 choice = request.choice,
@@ -412,7 +446,7 @@ class DownloadManager private constructor(context: Context) {
             else -> Format.ensureExtension(typed, item.mimeType)
         }
         val renamed = storage.rename(item, name) ?: return false
-        updateItem(id, forcePersist = true) { it.copy(fileName = renamed.fileName, chosenName = renamed.fileName, localPath = renamed.localPath) }
+        updateItem(id, forcePersist = true) { it.copy(fileName = renamed.fileName, chosenName = renamed.fileName, localPath = renamed.localPath, storageUri = renamed.storageUri) }
         return true
     }
 
@@ -440,6 +474,109 @@ class DownloadManager private constructor(context: Context) {
         }
         digests.mapValues { (_, digest) -> digest.digest().joinToString("") { "%02x".format(it) } }
     }.getOrNull()
+
+    /** Hides a finished download or shows it again. */
+    fun setHidden(id: String, hidden: Boolean): Result<Unit> = runCatching {
+        val item = item(id) ?: throw IOException("The download is no longer there")
+        if (item.files.size > 1) throw IOException("Downloads with several files cannot be hidden")
+        val moved = storage.move(item, intoApp = hidden)
+        updateItem(id, forcePersist = true) { it.copy(hidden = moved.hidden, storageUri = moved.storageUri, localPath = moved.localPath, files = emptyList()) }
+    }
+
+    private class PageFile(val item: DownloadItem, val handle: StorageHandle)
+
+    private val pageFiles = HashMap<String, PageFile>()
+
+    /** Stores a file that arrives in pieces from a page, one after the other. Returns its name once it is complete. */
+    @Synchronized
+    fun savePageFile(ticket: String, name: String, mime: String, size: Long, offset: Long, data: ByteArray, page: String): String? {
+        val file = pageFiles.getOrPut(ticket) {
+            val type = Format.cleanMimeType(mime) ?: Format.mimeFromExtension(name)
+            val item = DownloadItem(
+                id = UUID.randomUUID().toString(), url = page, mimeType = type, totalBytes = size,
+                fileName = Format.ensureExtension(Format.fileNameFromTitle(name.ifBlank { "File from ${Format.hostOf(page)}" }), type)
+            )
+            PageFile(item, storage.open(item, size))
+        }
+        try {
+            val buffer = ByteBuffer.wrap(data)
+            var position = offset
+            while (buffer.hasRemaining()) position += file.handle.writeAt(buffer, position)
+            if (position < size) return null
+            file.handle.finalizeFile()
+        } catch (e: IOException) {
+            pageFiles.remove(ticket)
+            file.handle.deleteFile()
+            throw e
+        }
+        pageFiles.remove(ticket)
+        val done = file.item.copy(
+            status = DownloadStatus.COMPLETED, downloadedBytes = size, completedAt = System.currentTimeMillis(),
+            storageUri = file.handle.uri, localPath = file.handle.localPath
+        )
+        mutate(forcePersist = true) { it + done }
+        DownloadNotifier.showCompleted(appContext, done)
+        return done.fileName
+    }
+
+    /** Unpacks a finished ZIP file into a folder with its name. Returns how many files that were. */
+    fun unzip(id: String): Result<Int> = runCatching {
+        val item = item(id) ?: throw IOException("The file is no longer there")
+        val folder = item.fileName.substringBeforeLast('.').ifBlank { "Archive" }
+        var count = 0
+        // Android refuses archives with names like "../file" altogether. Here such names are made harmless below.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) dalvik.system.ZipPathValidator.clearCallback()
+        ZipInputStream(storage.read(item) ?: throw IOException("The file is no longer there")).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                if (entry.isDirectory) continue
+                // Names in an archive must not lead out of the folder.
+                val place = entry.name.replace('\\', '/').split('/').filter { it.isNotBlank() && it != "." && it != ".." }.map(Format::sanitizeFileName)
+                val name = place.lastOrNull() ?: continue
+                val target = DownloadItem(id = "zip", url = "", fileName = name, mimeType = Format.mimeFromExtension(name))
+                val handle = storage.open(target, -1L, (listOf(folder) + place.dropLast(1)).joinToString("/") + "/")
+                try {
+                    val buffer = ByteBuffer.allocate(256 * 1024)
+                    var position = 0L
+                    while (true) {
+                        val read = zip.read(buffer.array(), 0, buffer.capacity())
+                        if (read < 0) break
+                        buffer.position(0).limit(read)
+                        while (buffer.hasRemaining()) position += handle.writeAt(buffer, position)
+                        buffer.clear()
+                    }
+                    handle.finalizeFile()
+                } catch (e: IOException) {
+                    handle.deleteFile()
+                    throw e
+                }
+                count++
+            }
+        }
+        if (count == 0) throw IOException("This archive is empty, damaged or has a password")
+        count
+    }
+
+    /** Settings and finished or paused downloads, for a backup. */
+    fun export(): Pair<AppSettings, List<DownloadItem>> = _settings.value to _downloads.value.map { it.copy(headers = RequestHeaders.withoutSecrets(it.headers)) }
+
+    /** Adds what a backup holds. Downloads that are in the list already stay as they are. */
+    fun restore(settings: AppSettings, downloads: List<DownloadItem>) {
+        // Permission for a chosen folder does not move to another phone.
+        updateSettings(settings.copy(folder = _settings.value.folder))
+        mutate(forcePersist = true) { list ->
+            val known = list.map { it.id }.toSet()
+            list + downloads.filter { it.id !in known }.map { item ->
+                val unfinished = item.status != DownloadStatus.COMPLETED
+                val here = storage.exists(item)
+                when {
+                    unfinished && !here -> item.copy(status = DownloadStatus.PAUSED, wait = null, storageUri = null, localPath = null, resolvedUrl = null, completedChunks = emptyList(), downloadedBytes = 0L)
+                    unfinished -> item.copy(status = DownloadStatus.PAUSED, wait = null)
+                    else -> item
+                }
+            }
+        }
+    }
 
     /** Removes the entry and the file itself. */
     fun deleteWithFile(id: String) {
@@ -529,6 +666,7 @@ class DownloadManager private constructor(context: Context) {
             when (found) {
                 is SiteSource.Video -> return runStream(item.copy(headers = site.headers), control, found.quality)
                 is SiteSource.File -> source = found
+                is SiteSource.Torrent -> return runTorrent(item, control, found)
             }
         }
 
@@ -652,7 +790,7 @@ class DownloadManager private constructor(context: Context) {
         // 3) Multipart: start at once on direct lanes; the finder adds proxies as it finds them.
         item = updateItem(id, forcePersist = true) { current ->
             current.copy(
-                lanes = LanePlanner.start(current.connections, current.lanes),
+                lanes = LanePlanner.start(current.connections, current.lanes, current.useProxies),
                 status = DownloadStatus.QUEUED,
                 scanTested = 0,
                 scanTotal = 0,
@@ -673,19 +811,30 @@ class DownloadManager private constructor(context: Context) {
         return (if (generic) "Video from ${Format.hostOf(url)}" else base) + ".mp4"
     }
 
+    /** Shows the progress of something that does not come in lanes. */
+    private fun showProgress(id: String, bytes: Long, total: Long, speed: Long, note: String) {
+        updateItem(id) { current ->
+            if (!current.status.isActive) current
+            else current.copy(
+                status = DownloadStatus.DOWNLOADING, downloadedBytes = bytes, totalBytes = total, speedBps = speed,
+                statusMessage = note, retries = if (speed > 0L) 0 else current.retries
+            )
+        }
+        notifyProgress()
+    }
+
+    private suspend fun runTorrent(item: DownloadItem, control: DownloadControl, source: SiteSource.Torrent) {
+        updateItem(item.id) { it.copy(status = DownloadStatus.DOWNLOADING, lanes = emptyList(), statusMessage = "Starting the torrent…") }
+        val engine = TorrentEngine(item, control, storage, storage.torrentFolder(item), source.description, source.files) { bytes, total, speed, note ->
+            showProgress(item.id, bytes, total, speed, note)
+        }
+        settle(item.id, control, engine.run())
+    }
+
     private suspend fun runStream(item: DownloadItem, control: DownloadControl, quality: StreamQuality? = null) {
         val id = item.id
-        val engine = StreamEngine(item, control, storage, storage.streamFolder(item), quality) { bytes, total, speed, note ->
-            updateItem(id) { current ->
-                if (!current.status.isActive) current
-                else current.copy(
-                    status = DownloadStatus.DOWNLOADING, downloadedBytes = bytes, totalBytes = total, speedBps = speed,
-                    statusMessage = note, retries = if (speed > 0L) 0 else current.retries
-                )
-            }
-            notifyProgress()
-        }
-        updateItem(id) { it.copy(status = DownloadStatus.DOWNLOADING, lanes = emptyList(), statusMessage = "Reading the stream…") }
+        val engine = StreamEngine(item, control, storage, storage.streamFolder(item), quality) { bytes, total, speed, note -> showProgress(id, bytes, total, speed, note) }
+        updateItem(id) { it.copy(status = DownloadStatus.DOWNLOADING, lanes = emptyList(), stream = true, statusMessage = "Reading the stream…") }
         settle(id, control, engine.run())
     }
 
@@ -711,7 +860,7 @@ class DownloadManager private constructor(context: Context) {
                 scanLock.withLock {
                     ProxyScanner(book, prober = prober, tuning = ScanTuning.background(request.round)).scan(
                         ScanRequest(
-                            target = ProxyScanner.target(url, item.totalBytes, item.chunkSize),
+                            target = ProxyScanner.target(url, item.totalBytes, RUN_BYTES),
                             server = Format.hostOf(url),
                             count = request.count,
                             gateMbps = item.minProxySpeedMbps,
@@ -719,10 +868,11 @@ class DownloadManager private constructor(context: Context) {
                             maxCandidates = _settings.value.scanLimit,
                             skip = request.skip
                         ),
-                        shouldStop = { control.shouldStop },
+                        shouldStop = { control.shouldStop || !wants(item.id) },
                         onFound = request.onFound,
                         onState = { state ->
-                            _proxyScan.value = state
+                            // Shows everything that is at hand, not only what this search found.
+                            _proxyScan.value = state.copy(found = (state.found + book.snapshot()).distinctBy { it.url }, target = poolTarget(_settings.value))
                             val total = searched.get() + state.tested
                             if (!state.active) searched.set(total)
                             updateItem(item.id) { it.copy(scanTested = total.toInt(), scanTotal = if (state.active) state.totalCandidates else 0) }
@@ -733,16 +883,20 @@ class DownloadManager private constructor(context: Context) {
             onRetired = { proxy, reason, bytes ->
                 AppLog.log { "dl ${item.id.take(4)} dropped ${proxy.url} \"$reason\" delivered=$bytes" }
             },
-            enabled = proxies && RequestHeaders.canUseProxies(url, item.headers)
+            enabled = proxies && RequestHeaders.canUseProxies(url, item.headers),
+            allowed = { wants(item.id) }
         )
     }
 
+    private fun wants(id: String): Boolean = item(id)?.useProxies != false
+
     /** One line about the proxy lanes while a download runs. */
     private fun laneMessage(item: DownloadItem, finder: ProxyFinder): String {
-        val lanes = item.lanes.size - 1
+        val lanes = LanePlanner.laneCount(item.connections) - 1
         val active = finder.activeCount
         val fastDirect = finder.minSpeedMbps > item.minProxySpeedMbps
         return when {
+            !item.useProxies -> "Without proxies"
             !finder.enabled && item.site != null -> "Direct lanes only on ${Sites.byId(item.site)?.label}"
             !finder.enabled -> "Direct only, so that your login never passes through a proxy unencrypted"
             finder.addressBound -> "This link only works from your own address, so proxies can't help"
@@ -760,6 +914,8 @@ class DownloadManager private constructor(context: Context) {
             item = item,
             control = control,
             storageManager = storage,
+            // MEGA gives each file a few fast connections; more of them only draw errors.
+            maxLanes = if (item.site == Mega.id) 0 else MAX_LANES,
             finderFor = if (inParts) { prober -> finderFor(item, control, prober, source?.directOnly != true).also { finder = it } } else null,
             transform = source?.key?.let { key -> key::decrypt },
             onProgress = { snapshot ->
@@ -774,9 +930,7 @@ class DownloadManager private constructor(context: Context) {
                             proxyBytes = snapshot.proxyBytes,
                             proxiesFound = finder?.activeCount ?: 0,
                             retries = if (snapshot.speedBps > 0L) 0 else current.retries,
-                            lanes = current.lanes.mapIndexed { index, lane ->
-                                snapshot.lanes.getOrNull(index)?.let { LanePlanner.show(lane, it) } ?: lane
-                            },
+                            lanes = if (snapshot.lanes.isEmpty()) current.lanes else LanePlanner.showAll(current.lanes, snapshot.lanes),
                             statusMessage = finder?.let { laneMessage(current, it) }
                         )
                     }
@@ -804,8 +958,11 @@ class DownloadManager private constructor(context: Context) {
         }
         notifyProgress()
         val outcome = engine.run()
-        if (inParts) saveBook()
         settle(id, control, outcome)
+        if (inParts) {
+            saveBook()
+            restock()
+        }
     }
 
     /** Records how a run ended. */
@@ -827,6 +984,8 @@ class DownloadManager private constructor(context: Context) {
                         completedAt = System.currentTimeMillis(),
                         headers = emptyMap(),
                         fileName = outcome.fileName ?: current.fileName,
+                        mimeType = outcome.mimeType ?: current.mimeType,
+                        files = outcome.files,
                         speedBps = 0L,
                         averageSpeedBps = if (current.totalBytes > 0L) current.averageSpeedBps else current.averageSpeedBps,
                         error = null,
@@ -930,6 +1089,15 @@ class DownloadManager private constructor(context: Context) {
     }
 
     companion object {
+        /** Direct connections one download may open when each of them adds speed. */
+        const val MAX_LANES = 32
+
+        /** What a proxy usually delivers over one connection; its start-up time counts against that. */
+        const val RUN_BYTES = 4_194_304L
+
+        private const val RESTOCK_DELAY_MS = 3_000L
+        private const val FRESH_MS = 6 * 3_600_000L
+
         /** Pauses before each automatic new attempt. */
         private val RETRY_AFTER_MS = longArrayOf(15_000L, 60_000L, 180_000L, 600_000L)
         private const val PERSIST_INTERVAL_MS = 1_200L

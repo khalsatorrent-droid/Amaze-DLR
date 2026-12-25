@@ -132,7 +132,7 @@ private fun Choices(offer: SiteOffer, onDownload: (List<DownloadRequest>) -> Uni
         val bytes = chosen.sumOf { offer.choices[it].bytes.coerceAtLeast(0L) }
         GradientButton(
             text = "Download ${chosen.size} ${if (chosen.size == 1) "file" else "files"}" + if (bytes > 0L) " · ${Format.formatBytes(bytes)}" else "",
-            onClick = { onDownload(chosen.sorted().map { offer.choices[it].request }) },
+            onClick = { onDownload(offer.combine?.let { listOf(it(chosen.sorted())) } ?: chosen.sorted().map { offer.choices[it].request }) },
             enabled = chosen.isNotEmpty(),
             icon = Icons.Rounded.Download,
             modifier = Modifier.fillMaxWidth()

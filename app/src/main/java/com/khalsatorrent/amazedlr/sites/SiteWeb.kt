@@ -41,6 +41,16 @@ internal object SiteWeb {
         }
     }
 
+    fun bytes(url: String, limit: Long = 20_000_000L, headers: Map<String, String> = headers(url)): ByteArray {
+        val request = Request.Builder().url(url).withHeaders(url, headers).build()
+        return NetworkClients.listClient().newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw com.khalsatorrent.amazedlr.stream.StreamRefused("The server did not hand out this file (${response.code})")
+            val body = response.body ?: throw IOException("Empty file")
+            if (body.contentLength() > limit) throw com.khalsatorrent.amazedlr.stream.StreamRefused("This file is too large")
+            body.bytes()
+        }
+    }
+
     fun unescape(text: String): String = Regex("""&(?:#(\d+)|#x([0-9a-fA-F]+)|(amp|lt|gt|quot|apos|nbsp));""").replace(text) { match ->
         val (number, hex, name) = match.destructured
         when {

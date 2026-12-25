@@ -38,7 +38,10 @@ sealed class EngineOutcome {
         val storageUri: String?,
         val localPath: String?,
         /** Set when the file got another name than planned. */
-        val fileName: String? = null
+        val fileName: String? = null,
+        val mimeType: String? = null,
+        /** All files when there are several, as addresses or paths. */
+        val files: List<String> = emptyList()
     ) : EngineOutcome()
 
     /** [downloadedBytes] is null when the completed parts tell the progress. */
@@ -65,6 +68,8 @@ class DownloadEngine(
     private val finderFor: ((ProxyProber) -> ProxyFinder)?,
     private val onProgress: (ProgressSnapshot) -> Unit,
     private val onChunkCompleted: (chunkIndex: Int) -> Unit,
+    /** Direct lanes are opened up to this number while they add speed. */
+    private val maxLanes: Int = 0,
     /** For files that arrive encrypted. */
     private val transform: ((ByteBuffer, Long) -> ByteBuffer)? = null,
     private val onStorageReady: (storageUri: String?, localPath: String?) -> Unit
@@ -80,10 +85,16 @@ class DownloadEngine(
 
     /** Live counters of the lanes, starting from what an earlier run of this download reached. */
     private inner class Lanes : LaneListener {
-        val count = item.lanes.size
-        private val bytes = Array(count) { AtomicLong(item.lanes[it].bytesDownloaded) }
-        private val chunks = Array(count) { AtomicInteger(item.lanes[it].chunksCompleted) }
-        private val used = Array(count) { AtomicInteger(item.lanes[it].proxiesUsed) }
+        /** Usual lanes, and with the extra direct ones that open when they add speed. */
+        val usual = item.lanes.size
+        val count = maxOf(usual, maxLanes)
+        private val bytes = Array(count) { AtomicLong(item.lanes.getOrNull(it)?.bytesDownloaded ?: 0L) }
+        private val chunks = Array(count) { AtomicInteger(item.lanes.getOrNull(it)?.chunksCompleted ?: 0) }
+        private val used = Array(count) { AtomicInteger(item.lanes.getOrNull(it)?.proxiesUsed ?: 0) }
+        private val closed = AtomicIntegerArray(count)
+
+        /** Lanes shown: extra ones from the moment they first open. */
+        private val shown = AtomicInteger(usual)
         private val proxies = AtomicReferenceArray<ProxyCandidate?>(count)
         private val waiting = AtomicIntegerArray(count)
         val problems = ConcurrentHashMap<String, AtomicInteger>()
@@ -93,10 +104,12 @@ class DownloadEngine(
         override fun onRoute(lane: Int, proxy: ProxyCandidate?) {
             proxies.set(lane, proxy)
             waiting.set(lane, 0)
+            closed.set(lane, 0)
+            shown.accumulateAndGet(lane + 1, ::maxOf)
             if (proxy != null) {
                 used[lane].incrementAndGet()
                 AppLog.log { "$tag lane=${lane + 1} uses ${proxy.url} mbps=${Format.round1(proxy.speedMbps)}" }
-            } else if (lane > 0) {
+            } else if (lane in 1 until usual) {
                 AppLog.log { "$tag lane=${lane + 1} goes direct" }
             }
         }
@@ -118,12 +131,17 @@ class DownloadEngine(
             AppLog.log { "$tag lane=${lane + 1} problem ${proxy?.url ?: "direct"} \"$reason\" got=$bytes ms=$millis" }
         }
 
-        override fun onDirectMeasured(extraMbps: Double, oneLaneMbps: Double, allLanesMbps: Double) {
+        override fun onDirectMeasured(extraMbps: Double, eachMbps: Double, allMbps: Double) {
             AppLog.log {
-                "$tag direct oneLane=${Format.round1(oneLaneMbps)} allLanes=${Format.round1(allLanesMbps)} " +
-                    "oneMoreLaneBrings=${Format.round1(extraMbps)} Mbps"
+                "$tag direct each=${Format.round1(eachMbps)} all=${Format.round1(allMbps)} oneMoreLaneBrings=${Format.round1(extraMbps)} Mbps"
             }
         }
+
+        override fun onExtraLanes(extra: Int, reason: String) {
+            AppLog.log { "$tag extraLanes=$extra ($reason)" }
+        }
+
+        override fun onClosed(lane: Int) = closed.set(lane, 1)
 
         override fun onDirectSlower(eachMbps: Double) {
             AppLog.log { "$tag direct slowed down to ${Format.round1(eachMbps)} Mbps per lane" }
@@ -141,8 +159,14 @@ class DownloadEngine(
 
         fun totals() = LongArray(count) { bytes[it].get() }
 
-        fun live(speeds: LongArray) = List(count) {
-            LaneLive(proxies.get(it), waiting.get(it) == 1, bytes[it].get(), chunks[it].get(), speeds[it], used[it].get())
+        fun live(speeds: LongArray, wantsProxies: Boolean) = List(shown.get()) {
+            LaneLive(proxies.get(it), waiting.get(it) == 1, bytes[it].get(), chunks[it].get(), speeds[it], used[it].get(), it >= usual, closed.get(it) == 1, !wantsProxies)
+        }
+
+        /** Direct lanes at work and their speed together, for the log. */
+        fun direct(speeds: LongArray): Pair<Int, Long> {
+            val at = (0 until count).filter { proxies.get(it) == null && speeds[it] > 0L }
+            return at.size to at.sumOf { speeds[it] }
         }
     }
 
@@ -167,16 +191,18 @@ class DownloadEngine(
             board = board,
             transport = transport,
             supply = finder,
-            laneCount = lanes.count,
+            laneCount = lanes.usual,
             directFallback = item.directFallback,
             gateMbps = item.minProxySpeedMbps,
             shouldStop = { control.shouldStop },
-            listener = lanes
+            listener = lanes,
+            maxLanes = lanes.count,
+            limited = { SpeedLimiter.bytesPerSecond > 0L }
         )
         val startedAt = System.nanoTime()
         AppLog.log {
             "$tag start host=${Format.hostOf(sourceUrl)} https=${sourceUrl.startsWith("https", true)} bytes=$totalBytes done=$before " +
-                "part=${item.chunkSize} lanes=${lanes.count} gate=${item.minProxySpeedMbps} fallback=${item.directFallback}"
+                "part=${item.chunkSize} lanes=${lanes.usual}..${lanes.count} proxies=${finder.wanted} gate=${item.minProxySpeedMbps} fallback=${item.directFallback}"
         }
 
         return try {
@@ -196,11 +222,12 @@ class DownloadEngine(
                         val received = lanes.received.get()
                         val total = ((received - lastReceived) / seconds).toLong()
                         lastReceived = received
-                        onProgress(ProgressSnapshot(before + received, total, lanes.viaProxies.get(), lanes.live(speeds)))
+                        onProgress(ProgressSnapshot(before + received, total, lanes.viaProxies.get(), lanes.live(speeds, finder.wanted)))
                         if (++ticks % LOG_EVERY_TICKS == 0) {
                             AppLog.log {
                                 "$tag progress ${(before + lanes.received.get()) * 100 / totalBytes}% speed=${Format.formatSpeed(total)} " +
-                                    "proxyLanes=${finder.activeCount}/${lanes.count - 1} ready=${finder.readyCount}"
+                                    lanes.direct(speeds).let { (count, speed) -> "directLanes=$count bringing ${Format.formatSpeed(speed)} " } +
+                                    "proxyLanes=${finder.activeCount}/${lanes.usual - 1} ready=${finder.readyCount} resting=${finder.restingCount}"
                             }
                         }
                         lastTime = now
@@ -211,7 +238,7 @@ class DownloadEngine(
                 search.cancel()
                 ticker.cancel()
                 val idle = LongArray(lanes.count)
-                onProgress(ProgressSnapshot(before + lanes.received.get(), 0L, lanes.viaProxies.get(), lanes.live(idle)))
+                onProgress(ProgressSnapshot(before + lanes.received.get(), 0L, lanes.viaProxies.get(), lanes.live(idle, finder.wanted)))
                 AppLog.log {
                     val seconds = (System.nanoTime() - startedAt) / 1e9
                     val result = when {

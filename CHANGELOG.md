@@ -4,6 +4,29 @@ Write what is new under "Unreleased". The Release workflow turns it into the not
 
 ## Unreleased
 
+**Uses more of a fast connection.** Many servers give each connection only a few Mbps.
+
+- The app now opens more direct connections, up to 32, for as long as each one adds speed, and closes them again when they do not. In the simulator, 200 MB over a 100 Mbps line from a server that gives 3.5 Mbps per connection take 22 seconds instead of 36 to 59.
+- A connection runs on from one part of the file into the next instead of asking again for each part.
+- A connection that goes silent is replaced after 3 to 6 seconds instead of 8 to 20.
+- **Proxies that slow down** get a rest and come back later, while another one takes over.
+- **Three good proxies for every proxy lane** are kept ready. They are remembered for the next download, and on Wi-Fi the stock is filled up after a download.
+- **Without proxies:** a switch in Settings, a choice for each new download, and "Continue without proxies" in the menu of a running one.
+- An interrupted download loses less, because the file is saved in smaller parts.
+
+**Torrents.** Tap a magnet link or .torrent file in the browser or another app, or paste a magnet link, and choose the files you want. An interrupted torrent continues where it stopped. While a torrent downloads, others get parts of it from you, at 200 KB/s at most; that ends as soon as it is complete. Needs Android 9 or newer.
+
+**Save anywhere.** Choose any folder in Settings, also on the SD card.
+
+- **All files on a page:** the browser menu lists every file a page links to, sorted by kind. Take one or all.
+- **Copied links:** copy a link to a file, open the app, and it offers to download it. Can be switched off.
+- **Links from a text file:** in the New download window.
+- **Unpack ZIP files** from the menu of a finished download.
+- **YouTube playlists and subtitles.**
+- **Files that a page makes itself** can now be saved from the browser.
+- **Hidden downloads:** move a finished file into the app, where galleries and file managers do not see it. It opens with your screen lock.
+- **Backup:** settings, bookmarks, history and the download list in one file, to move to another phone.
+
 ## 1.6.1
 
 - **YouTube:** videos opened from a mix or a playlist work. They were refused with "URL not accepted".

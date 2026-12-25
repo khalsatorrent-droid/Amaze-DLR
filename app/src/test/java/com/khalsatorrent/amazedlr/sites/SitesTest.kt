@@ -1,5 +1,8 @@
 package com.khalsatorrent.amazedlr.sites
 
+import com.khalsatorrent.amazedlr.core.Batch
+import com.khalsatorrent.amazedlr.core.Format
+import com.khalsatorrent.amazedlr.torrent.Torrents
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertArrayEquals
@@ -21,7 +24,8 @@ class SitesTest {
     fun knowsYouTubeLinks() {
         for (url in listOf(
             "https://www.youtube.com/watch?v=jNQXAC9IVRw", "https://youtu.be/jNQXAC9IVRw?si=x", "https://m.youtube.com/watch?app=desktop&v=jNQXAC9IVRw",
-            "https://youtube.com/shorts/jNQXAC9IVRw", "https://music.youtube.com/watch?v=jNQXAC9IVRw"
+            "https://youtube.com/shorts/jNQXAC9IVRw", "https://music.youtube.com/watch?v=jNQXAC9IVRw",
+            "https://www.youtube.com/playlist?list=PLabcdefghijk"
         )) assertTrue(url, YouTube.handles(url))
         for (url in listOf("https://www.youtube.com/", "https://www.youtube.com/feed/history", "https://notyoutube.com/watch?v=1", "https://a.example/?u=youtu.be/abcdef")) {
             assertFalse(url, YouTube.handles(url))
@@ -142,5 +146,16 @@ class SitesTest {
         assertEquals("AbC_dEf-9", TeraBox.code("https://teraboxapp.com/wap/share/filelist?surl=AbC_dEf-9"))
         assertNull(TeraBox.code("https://terabox.com.evil.example/s/1AbC_dEf-9"))
         assertNull(TeraBox.code("https://www.terabox.com/main"))
+    }
+
+    @Test
+    fun knowsTorrentLinks() {
+        val magnet = "magnet:?xt=urn:btih:DD8255ECDC7CA55FB0BBF81323D87062DB1F6D1C&dn=Big+Buck+Bunny"
+        assertTrue(Torrents.handles(magnet))
+        assertTrue(Torrents.handles("https://a.example/ubuntu.iso.torrent?x=1"))
+        assertFalse(Torrents.handles("https://a.example/torrent"))
+        assertFalse(Torrents.handles("magnet:?dn=nothing"))
+        assertEquals(magnet, Format.normalizeUrl(" $magnet "))
+        assertEquals(listOf(magnet), Batch.links("take this $magnet please"))
     }
 }

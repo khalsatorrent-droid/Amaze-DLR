@@ -1,5 +1,11 @@
 package com.khalsatorrent.amazedlr.ui.screens
 
+import android.app.Activity
+import android.app.KeyguardManager
+import android.net.Uri
+import android.provider.DocumentsContract
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -74,10 +81,20 @@ fun SettingsScreen(
     update: UpdateState,
     onCheckUpdate: () -> Unit,
     onShowUpdate: () -> Unit,
+    onFolder: (Uri) -> Unit,
+    /** Called with true after unlocking, with false when the phone has no screen lock. */
+    onHidden: (Boolean) -> Unit,
+    onSaveBackup: (Uri) -> Unit,
+    onRestoreBackup: (Uri) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalAmazePalette.current
     val uriHandler = LocalUriHandler.current
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { it?.let(onFolder) }
+    val context = LocalContext.current
+    val unlock = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { if (it.resultCode == Activity.RESULT_OK) onHidden(true) }
+    val backupSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { it?.let(onSaveBackup) }
+    val backupPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(onRestoreBackup) }
     val openUrl: (String) -> Unit = { url -> runCatching { uriHandler.openUri(url) } }
 
     Column(
@@ -122,7 +139,7 @@ fun SettingsScreen(
                             )
                             Spacer(Modifier.height(3.dp))
                             Text(
-                                text = "Lane 1 is always direct from your device. The rest use speed-tested Proxifly and IPLocate proxies — or labelled direct fallbacks when needed.",
+                                text = "How many a download starts with. More direct ones open by themselves, up to 32, while each adds speed.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.textSecondary
                             )
@@ -146,14 +163,22 @@ fun SettingsScreen(
                     ScaleLabels("8 lanes", "12", "16 lanes", palette)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "1 direct lane + ${settings.connections - 1} proxy-ready lanes. More lanes split the file into smaller parts and can finish sooner on fast connections.",
+                        text = if (settings.useProxies) "Up to ${settings.connections - 1} of them use a proxy when it is faster than a direct connection. More lanes help most with servers that limit each address." else "All of them are direct.",
                         style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.1.sp, lineHeight = 16.sp),
                         color = palette.textTertiary
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    ToggleRow(
+                        title = "Use proxies",
+                        subtitle = "Off downloads with direct connections only. You can also choose this for each download.",
+                        checked = settings.useProxies,
+                        onChange = { onSettingsChange(settings.copy(useProxies = it)) },
+                        palette = palette
                     )
                 }
             }
 
-            item(key = "gate") {
+            if (settings.useProxies) item(key = "gate") {
                 SettingsCard(kicker = "PROXY SPEED GATE", tint = palette.accentCyan) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -193,7 +218,7 @@ fun SettingsScreen(
                 }
             }
 
-            item(key = "scan") {
+            if (settings.useProxies) item(key = "scan") {
                 SettingsCard(kicker = "SCAN DEPTH", tint = palette.accentAmber) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -204,7 +229,7 @@ fun SettingsScreen(
                             )
                             Spacer(Modifier.height(3.dp))
                             Text(
-                                text = "Up to ${settings.scanLimit} entries from Proxifly and IPLocate are tried, 100 at a time. Scanning stops as soon as enough fast proxies fill the proxy lanes, and never takes longer than 45 seconds.",
+                                text = "Up to ${settings.scanLimit} entries from Proxifly and IPLocate are tried, 100 at a time. Scanning stops as soon as there are three good proxies for each proxy lane, and never takes longer than 45 seconds.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.textSecondary
                             )
@@ -235,9 +260,10 @@ fun SettingsScreen(
 
             item(key = "behavior") {
                 SettingsCard(kicker = "LANE BEHAVIOR", tint = palette.accentViolet) {
+                    if (settings.useProxies) {
                     ToggleRow(
                         title = "Direct fallback lanes",
-                        subtitle = "Lanes without a proxy download directly until one is found. Fallback lanes are always labelled amber in the download card — nothing is disguised.",
+                        subtitle = "Lanes without a proxy download directly, and more direct lanes open while they add speed. Off uses one direct lane and proxies only.",
                         checked = settings.directFallback,
                         onChange = { onSettingsChange(settings.copy(directFallback = it)) },
                         palette = palette
@@ -276,6 +302,7 @@ fun SettingsScreen(
                             .background(palette.cardBorderTop)
                     )
                     Spacer(Modifier.height(13.dp))
+                    }
                     ToggleRow(
                         title = "Wi-Fi only",
                         subtitle = "New downloads and resumes wait until Wi-Fi or Ethernet is connected. While waiting, the download shows a Waiting pill instead of using mobile data.",
@@ -331,13 +358,53 @@ fun SettingsScreen(
                         palette = palette
                     )
                     Spacer(Modifier.height(12.dp))
+                    Text("Save to", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
+                    Spacer(Modifier.height(3.dp))
+                    Text(folderName(settings.folder), style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedActionButton("Choose folder", { runCatching { folderPicker.launch(null) } }, height = 42.dp)
+                        if (settings.folder != null) OutlinedActionButton("Use Downloads", { onSettingsChange(settings.copy(folder = null)) }, height = 42.dp)
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    ToggleRow(
+                        title = "Offer copied links",
+                        subtitle = "When you copy a link to a file and open the app, it asks whether to download it.",
+                        checked = settings.watchClipboard,
+                        onChange = { onSettingsChange(settings.copy(watchClipboard = it)) },
+                        palette = palette
+                    )
+                    Spacer(Modifier.height(12.dp))
                     ToggleRow(
                         title = "Sort into folders",
-                        subtitle = "Videos, music, pictures, documents, archives and apps each get their own folder in Downloads/AmazeDLR.",
+                        subtitle = "Videos, music, pictures, documents, archives and apps each get their own folder.",
                         checked = settings.sortFolders,
                         onChange = { onSettingsChange(settings.copy(sortFolders = it)) },
                         palette = palette
                     )
+                }
+            }
+
+            item(key = "hidden") {
+                SettingsCard(kicker = "HIDDEN DOWNLOADS", tint = palette.accentViolet) {
+                    Text("Hide a finished download from its menu. It moves into the app, where galleries and file managers do not see it, and opens with your screen lock. If you delete the app, hidden files are deleted too.", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedActionButton("Open hidden downloads", {
+                        @Suppress("DEPRECATION")
+                        val ask = context.getSystemService(KeyguardManager::class.java).createConfirmDeviceCredentialIntent("Hidden downloads", null)
+                        if (ask == null) onHidden(false) else runCatching { unlock.launch(ask) }
+                    }, height = 42.dp)
+                }
+            }
+
+            item(key = "backup") {
+                SettingsCard(kicker = "BACKUP", tint = palette.accentViolet) {
+                    Text("Settings, bookmarks, history and the download list go into one file. Logins and the downloaded files are not in it.", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedActionButton("Save backup", { runCatching { backupSaver.launch("AmazeDLR backup.json") } }, height = 42.dp)
+                        OutlinedActionButton("Restore", { runCatching { backupPicker.launch(arrayOf("application/json", "application/octet-stream", "text/*")) } }, height = 42.dp)
+                    }
                 }
             }
 
@@ -645,6 +712,15 @@ private fun ScaleLabels(start: String, middle: String, end: String, palette: Ama
             modifier = Modifier.weight(1f)
         )
     }
+}
+
+/** Readable form of an address from Android's folder picker, such as "SD card/Films". */
+private fun folderName(uri: String?): String {
+    if (uri == null) return "Downloads/AmazeDLR"
+    val id = runCatching { DocumentsContract.getTreeDocumentId(Uri.parse(uri)) }.getOrNull() ?: return "Another folder"
+    val place = id.substringAfter(':', "")
+    val volume = if (id.startsWith("primary:")) "Phone" else if (Regex("[0-9A-F]{4}-[0-9A-F]{4}:.*").matches(id)) "SD card" else return place.ifEmpty { "Another folder" }
+    return if (place.isEmpty()) volume else "$volume/$place"
 }
 
 @Composable

@@ -15,6 +15,9 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
+# The torrent library calls back from native code.
+-keep class org.libtorrent4j.swig.libtorrent_jni { *; }
+
 # OkHttp
 -dontwarn okhttp3.**
 -dontwarn okio.**

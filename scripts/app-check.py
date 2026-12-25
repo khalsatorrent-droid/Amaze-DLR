@@ -4,7 +4,7 @@
 Needs a booted emulator with the debug APK installed. A small web server on this machine
 stands in for a website; the emulator reaches it at 10.0.2.2.
 """
-import base64, hashlib, http.server, io, json, os, re, subprocess, sys, threading, time
+import base64, hashlib, http.server, io, json, os, random, re, subprocess, sys, threading, time, zipfile
 import xml.etree.ElementTree as ET
 
 PACKAGE = "com.khalsatorrent.amazedlr"
@@ -18,6 +18,52 @@ failures = []
 def adb(*args, binary=False):
     out = subprocess.run(["adb", *args], capture_output=True, timeout=90).stdout
     return out if binary else out.decode(errors="replace")
+
+
+def torrent_file():
+    """A torrent of one file that this machine serves over the web."""
+    piece = 65536
+    hashes = b"".join(hashlib.sha1(FILE[i:i + piece]).digest() for i in range(0, len(FILE), piece))
+    text = lambda b: b"%d:%s" % (len(b), b)
+    info = b"d6:lengthi%de4:name%s12:piece lengthi%de6:pieces%se" % (len(FILE), text(b"from-torrent.bin"), piece, text(hashes))
+    return b"d4:info" + info + b"8:url-list" + text(f"{SITE}/seed/".encode()) + b"e"
+
+
+SLOW = random.Random(5).randbytes(60_000_000)
+
+
+class Slow:
+    """A file from a server that gives each connection only 3 Mbps."""
+    lock = threading.Lock()
+    now = most = 0
+
+    @classmethod
+    def serve(cls, site):
+        wanted = re.match(r"bytes=(\d+)-(\d*)", site.headers.get("Range", ""))
+        start, end = (int(wanted[1]), int(wanted[2] or len(SLOW) - 1)) if wanted else (0, len(SLOW) - 1)
+        with cls.lock:
+            cls.now += 1
+            cls.most = max(cls.most, cls.now)
+        try:
+            site.send_response(206 if wanted else 200)
+            site.send_header("Content-Type", "application/octet-stream")
+            site.send_header("Accept-Ranges", "bytes")
+            if wanted:
+                site.send_header("Content-Range", f"bytes {start}-{end}/{len(SLOW)}")
+            site.send_header("Content-Length", str(end - start + 1))
+            site.end_headers()
+            at = start
+            due = time.time()
+            while site.command != "HEAD" and at <= end:
+                site.wfile.write(SLOW[at:min(at + 37_500, end + 1)])
+                at += 37_500
+                due += 0.1
+                time.sleep(max(0.0, due - time.time()))
+        except OSError:
+            site.close_connection = True
+        finally:
+            with cls.lock:
+                cls.now -= 1
 
 
 class Site(http.server.BaseHTTPRequestHandler):
@@ -57,6 +103,27 @@ class Site(http.server.BaseHTTPRequestHandler):
             file = os.path.join(MEDIA, path[len("/media/"):])
             if os.path.isfile(file):
                 return self.reply(200, open(file, "rb").read(), {"Content-Type": "text/plain"})
+        if path == "/slow/big.bin":
+            return Slow.serve(self)
+        if path == "/files":
+            return self.reply(200, b"<html><head><title>Files</title><meta name=viewport content='width=device-width'></head><body style='font-size:22px'><p><a href='/small.torrent'>Small torrent</a></p>"
+                              b"<p><a href='/books/one.pdf'>One</a> <a href='/books/two.pdf'>Two</a> <a href='/pack.zip'>Pack</a> <a href='/second'>No file</a></p><p><button onclick='make()'>Make a file</button> <button onclick='copy()'>Copy a link</button></p><script>function copy(){var i=document.createElement(\"input\");i.value=location.origin+\"/books/copied.pdf\";document.body.appendChild(i);i.select();document.execCommand(\"copy\");i.remove()}function make(){var a=document.createElement(\"a\");"
+                              b"a.href=URL.createObjectURL(new Blob([\"made here \".repeat(200000)],{type:\"text/plain\"}));a.download=\"made.txt\";a.click();URL.revokeObjectURL(a.href)}</script></body></html>", {"Content-Type": "text/html"})
+        if path == "/small.torrent":
+            return self.reply(200, torrent_file(), {"Content-Type": "application/x-bittorrent"})
+        if path.startswith("/seed/"):
+            wanted = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
+            start, end = (int(wanted[1]), int(wanted[2] or len(FILE) - 1)) if wanted else (0, len(FILE) - 1)
+            head = {"Content-Type": "application/octet-stream", "Content-Range": f"bytes {start}-{end}/{len(FILE)}"}
+            return self.reply(206 if wanted else 200, FILE[start:end + 1], head)
+        if path == "/pack.zip":
+            out = io.BytesIO()
+            with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as pack:
+                pack.writestr("notes/first.txt", "first")
+                pack.writestr("../../outside.txt", "must stay inside")
+            return self.reply(200, out.getvalue(), {"Content-Type": "application/zip"})
+        if path.startswith("/books/"):
+            return self.reply(200, b"%PDF-1.4 " + path.encode() * 50, {"Content-Type": "application/pdf"})
         if path == "/latest.json":
             size, digest = os.path.getsize(NEWER), hashlib.sha256(open(NEWER, "rb").read()).hexdigest()
             answer = {"tag_name": "v99.0.0", "body": "**Better.** Now with:\r\n\r\n- A newer version\r\n\r\n---\r\nfooter",
@@ -216,6 +283,171 @@ def streams():
         failures.append(f"expected pictures 180 and 270 lines high, got {heights}")
 
 
+def files():
+    """Takes several files from a page, unpacks one, and downloads a torrent."""
+    tap("^Browser$")
+    go(SITE + "/files")
+    see("Small torrent", 30)
+    tap("Browser menu")
+    tap("All files on this page")
+    see("one.pdf")
+    shot("page-files")
+    tap("Choose all")
+    tap("^Download \\d files$")
+    time.sleep(3)
+    tap("Make a file")
+    see("Saved: made.txt")
+    if adb("shell", "cat", "/sdcard/Download/AmazeDLR/made.txt") != "made here " * 200000:
+        failures.append("the file made by the page was not saved correctly")
+    tap("Small torrent")
+    see("from-torrent.bin", 30)
+    shot("torrent")
+    tap("^Download 1 file")
+    time.sleep(3)
+    tap("^Downloads$")
+    see("from-torrent.bin")
+    for _ in range(30):
+        if "from-torrent.bin" in adb("shell", "ls", "/sdcard/Download/AmazeDLR/") and not find("Looking for|Connected to|Saving|Checking"):
+            break
+        time.sleep(2)
+    shot("files-done")
+    if hashlib.sha1(adb("exec-out", "cat", "/sdcard/Download/AmazeDLR/from-torrent.bin", binary=True)).digest() != hashlib.sha1(FILE).digest():
+        failures.append("the torrent was not saved correctly")
+        print("   " + words())
+    for name in ("one.pdf", "two.pdf", "pack.zip"):
+        if name not in adb("shell", "ls", "/sdcard/Download/AmazeDLR/"):
+            failures.append(name + " is missing")
+    for _ in range(6):
+        if find("More for pack.zip"):
+            break
+        adb("shell", "input", "swipe", "500", "1700", "500", "900", "300")
+        time.sleep(1)
+    tap("More for pack.zip")
+    tap("^Unpack$")
+    time.sleep(3)
+    listing = adb("shell", "find", "/sdcard/Download", "-name", "'*.txt'")
+    print("   unpacked: " + listing.replace("\n", " "))
+    if "AmazeDLR/pack/notes/first.txt" not in listing or "AmazeDLR/pack/outside.txt" not in listing:
+        failures.append("the archive was not unpacked correctly")
+
+
+def lanes():
+    """A server that is slow per connection: more lanes have to open, and proxies can be switched off."""
+    tap("^Downloads$")
+    tap("New download")
+    see("With proxies")
+    tap("Without proxies")
+    see("Only direct connections")
+    shot("new-download")
+    adb("shell", "input", "keyevent", "BACK")
+    time.sleep(1)
+    tap("^Settings$")
+    see("Use proxies")
+    shot("settings-lanes")
+    tap("^Use proxies$")
+    began = time.time()
+    send(SITE + "/slow/big.bin")
+    time.sleep(12)
+    # Android cannot list what is on a screen that never stands still, so there are only pictures until it is done.
+    shot("lanes")
+    while time.time() - began < 150 and "big.bin" not in adb("shell", "ls", "/sdcard/Download/AmazeDLR/"):
+        time.sleep(1)
+    print(f"   60 MB at 3 Mbps per connection: {time.time() - began:.0f} s, up to {Slow.most} connections (8 would take 20 s, 1 would take 160 s)")
+    tap("^Downloads$")
+    tap("More for big.bin")
+    shot("lanes-done")
+    adb("shell", "input", "keyevent", "BACK")
+    if hashlib.sha1(adb("exec-out", "cat", "/sdcard/Download/AmazeDLR/big.bin", binary=True)).digest() != hashlib.sha1(SLOW).digest():
+        failures.append("the file over many lanes was not saved correctly")
+    if Slow.most <= 9:
+        failures.append("no extra lanes were opened")
+    tap("^Settings$")
+    tap("^Use proxies$")
+
+
+def scroll_to(what):
+    for _ in range(9):
+        if find(what):
+            return
+        adb("shell", "input", "swipe", "500", "1700", "500", "700", "300")
+        time.sleep(1)
+
+
+def private_things():
+    """Hides a file, copies a link, saves elsewhere, and makes a backup. Uses Android's own windows as well."""
+    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+    tap("^Browser$")
+    go(SITE + "/files")
+    tap("Copy a link")
+    adb("shell", "input", "keyevent", "HOME")
+    time.sleep(2)
+    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+    see("Download the copied link")
+    shot("copied")
+    tap("^Download$")
+    time.sleep(3)
+
+    tap("^Downloads$")
+    scroll_to("More for copied.pdf")
+    tap("More for copied.pdf")
+    tap("^Hide$")
+    see("Hidden. Find it")
+    if "copied.pdf" in adb("shell", "ls", "/sdcard/Download/AmazeDLR/") or find("More for copied.pdf"):
+        failures.append("the file is not hidden")
+    adb("shell", "locksettings", "set-pin", "1234")
+    tap("^Settings$")
+    scroll_to("Open hidden downloads")
+    tap("Open hidden downloads")
+    time.sleep(3)
+    shot("unlock")
+    adb("shell", "input", "text", "1234")
+    adb("shell", "input", "keyevent", "ENTER")
+    see("^Hidden downloads$")
+    see("copied.pdf")
+    shot("hidden")
+    tap("More for copied.pdf")
+    tap("Show again")
+    time.sleep(3)
+    if "copied.pdf" not in adb("shell", "ls", "/sdcard/Download/AmazeDLR/"):
+        failures.append("the hidden file did not come back")
+    adb("shell", "locksettings", "clear", "--old", "1234")
+
+    adb("shell", "mkdir", "-p", "/sdcard/Films")
+    tap("^Settings$")
+    scroll_to("Choose folder")
+    tap("Choose folder")
+    time.sleep(4)
+    shot("folder-picker")
+    print("   " + words())
+    scroll_to("^Films$")
+    tap("^Films$")
+    tap("(?i)use this folder")
+    tap("(?i)^allow$")
+    see("Phone/Films")
+    shot("folder")
+    send(SITE + "/books/elsewhere.pdf")
+    time.sleep(4)
+    print("   Films: " + adb("shell", "ls", "/sdcard/Films/"))
+    if "elsewhere.pdf" not in adb("shell", "ls", "/sdcard/Films/"):
+        failures.append("the file is not in the chosen folder")
+        print("   " + words())
+
+    tap("^Settings$")
+    scroll_to("Save backup")
+    tap("Save backup")
+    time.sleep(4)
+    shot("backup-picker")
+    tap("(?i)^save$")
+    see("Backup saved")
+    tap("^Restore$")
+    time.sleep(4)
+    print("   Films: " + adb("shell", "ls", "-a", "/sdcard/Films/").replace("\n", " ") + "| phone: " + adb("shell", "ls", "/sdcard/").replace("\n", " "))
+    scroll_to("^AmazeDLR backup")  # the name, not the button above it that opens a preview
+    tap("^AmazeDLR backup")
+    see("Backup restored")
+    shot("restored")
+
+
 def send(link):
     """Shares a link with the app, as other apps do."""
     adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity", "-a", "android.intent.action.SEND", "-t", "text/plain",
@@ -234,9 +466,11 @@ def other_sites():
         ("Google table", "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit"),
         ("Drive folder", "https://drive.google.com/drive/folders/15uNXeRBIhVvZJIhL4yTw4IsStMhUaaxl"),
         ("TeraBox", "https://www.terabox.com/s/1AbCdEfGhIjKlMnOpQrStUv"),
+        # A film under a free licence. Only its list of files is loaded.
+        ("Magnet", "magnet:?xt=urn:btih:dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c&dn=Big+Buck+Bunny&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fexplodie.org%3A6969"),
     ):
         send(link)
-        found = wait("One file|\\d+ files|did not work|needs your login", 60)
+        found = wait("One file|\\d+ files|did not work|needs your login", 110)
         shot("site-" + name.replace(" ", "-"))
         print(f"   {name}: {words()}")
         if found and find("One file|Download 1 file"):
@@ -377,7 +611,7 @@ def main():
     sys.exit(1 if failures else 0)
 
 
-EXTRA = [streams, youtube, other_sites]
+EXTRA = [lanes, streams, files, private_things, youtube, other_sites]
 
 if __name__ == "__main__":
     main()

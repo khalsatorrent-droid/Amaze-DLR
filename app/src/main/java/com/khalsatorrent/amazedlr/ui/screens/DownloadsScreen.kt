@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -89,6 +90,8 @@ fun DownloadsScreen(
     onResumeAll: () -> Unit,
     onNewDownload: () -> Unit,
     onOpenProxies: () -> Unit,
+    hiddenOpen: Boolean = false,
+    onCloseHidden: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalAmazePalette.current
@@ -135,6 +138,12 @@ fun DownloadsScreen(
             .fillMaxSize()
             .padding(horizontal = 18.dp)
     ) {
+        if (hiddenOpen) {
+            Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Hidden downloads", style = MaterialTheme.typography.titleMedium, color = palette.accentViolet, modifier = Modifier.weight(1f))
+                TextButton(onCloseHidden) { Text("Close") }
+            }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -482,7 +491,7 @@ private fun EmptyDownloadsState(
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "Paste a direct link and Amaze DLR pulls it through up to ${settings.connections} parallel lanes — lane 1 direct, the rest via free Proxifly and IPLocate proxies speed-tested at ${Format.formatMbps(settings.minProxySpeedMbps)} or faster.",
+            text = "Paste a link and Amaze DLR opens as many connections as really add speed, up to 32" + if (settings.useProxies) ", and uses free proxies where they are faster." else ".",
             style = MaterialTheme.typography.bodyMedium,
             color = palette.textSecondary,
             textAlign = TextAlign.Center,
@@ -491,8 +500,7 @@ private fun EmptyDownloadsState(
         Spacer(Modifier.height(16.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             StatusPill("${settings.connections} lanes", palette.accentMint)
-            StatusPill("≥ ${Format.formatMbps(settings.minProxySpeedMbps)}", palette.accentCyan)
-            StatusPill(if (settings.directFallback) "Direct fallback on" else "Proxies only", palette.accentAmber)
+            if (settings.useProxies) StatusPill("Proxies ≥ ${Format.formatMbps(settings.minProxySpeedMbps)}", palette.accentCyan) else StatusPill("Without proxies", palette.accentCyan)
         }
         Spacer(Modifier.height(18.dp))
         GradientButton(
