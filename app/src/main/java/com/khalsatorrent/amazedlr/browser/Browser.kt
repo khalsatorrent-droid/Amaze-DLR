@@ -37,6 +37,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.khalsatorrent.amazedlr.core.AppSettings
 import com.khalsatorrent.amazedlr.core.DownloadRequest
+import com.khalsatorrent.amazedlr.core.FileKind
 import com.khalsatorrent.amazedlr.core.Format
 import com.khalsatorrent.amazedlr.core.TransferGuard
 import com.khalsatorrent.amazedlr.network.DirectProbe
@@ -355,7 +356,7 @@ class Browser(
                 val isPicture = entry.optInt(1) == 1
                 if (!url.startsWith("http") || (!isPicture && !Format.looksLikeFile(url))) return@mapNotNull null
                 val name = Format.sanitizeFileName(url.substringBefore('?').substringBefore('#').substringAfterLast('/'))
-                MediaLink(url, MediaKind.FILE, if (isPicture && Format.fileKind(name) == Format.FileKind.OTHER) "$name.jpg" else name)
+                MediaLink(url, MediaKind.FILE, if (isPicture && Format.fileKind(name) == FileKind.OTHER) "$name.jpg" else name)
             }
             answer(files.distinctBy { it.url })
         }

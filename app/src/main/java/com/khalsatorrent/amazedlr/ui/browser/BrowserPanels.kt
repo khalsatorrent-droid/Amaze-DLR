@@ -104,6 +104,7 @@ import com.khalsatorrent.amazedlr.browser.SearchEngine
 import com.khalsatorrent.amazedlr.browser.WebAddress
 import com.khalsatorrent.amazedlr.core.AppSettings
 import com.khalsatorrent.amazedlr.core.DownloadRequest
+import com.khalsatorrent.amazedlr.core.FileKind
 import com.khalsatorrent.amazedlr.core.Format
 import com.khalsatorrent.amazedlr.download.DownloadControl
 import com.khalsatorrent.amazedlr.network.DirectProbe
@@ -347,7 +348,7 @@ internal fun BrowserPrompts(browser: Browser, onDownload: (DownloadRequest) -> U
 private fun PageFiles(browser: Browser, tab: BrowserTab, onDownload: (List<MediaLink>) -> Unit) {
     val palette = LocalAmazePalette.current
     var files by remember { mutableStateOf<List<MediaLink>?>(null) }
-    var kind by remember { mutableStateOf<Format.FileKind?>(null) }
+    var kind by remember { mutableStateOf<FileKind?>(null) }
     var chosen by remember { mutableStateOf(emptySet<String>()) }
     LaunchedEffect(tab.id) { browser.filesOnPage(tab) { files = it } }
     val all = files
@@ -391,14 +392,14 @@ private fun PageFiles(browser: Browser, tab: BrowserTab, onDownload: (List<Media
     )
 }
 
-private fun kindName(kind: Format.FileKind) = when (kind) {
-    Format.FileKind.VIDEO -> "Videos"
-    Format.FileKind.AUDIO -> "Music"
-    Format.FileKind.IMAGE -> "Pictures"
-    Format.FileKind.DOCUMENT -> "Documents"
-    Format.FileKind.ARCHIVE -> "Archives"
-    Format.FileKind.APK -> "Apps"
-    Format.FileKind.OTHER -> "Other"
+private fun kindName(kind: FileKind) = when (kind) {
+    FileKind.VIDEO -> "Videos"
+    FileKind.AUDIO -> "Music"
+    FileKind.IMAGE -> "Pictures"
+    FileKind.DOCUMENT -> "Documents"
+    FileKind.ARCHIVE -> "Archives"
+    FileKind.APK -> "Apps"
+    FileKind.OTHER -> "Other"
 }
 
 private fun describe(link: MediaLink, detail: MediaDetail?): String {
