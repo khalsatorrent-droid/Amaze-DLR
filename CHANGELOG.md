@@ -4,6 +4,8 @@ Write what is new under "Unreleased". The Release workflow turns it into the not
 
 ## Unreleased
 
+## 1.1.0
+
 **Finding proxies is much faster, and finds more of them.**
 
 - Proxies are checked continuously, 96 at a time, instead of in batches of 48 that each waited for their slowest member.
