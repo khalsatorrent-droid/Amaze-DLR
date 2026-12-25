@@ -12,6 +12,7 @@ import androidx.lifecycle.viewModelScope
 import com.khalsatorrent.amazedlr.browser.Browser
 import com.khalsatorrent.amazedlr.browser.BrowserStore
 import com.khalsatorrent.amazedlr.browser.HostBlocker
+import com.khalsatorrent.amazedlr.browser.PageWatcher
 import com.khalsatorrent.amazedlr.core.AppLog
 import com.khalsatorrent.amazedlr.core.AppSettings
 import com.khalsatorrent.amazedlr.core.Batch
@@ -80,9 +81,21 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     val browser by lazy {
-        Browser(application, BrowserStore(application), { settings.value }, { _messages.trySend(it) }).also(::loadBlockList)
+        Browser(application, BrowserStore(application), { settings.value }, { _messages.trySend(it) }).also { browser ->
+            loadBlockList(browser)
+            browser.savePiece = { piece -> savePiece(piece, browser.current.url) }
+        }
     }
     private var browserUsed = false
+    private val pieces = Dispatchers.IO.limitedParallelism(1)
+
+    private fun savePiece(piece: PageWatcher.Piece, page: String) {
+        viewModelScope.launch(pieces) {
+            runCatching { manager.savePageFile(piece.ticket, piece.name, piece.mime, piece.size, piece.offset, piece.data, page) }
+                .onSuccess { name -> if (name != null) _messages.trySend("Saved: $name") }
+                .onFailure { _messages.trySend("The file could not be saved") }
+        }
+    }
 
     init {
         manager.startDue()

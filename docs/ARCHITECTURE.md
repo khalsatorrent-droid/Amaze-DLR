@@ -13,6 +13,7 @@ This document describes how Amaze DLR keeps **network transport**, **download sc
 | **Browser** | `browser/` | Tabs and WebViews (`Browser`, `BrowserTab`), bookmarks and history (`BrowserStore`), ad blocking (`HostBlocker`), media detection (`MediaFinder`), address parsing (`WebAddress`). It hands a `DownloadRequest` with the login headers to the UI | Downloading, scheduling, Compose |
 | **Streams** | `stream/` | HLS and DASH parsing (`HlsPlaylist`, `DashManifest`), loading and decrypting parts (`StreamFetcher`), joining picture and sound (`MediaJoiner`) | Download state, Compose |
 | **Sites** | `sites/` | Readers for sites whose links lead to a page instead of a file (`Site`, `YouTube`, `Mega`, `GoogleDrive`, `TeraBox`) and decryption while writing (`FileKey`). They are asked again at every start, because the addresses expire | Download state, Compose |
+| **Torrents** | `torrent/` | The shared torrent session (`TorrentSession`), magnet links and .torrent files (`Torrents`, a `Site`), one torrent download (`TorrentEngine`) | Download state, Compose |
 | **Platform glue** | `platform/` | Android open/share intents for completed downloads (`DownloadIntents`) | Compose, network |
 | **UI** | `ui/`, `MainActivity` | Compose screens/components/theme, `AmazeViewModel`, app shell | Direct file I/O, proxies/OkHttp, persistent stores |
 

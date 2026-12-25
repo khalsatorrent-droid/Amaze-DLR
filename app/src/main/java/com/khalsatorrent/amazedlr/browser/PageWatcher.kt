@@ -1,5 +1,6 @@
 package com.khalsatorrent.amazedlr.browser
 
+import android.util.Base64
 import org.json.JSONObject
 
 /**
@@ -25,6 +26,23 @@ object PageWatcher {
             name = json.optString("n").take(200).ifBlank { null }
         )
     }
+
+    /** Part of a file that the page has made itself, sent after the app asked for it. */
+    class Piece(val ticket: String, val name: String, val mime: String, val size: Long, val offset: Long, val data: ByteArray, val failed: Boolean)
+
+    fun readPiece(message: String): Piece? {
+        if (!message.startsWith("{\"ticket\"") || message.length > 2_000_000) return null
+        val json = runCatching { JSONObject(message) }.getOrNull() ?: return null
+        val data = runCatching { Base64.decode(json.optString("data"), Base64.DEFAULT) }.getOrNull() ?: return null
+        return Piece(
+            json.optString("ticket"), json.optString("name").take(200), json.optString("mime").take(100),
+            json.optLong("size"), json.optLong("offset"), data, json.optBoolean("failed")
+        )
+    }
+
+    /** Asks the page for the file behind a "blob:" or "data:" address. */
+    fun askFor(url: String, ticket: String): String =
+        "window.__amazeSave && window.__amazeSave(${JSONObject.quote(url)}, ${JSONObject.quote(ticket)})"
 
     val SCRIPT = """
 (function () {
@@ -93,6 +111,42 @@ object PageWatcher {
     });
     return send.apply(this, arguments);
   };
+  // Files a page makes itself only exist inside it. Pages often forget them right after the
+  // tap, so the latest ones are held on to until the app has asked.
+  var made = [], names = {};
+  var create = URL.createObjectURL;
+  URL.createObjectURL = function (thing) {
+    var url = create.call(URL, thing);
+    try {
+      if (thing instanceof Blob) {
+        made.push([url, thing]);
+        if (made.length > 6) made.shift();
+        if (thing.size < 1000000 && /mpegurl/i.test(thing.type)) thing.text().then(search, function () {});
+      }
+    } catch (e) {}
+    return url;
+  };
+  function nameOf(link) { if (link && link.href && link.hasAttribute('download')) names[link.href.slice(0, 300)] = link.getAttribute('download'); }
+  document.addEventListener('click', function (e) { nameOf(e.target && e.target.closest && e.target.closest('a[download]')); }, true);
+  var click = HTMLElement.prototype.click;
+  HTMLElement.prototype.click = function () { nameOf(this); return click.apply(this, arguments); };
+  Object.defineProperty(window, '__amazeSave', {value: function (url, ticket) {
+    var name = names[url.slice(0, 300)] || '', held = made.filter(function (m) { return m[0] === url; })[0];
+    function fail() { port.postMessage(JSON.stringify({ticket: ticket, failed: true, data: ''})); }
+    (held ? Promise.resolve(held[1]) : ownFetch(url).then(function (r) { return r.blob(); })).then(function (blob) {
+      var step = 600000;
+      function next(offset) {
+        var reader = new FileReader();
+        reader.onerror = fail;
+        reader.onload = function () {
+          port.postMessage(JSON.stringify({ticket: ticket, name: name, mime: blob.type, size: blob.size, offset: offset, data: String(reader.result).split(',')[1] || ''}));
+          if (offset + step < blob.size) setTimeout(function () { next(offset + step); }, 0);
+        };
+        reader.readAsDataURL(blob.slice(offset, offset + step));
+      }
+      next(0);
+    }, fail);
+  }});
   function player(event) {
     var v = event.target;
     if (v && v.currentSrc && /^(VIDEO|AUDIO)$/.test(v.tagName)) {

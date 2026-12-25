@@ -30,6 +30,7 @@ import com.khalsatorrent.amazedlr.storage.DownloadStore
 import com.khalsatorrent.amazedlr.storage.LogStore
 import com.khalsatorrent.amazedlr.storage.ProxyPoolStore
 import com.khalsatorrent.amazedlr.storage.SettingsStore
+import com.khalsatorrent.amazedlr.storage.StorageHandle
 import com.khalsatorrent.amazedlr.storage.StorageManager
 import com.khalsatorrent.amazedlr.sites.SiteLoginNeeded
 import com.khalsatorrent.amazedlr.sites.SiteSource
@@ -443,6 +444,42 @@ class DownloadManager private constructor(context: Context) {
         }
         digests.mapValues { (_, digest) -> digest.digest().joinToString("") { "%02x".format(it) } }
     }.getOrNull()
+
+    private class PageFile(val item: DownloadItem, val handle: StorageHandle)
+
+    private val pageFiles = HashMap<String, PageFile>()
+
+    /** Stores a file that arrives in pieces from a page, one after the other. Returns its name once it is complete. */
+    @Synchronized
+    fun savePageFile(ticket: String, name: String, mime: String, size: Long, offset: Long, data: ByteArray, page: String): String? {
+        val file = pageFiles.getOrPut(ticket) {
+            val type = Format.cleanMimeType(mime) ?: Format.mimeFromExtension(name)
+            val item = DownloadItem(
+                id = UUID.randomUUID().toString(), url = page, mimeType = type, totalBytes = size,
+                fileName = Format.ensureExtension(Format.fileNameFromTitle(name.ifBlank { "File from ${Format.hostOf(page)}" }), type)
+            )
+            PageFile(item, storage.open(item, size))
+        }
+        try {
+            val buffer = ByteBuffer.wrap(data)
+            var position = offset
+            while (buffer.hasRemaining()) position += file.handle.writeAt(buffer, position)
+            if (position < size) return null
+            file.handle.finalizeFile()
+        } catch (e: IOException) {
+            pageFiles.remove(ticket)
+            file.handle.deleteFile()
+            throw e
+        }
+        pageFiles.remove(ticket)
+        val done = file.item.copy(
+            status = DownloadStatus.COMPLETED, downloadedBytes = size, completedAt = System.currentTimeMillis(),
+            storageUri = file.handle.uri, localPath = file.handle.localPath
+        )
+        mutate(forcePersist = true) { it + done }
+        DownloadNotifier.showCompleted(appContext, done)
+        return done.fileName
+    }
 
     /** Unpacks a finished ZIP file into a folder with its name. Returns how many files that were. */
     fun unzip(id: String): Result<Int> = runCatching {

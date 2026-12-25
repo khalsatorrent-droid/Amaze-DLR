@@ -57,6 +57,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.io.ByteArrayInputStream
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -442,7 +443,8 @@ class Browser(
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addWebMessageListener(this, PageWatcher.CHANNEL, setOf("*")) { _, message, origin, isMainFrame, _ ->
-                message.data?.let(PageWatcher::read)?.let { onReport(tab, it, origin, isMainFrame) }
+                val text = message.data.orEmpty()
+                PageWatcher.readPiece(text)?.let(::onPiece) ?: PageWatcher.read(text)?.let { onReport(tab, it, origin, isMainFrame) }
             }
             WebViewCompat.addDocumentStartJavaScript(this, PageWatcher.SCRIPT, setOf("*"))
         }
@@ -451,7 +453,12 @@ class Browser(
         setFindListener { index, total, _ -> tab.found = (if (total == 0) 0 else index + 1) to total }
         setDownloadListener { url, _, disposition, mime, length ->
             when {
-                url.startsWith("blob:") || url.startsWith("data:") -> say("This site builds the file inside the page, which cannot be downloaded yet")
+                url.startsWith("blob:") || url.startsWith("data:") -> {
+                    val ticket = UUID.randomUUID().toString()
+                    tickets += ticket
+                    evaluateJavascript(PageWatcher.askFor(url, ticket), null)
+                    say("Saving the file…")
+                }
                 mime == "application/x-bittorrent" || Format.parseContentDisposition(disposition)?.endsWith(".torrent", ignoreCase = true) == true ||
                     url.substringBefore('?').endsWith(".torrent", ignoreCase = true) -> loadTorrent(tab, url)
                 else -> {
@@ -467,6 +474,18 @@ class Browser(
             if (tab.popup && copyBackForwardList().size == 0) main.post { close(tab) }
         }
         setOnLongClickListener { onLongPress(this) }
+    }
+
+    /** Files that pages were asked for. Everything else a page sends is ignored. */
+    private val tickets = HashSet<String>()
+
+    /** Set by the screen; stores a file that a page has made itself. */
+    var savePiece: ((PageWatcher.Piece) -> Unit)? = null
+
+    private fun onPiece(piece: PageWatcher.Piece) {
+        if (piece.ticket !in tickets) return
+        if (piece.failed || piece.offset + piece.data.size >= piece.size) tickets.remove(piece.ticket)
+        if (piece.failed) say("The page did not hand out this file") else savePiece?.invoke(piece)
     }
 
     /** A .torrent file only describes what to download, so it is opened instead of saved. */

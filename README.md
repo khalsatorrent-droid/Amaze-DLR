@@ -119,6 +119,9 @@ If you need guaranteed proxy throughput, free public proxies are the wrong tool 
 - **Speed limit** for all downloads together.
 - **Many links at once**, one per line, with number ranges such as `photo[01-20].jpg`.
 - **New link for an expired one**: the download continues when the file is the same size.
+- **Any folder**, also on the SD card, chosen with Android's folder picker.
+- **Copied links** are offered when you open the app. **Text files** with links can be read. **ZIP files** can be unpacked.
+- **Backup** of settings, bookmarks, history and the download list in one file.
 - **Rename, checksums (MD5, SHA-1, SHA-256), delete, and sorting into folders** by kind of file.
 - **Pause / resume / retry / cancel**, including single-stream resume when the server supports ranges and a clean restart when it does not.
 - **Process-restart recovery**: active items load as paused and resume from persisted chunks.
@@ -131,7 +134,7 @@ If you need guaranteed proxy throughput, free public proxies are the wrong tool 
 ### Videos
 - **Streams**: HLS (also AES-128 encrypted) and DASH are saved in the chosen quality. Six parts load at once; an interrupted stream continues where it stopped.
 - **Separate picture and sound** are joined into one MP4 or WebM file by Android, without encoding anything again, so nothing is lost and it takes seconds.
-- **YouTube** videos and shorts, up to the best quality the phone can join, or only the sound. Read with the [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor).
+- **YouTube** videos, shorts and playlists, up to the best quality the phone can join, only the sound, or the subtitles. Read with the [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor).
 - Live broadcasts and copy-protected (DRM) videos cannot be saved.
 
 ### Cloud storage
@@ -140,9 +143,15 @@ Paste, share or open a link and choose files. The site is asked again at every s
 - **Google Drive** files and folders shared with everyone who has the link. Documents, tables and slides come as DOCX, XLSX and PPTX.
 - **TeraBox** with your own login, made once in the app's browser.
 
+### Torrents
+- **Magnet links and .torrent files** from the browser, another app or the clipboard. Choose the files you want.
+- Read with [libtorrent4j](https://github.com/aldenml/libtorrent4j). Files are collected in the app's folder and then moved to your downloads.
+- While a torrent downloads, others get parts of it from you, at most 200 KB/s. This ends as soon as it is complete. Torrents do not use the proxies.
+
 ### Browser
 - **Takes over downloads** from any page, with the browser's login, browser type and referring page, and asks for name and size first.
 - **Finds media**: a small script watches what the page and the players embedded in it load, so videos are found even when their address says nothing. Each is listed with quality, length and size.
+- **All files on a page** in one list, sorted by kind. Files that a page makes itself can be saved, too.
 - **Blocks ads and pop-ups** with a built-in list and the [StevenBlack hosts list](https://github.com/StevenBlack/hosts), refreshed weekly. Both can be switched off.
 - **Tabs, private tabs, bookmarks, history**, search engines, find in page, desktop version, save as PDF, full screen video.
 - **Private tabs** have their own cookies and storage, which are deleted with the last private tab. This needs a current Android System WebView.
@@ -266,6 +275,7 @@ Amaze-DLR/
 │     │  │  │                HostBlocker.kt  MediaFinder.kt  PageWatcher.kt  WebAddress.kt
 │     │  │  ├─ stream/      StreamFetcher.kt  HlsPlaylist.kt  DashManifest.kt  MediaJoiner.kt …
 │     │  │  ├─ sites/       Site.kt  YouTube.kt  Mega.kt  GoogleDrive.kt  TeraBox.kt  FileKey.kt
+│     │  │  ├─ torrent/     Torrents.kt  TorrentEngine.kt  TorrentSession.kt
 │     │  │  ├─ platform/    DownloadIntents.kt
 │     │  │  ├─ update/      AppUpdate.kt  Updater.kt
 │     │  │  └─ ui/          AmazeApp.kt  AmazeViewModel.kt  NewDownloadSheet.kt
@@ -370,11 +380,11 @@ Settings → **Log** keeps a record of every search and lane: which proxies pass
 
 ## Known limits
 
-- **No BitTorrent, no live streams, no DRM.**
+- **No live streams, no DRM.**
+- **Torrents** need Android 9 or newer. An interrupted torrent is checked first when it continues, which takes a while for large ones.
 - **YouTube can stop working** when YouTube changes something, until an update of the app. Videos for logged-in users only cannot be saved.
 - **Google logins** are often refused inside other apps, so files on Google Drive that are only shared with you may not work.
 - **TeraBox** changes its site often and sometimes asks to prove that a person is there. Then open the link in the app's browser and use the buttons there.
-- **No `blob:` downloads.** Files that a page creates itself in the browser cannot be saved.
 - **No proxy authentication.** The Proxifly and IPLocate free feeds are unauthenticated; authenticated proxies are not supported.
 - **Free-proxy throughput is not guaranteed.** The default 1.0 Mbps gate may legitimately yield zero qualifying proxies; the 500 Kbps floor is available as an explicit opt-in, and direct fallback is the transparent alternative.
 - **Android 8–9 files are app-specific** and removed when the app is uninstalled. Android 10+ public Downloads copies survive uninstall.
@@ -391,6 +401,6 @@ Copyright © 2026 khalsatorrent-droid
 
 Amaze DLR is free software under the **GNU General Public License, version 3 or later**. See [LICENSE](LICENSE). You may use, share and change it; whoever shares a changed version has to share its source code under the same license. Versions up to 1.4.0 were released under the MIT license and stay available under it.
 
-The license changed because the app reads YouTube with the [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor) by Team NewPipe, which is licensed under the GPL-3.0-or-later.
+The license changed because the app reads YouTube with the [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor) by Team NewPipe, which is licensed under the GPL-3.0-or-later. Torrents use [libtorrent](https://libtorrent.org) (BSD) through [libtorrent4j](https://github.com/aldenml/libtorrent4j) (MIT).
 
 Amaze DLR is an independent project. The Proxifly and IPLocate lists are third-party public resources fetched live at runtime; this repository does not redistribute proxy entries. Inspiration credit: [Tachibana's downloader](https://f-droid.org/packages/com.tachibana.downloader/) for its Material download-manager UX.

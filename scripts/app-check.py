@@ -68,7 +68,8 @@ class Site(http.server.BaseHTTPRequestHandler):
                 return self.reply(200, open(file, "rb").read(), {"Content-Type": "text/plain"})
         if path == "/files":
             return self.reply(200, b"<html><head><title>Files</title><meta name=viewport content='width=device-width'></head><body style='font-size:22px'><p><a href='/small.torrent'>Small torrent</a></p>"
-                              b"<p><a href='/books/one.pdf'>One</a> <a href='/books/two.pdf'>Two</a> <a href='/pack.zip'>Pack</a> <a href='/second'>No file</a></p></body></html>", {"Content-Type": "text/html"})
+                              b"<p><a href='/books/one.pdf'>One</a> <a href='/books/two.pdf'>Two</a> <a href='/pack.zip'>Pack</a> <a href='/second'>No file</a></p><p><button onclick='make()'>Make a file</button></p><script>function make(){var a=document.createElement(\"a\");"
+                              b"a.href=URL.createObjectURL(new Blob([\"made here \".repeat(200000)],{type:\"text/plain\"}));a.download=\"made.txt\";a.click();URL.revokeObjectURL(a.href)}</script></body></html>", {"Content-Type": "text/html"})
         if path == "/small.torrent":
             return self.reply(200, torrent_file(), {"Content-Type": "application/x-bittorrent"})
         if path.startswith("/seed/"):
@@ -255,6 +256,10 @@ def files():
     tap("Choose all")
     tap("^Download \\d files$")
     time.sleep(3)
+    tap("Make a file")
+    see("Saved: made.txt")
+    if adb("shell", "cat", "/sdcard/Download/AmazeDLR/made.txt") != "made here " * 200000:
+        failures.append("the file made by the page was not saved correctly")
     tap("Small torrent")
     see("from-torrent.bin", 30)
     shot("torrent")
