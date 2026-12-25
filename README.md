@@ -80,10 +80,10 @@ The scanner is tuned with a simulator that runs the app's real scanning code aga
 
 | Simulated situation | 1.0.1 | Now |
 |---|---|---|
-| Typical | 0.6 found in 72 s | 7.0 found in 7 s |
-| Few working proxies | 0.2 found in 72 s | 7.0 found in 14 s |
-| Almost nothing works | 0.0 found in 71 s | 3.8 found in 28 s |
-| Typical, with proxies saved from earlier | 0.6 found in 72 s | 7.0 found in 4 s |
+| Typical | 0.9 found in 72 s | 7.0 found in 7 s |
+| Few working proxies | 0.2 found in 71 s | 6.8 found in 13 s |
+| Almost nothing works | 0.0 found in 71 s | 3.6 found in 28 s |
+| Typical, with proxies saved from earlier | 0.9 found in 72 s | 7.0 found in 4 s |
 
 Whole downloads are simulated too, with proxies that pass the test and then break, hang, slow down or disappear. A 150 MB file:
 
