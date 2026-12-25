@@ -112,6 +112,7 @@ class ProxyScanner(
             proxy.url in request.skip || book.isBusy(proxy.url) || book.rests(proxy.url, request.server) ||
                 (proxy.protocol == "https" && !target.isHttps)
         }
+        private val remembered = ArrayDeque<ProxyCandidate>()
         private val found = ArrayList<ProxyCandidate>()
         private val enough = CompletableDeferred<Unit>()
 
@@ -134,10 +135,9 @@ class ProxyScanner(
             val answered = Channel<Usable>(ANSWERED_BUFFER)
             for (proxy in book.candidates(request.server)) {
                 queue.exclude(proxy)
-                if (proxy.url in request.skip || proxy.speedMbps < needed) continue
-                if (answered.trySend(Usable(proxy, known = true)).isFailure) break
-                known++
+                if (proxy.url !in request.skip && proxy.speedMbps >= needed) remembered.add(proxy)
             }
+            known = remembered.size
             AppLog.log {
                 "scan start need=$targetCount gate=$gate needed=${Format.round1(needed)} known=$known skip=${request.skip.size} limit=$maxCandidates"
             }
@@ -194,10 +194,11 @@ class ProxyScanner(
 
         private suspend fun knockLoop(answered: Channel<Usable>) {
             while (true) {
-                val candidate = takeNext() ?: return
+                val before = remembered.removeFirstOrNull()
+                val candidate = before ?: takeNext() ?: return
                 if (prober.knock(candidate)) {
                     book.answered()
-                    answered.send(Usable(candidate, known = false)) // waits while enough others are in line
+                    answered.send(Usable(candidate, known = before != null)) // waits while enough others are in line
                 } else {
                     book.dead(candidate.url)
                     reject(candidate, "no answer", quality = 0)
