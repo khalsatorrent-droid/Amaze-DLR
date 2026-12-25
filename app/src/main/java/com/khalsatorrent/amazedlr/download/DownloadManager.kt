@@ -3,6 +3,7 @@ package com.khalsatorrent.amazedlr.download
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
+import com.khalsatorrent.amazedlr.core.AppLog
 import com.khalsatorrent.amazedlr.core.AppSettings
 import com.khalsatorrent.amazedlr.core.DownloadItem
 import com.khalsatorrent.amazedlr.core.DownloadStatus
@@ -16,7 +17,9 @@ import com.khalsatorrent.amazedlr.network.NetworkMonitor
 import com.khalsatorrent.amazedlr.network.ProbeException
 import com.khalsatorrent.amazedlr.network.ProxyScanner
 import com.khalsatorrent.amazedlr.network.ScanOutcome
+import com.khalsatorrent.amazedlr.network.ScanTuning
 import com.khalsatorrent.amazedlr.storage.DownloadStore
+import com.khalsatorrent.amazedlr.storage.LogStore
 import com.khalsatorrent.amazedlr.storage.ProxyPoolStore
 import com.khalsatorrent.amazedlr.storage.SettingsStore
 import com.khalsatorrent.amazedlr.storage.StorageManager
@@ -30,6 +33,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -46,6 +51,11 @@ class DownloadManager private constructor(context: Context) {
     private val lock = Any()
     private val poolLock = Any()
 
+    /** One proxy search at a time, however many downloads run. */
+    private val scanLock = Mutex()
+
+    val logs = LogStore(appContext)
+
     private val _downloads = MutableStateFlow(store.load())
     val downloads: StateFlow<List<DownloadItem>> = _downloads.asStateFlow()
 
@@ -61,6 +71,10 @@ class DownloadManager private constructor(context: Context) {
 
     private val _proxyScan = MutableStateFlow(initialScanState())
     val proxyScan: StateFlow<ProxyScanState> = _proxyScan.asStateFlow()
+
+    init {
+        logs.setEnabled(_settings.value.logging)
+    }
 
     private var lastPersistAt = 0L
     private val lastNotifyAt = AtomicLong(0L)
@@ -165,6 +179,7 @@ class DownloadManager private constructor(context: Context) {
         val clean = settingsStore.sanitize(newSettings)
         settingsStore.save(clean)
         _settings.value = clean
+        logs.setEnabled(clean.logging)
     }
 
     fun scanProxyPool() {
@@ -173,8 +188,7 @@ class DownloadManager private constructor(context: Context) {
         scope.launch {
             try {
                 val s = _settings.value
-                val scanner = ProxyScanner()
-                val outcome = scanner.scan(
+                val outcome = scanLock.withLock { ProxyScanner().scan(
                     testUrl = ProxyScanner.POOL_TEST_URL,
                     fileSize = ProxyScanner.POOL_TEST_SIZE,
                     targetCount = (s.connections - 1).coerceAtLeast(1),
@@ -183,7 +197,7 @@ class DownloadManager private constructor(context: Context) {
                     partBytes = Format.computeChunkSize(ProxyScanner.POOL_TEST_SIZE, s.connections),
                     cached = proxyPool,
                     onState = { state -> _proxyScan.value = state }
-                )
+                ) }
                 rememberProxies(outcome)
             } catch (e: CancellationException) {
                 throw e
@@ -453,181 +467,110 @@ class DownloadManager private constructor(context: Context) {
                     statusMessage = if (resumable && current.downloadedBytes > 0L) "Resuming…" else "Starting download…"
                 )
             } ?: return
-            runEngine(item, emptyMap(), control)
+            runEngine(item, control, finder = null)
             return
         }
 
-        // 3) Multipart: reuse validated lanes when resuming, otherwise scan the free-proxy feeds.
-        var lanes = item.lanes
-        var proxyByLane = LanePlanner.proxyMapFromLanes(lanes)
-        if (lanes.isEmpty()) {
-            val targetProxies = (item.connections - 1).coerceAtLeast(0)
-            updateItem(id) {
-                it.copy(
-                    status = DownloadStatus.SCANNING,
-                    speedBps = 0L,
-                    scanTested = 0,
-                    scanTotal = 0,
-                    proxiesFound = 0,
-                    statusMessage = "Fetching free proxy feeds…"
-                )
-            }
-            notifyProgress()
-
-            val scanner = ProxyScanner()
-            val outcome = scanner.scan(
-                testUrl = item.resolvedUrl ?: item.url,
-                fileSize = item.totalBytes,
-                targetCount = targetProxies,
-                minSpeedMbps = item.minProxySpeedMbps,
-                maxCandidates = appSettings.scanLimit,
-                partBytes = item.chunkSize,
-                cached = proxyPool,
-                shouldStop = { control.shouldStop },
-                onState = { state ->
-                    _proxyScan.value = state
-                    updateItem(id) { current ->
-                        if (current.status != DownloadStatus.SCANNING) current
-                        else current.copy(
-                            scanTested = state.tested,
-                            scanTotal = state.totalCandidates,
-                            proxiesFound = state.found.size,
-                            statusMessage = scanMessage(state, item.minProxySpeedMbps)
-                        )
-                    }
-                    notifyProgress()
-                }
-            )
-
-            rememberProxies(outcome)
-            if (control.cancelled) {
-                item(id)?.let { storage.deletePartial(it) }
-                return
-            }
-            if (control.paused) {
-                finishPaused(id, null)
-                return
-            }
-
-            val plan = LanePlanner.plan(
-                connections = item.connections,
-                foundProxies = outcome.selected,
-                directFallback = item.directFallback
-            )
-            lanes = plan.lanes
-            proxyByLane = plan.proxyByLane
-        } else {
-            lanes = lanes.map { it.copy(bytesDownloaded = 0L, chunksCompleted = 0, speedBps = 0L, alive = true) }
-            proxyByLane = LanePlanner.proxyMapFromLanes(lanes)
-        }
-
-        val launchMessage = buildString {
-            append("Downloading with ${lanes.size} parallel lane${if (lanes.size == 1) "" else "s"}")
-            val proxyCount = lanes.count { !it.isDirect && !it.isFallback }
-            if (proxyCount > 0) append(" · $proxyCount via free proxies ≥ ${Format.formatMbps(item.minProxySpeedMbps)}")
-        }
+        // 3) Multipart: start at once on direct lanes; the finder adds proxies as it finds them.
         item = updateItem(id, forcePersist = true) { current ->
             current.copy(
-                lanes = lanes,
+                lanes = LanePlanner.start(current.connections, current.lanes),
                 status = DownloadStatus.QUEUED,
-                statusMessage = launchMessage
+                scanTested = 0,
+                scanTotal = 0,
+                proxiesFound = 0,
+                statusMessage = null
             )
         } ?: return
-
-        if (control.cancelled) {
-            item(id)?.let { storage.deletePartial(it) }
-            return
-        }
-        if (control.paused) {
-            finishPaused(id, null)
-            return
-        }
-        runEngine(item, proxyByLane, control)
+        runEngine(item, control, finderFor(item, control))
     }
 
-    private fun scanMessage(state: ProxyScanState, gateMbps: Double): String = when {
-        state.phase.contains("Fetching", ignoreCase = true) -> "Fetching free proxy feeds…"
-        state.phase.contains("warm", ignoreCase = true) -> "Re-testing proxies that worked before…"
-        state.tested > 0 || state.totalCandidates > 0 ->
-            "Speed-testing proxies ≥ ${Format.formatMbps(gateMbps)} · tested ${state.tested}/${state.totalCandidates.ifZero(state.tested)} · found ${state.found.size}"
-        else -> state.phase
+    private fun finderFor(item: DownloadItem, control: DownloadControl): ProxyFinder {
+        val searched = AtomicLong(0L)
+        return ProxyFinder(
+            lanes = item.lanes.size - 1,
+            search = { request ->
+                scanLock.withLock {
+                    ProxyScanner(tuning = ScanTuning.background(request.round)).scan(
+                        testUrl = item.resolvedUrl ?: item.url,
+                        fileSize = item.totalBytes,
+                        targetCount = request.count,
+                        minSpeedMbps = maxOf(item.minProxySpeedMbps, request.minSpeedMbps),
+                        maxCandidates = _settings.value.scanLimit,
+                        partBytes = item.chunkSize,
+                        cached = if (request.round == 0) proxyPool else emptyList(),
+                        skip = request.skip,
+                        shouldStop = { control.shouldStop },
+                        onFound = request.onFound,
+                        onState = { state ->
+                            _proxyScan.value = state
+                            val total = searched.get() + state.tested
+                            if (!state.active) searched.set(total)
+                            updateItem(item.id) { it.copy(scanTested = total.toInt(), scanTotal = if (state.active) state.totalCandidates else 0) }
+                        }
+                    )
+                }.also(::rememberProxies)
+            },
+            onRetired = { proxy, reason, bytes ->
+                AppLog.log { "dl ${item.id.take(4)} dropped ${proxy.url} \"$reason\" delivered=$bytes" }
+                // It passed the test but was no good for downloading: do not try it first next time.
+                if (bytes < WORTH_REMEMBERING_BYTES) forgetProxy(proxy.url)
+            }
+        )
     }
 
-    private fun Int.ifZero(fallback: Int): Int = if (this <= 0) fallback else this
-
-    private suspend fun runEngine(
-        item: DownloadItem,
-        proxyByLane: Map<Int, ProxyCandidate>,
-        control: DownloadControl
-    ) {
-        val specs = item.lanes.map { lane ->
-            LaneSpec(
-                info = lane,
-                proxy = proxyByLane[lane.index]
-                    ?: if (!lane.isDirect && !lane.isFallback) LanePlanner.proxyFromLane(lane) else null
-            )
+    private fun forgetProxy(url: String) {
+        synchronized(poolLock) {
+            if (proxyPool.none { it.url == url }) return
+            proxyPool = proxyPool.filterNot { it.url == url }
+            poolStore.save(proxyPool)
         }
+    }
+
+    /** One line about the proxy lanes while a download runs. */
+    private fun laneMessage(item: DownloadItem, finder: ProxyFinder): String {
+        val lanes = item.lanes.size - 1
+        val active = finder.activeCount
+        val fastDirect = finder.minSpeedMbps > item.minProxySpeedMbps
+        return when {
+            active >= lanes -> "All $lanes proxy lanes running"
+            fastDirect -> "$active of $lanes lanes on proxies · direct is fast here, so proxies must beat ${Format.formatMbps(finder.minSpeedMbps)}"
+            item.scanTotal > 0 -> "$active of $lanes lanes on proxies · finding more (${item.scanTested} tested)"
+            else -> "$active of $lanes lanes on proxies"
+        }
+    }
+
+    private suspend fun runEngine(item: DownloadItem, control: DownloadControl, finder: ProxyFinder?) {
         val id = item.id
         val engine = DownloadEngine(
             item = item,
-            lanes = specs,
             control = control,
             storageManager = storage,
+            finder = finder,
             onProgress = { snapshot ->
                 updateItem(id) { current ->
                     if (current.status != DownloadStatus.QUEUED && current.status != DownloadStatus.DOWNLOADING) {
                         current
                     } else {
-                        val updatedLanes = if (current.lanes.isNotEmpty()) {
-                            current.lanes.mapIndexed { laneIndex, lane ->
-                                val fellBack = snapshot.laneFallback.getOrElse(laneIndex) { false }
-                                val base = if (fellBack) {
-                                    lane.copy(
-                                        protocol = "direct",
-                                        isDirect = true,
-                                        isFallback = true,
-                                        label = "Lane %02d · Direct fallback".format(laneIndex + 1)
-                                    )
-                                } else {
-                                    lane
-                                }
-                                base.copy(
-                                    bytesDownloaded = snapshot.laneBytes.getOrElse(laneIndex) { 0L },
-                                    chunksCompleted = snapshot.laneChunks.getOrElse(laneIndex) { 0 },
-                                    speedBps = snapshot.laneSpeeds.getOrElse(laneIndex) { 0L },
-                                    alive = snapshot.laneAlive.getOrElse(laneIndex) { true }
-                                )
-                            }
-                        } else {
-                            current.lanes
-                        }
                         current.copy(
                             status = DownloadStatus.DOWNLOADING,
                             downloadedBytes = snapshot.downloadedBytes.coerceIn(0L, if (current.totalBytes > 0L) current.totalBytes else Long.MAX_VALUE),
                             speedBps = snapshot.speedBps,
-                            lanes = updatedLanes,
-                            statusMessage = null
+                            proxyBytes = snapshot.proxyBytes,
+                            proxiesFound = finder?.activeCount ?: 0,
+                            lanes = current.lanes.mapIndexed { index, lane ->
+                                snapshot.lanes.getOrNull(index)?.let { LanePlanner.show(lane, it) } ?: lane
+                            },
+                            statusMessage = finder?.let { laneMessage(current, it) }
                         )
                     }
                 }
                 notifyProgress()
             },
-            onChunkCompleted = { chunkIndex, completedBytes ->
+            onChunkCompleted = { chunkIndex ->
                 updateItem(id) { current ->
-                    if (current.status != DownloadStatus.DOWNLOADING && current.status != DownloadStatus.QUEUED) {
-                        current
-                    } else {
-                        val chunks = if (current.completedChunks.contains(chunkIndex)) {
-                            current.completedChunks
-                        } else {
-                            current.completedChunks + chunkIndex
-                        }
-                        current.copy(
-                            completedChunks = chunks,
-                            downloadedBytes = maxOf(current.downloadedBytes, completedBytes)
-                                .coerceAtMost(if (current.totalBytes > 0L) current.totalBytes else Long.MAX_VALUE)
-                        )
-                    }
+                    if (chunkIndex in current.completedChunks) current
+                    else current.copy(completedChunks = current.completedChunks + chunkIndex)
                 }
             },
             onStorageReady = { uri, localPath ->
@@ -711,6 +654,7 @@ class DownloadManager private constructor(context: Context) {
     }
 
     private fun fail(id: String, message: String) {
+        AppLog.log { "dl ${id.take(4)} failed: ${message.replace(Regex("""https?://\S+"""), "link")}" }
         val failed = updateItem(id, forcePersist = true) { current ->
             val partial = if (current.multipart && current.chunkSize > 0L && current.totalBytes > 0L) {
                 Format.completedBytes(current.completedChunks, current.chunkSize, current.totalBytes)
@@ -742,6 +686,7 @@ class DownloadManager private constructor(context: Context) {
         private const val NOTIFY_INTERVAL_MS = 900L
         private const val POOL_MAX_AGE_MS = 24L * 60L * 60L * 1000L
         private const val POOL_MAX_SIZE = 80
+        private const val WORTH_REMEMBERING_BYTES = 1_000_000L
 
         @Volatile
         private var instance: DownloadManager? = null

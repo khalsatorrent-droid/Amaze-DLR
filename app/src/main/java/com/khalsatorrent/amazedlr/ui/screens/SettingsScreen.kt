@@ -64,6 +64,9 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     settings: AppSettings,
     onSettingsChange: (AppSettings) -> Unit,
+    logSize: Long,
+    onShareLog: () -> Unit,
+    onClearLog: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalAmazePalette.current
@@ -227,7 +230,7 @@ fun SettingsScreen(
                 SettingsCard(kicker = "LANE BEHAVIOR", tint = palette.accentViolet) {
                     ToggleRow(
                         title = "Direct fallback lanes",
-                        subtitle = "Fill unused lanes with direct connections when the free lists have fewer qualifying proxies than proxy lanes. Fallback lanes are always labelled amber in the download card — nothing is disguised.",
+                        subtitle = "Lanes without a proxy download directly until one is found. Fallback lanes are always labelled amber in the download card — nothing is disguised.",
                         checked = settings.directFallback,
                         onChange = { onSettingsChange(settings.copy(directFallback = it)) },
                         palette = palette
@@ -296,6 +299,41 @@ fun SettingsScreen(
                         onSelect = { mode -> onSettingsChange(settings.copy(themeMode = mode)) },
                         modifier = Modifier.fillMaxWidth()
                     )
+                }
+            }
+
+            item(key = "log") {
+                SettingsCard(kicker = "LOG", tint = palette.accentCyan) {
+                    ToggleRow(
+                        title = "Keep a log",
+                        subtitle = "Records what every search and lane did, and why proxies failed. It stays on this phone unless you share it. It contains site names and proxy addresses, but no full links or file names.",
+                        checked = settings.logging,
+                        onChange = { onSettingsChange(settings.copy(logging = it)) },
+                        palette = palette
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedActionButton(
+                            text = "Share log",
+                            onClick = onShareLog,
+                            enabled = logSize > 0L,
+                            contentColor = palette.accentCyan,
+                            height = 42.dp
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        OutlinedActionButton(
+                            text = "Clear",
+                            onClick = onClearLog,
+                            enabled = logSize > 0L,
+                            height = 42.dp
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            text = if (logSize > 0L) Format.formatBytes(logSize) else "Empty",
+                            style = MaterialTheme.typography.labelSmall.merge(TnumStyle),
+                            color = palette.textTertiary
+                        )
+                    }
                 }
             }
 

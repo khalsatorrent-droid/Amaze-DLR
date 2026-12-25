@@ -5,6 +5,7 @@ import com.khalsatorrent.amazedlr.core.ProxyCandidate
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.util.Locale
@@ -25,13 +26,15 @@ object NetworkClients {
         .dispatcher(dispatcher)
         .followRedirects(true)
         .followSslRedirects(true)
+        // HTTP/2 would squeeze all direct lanes into a single connection.
+        .protocols(listOf(Protocol.HTTP_1_1))
         .retryOnConnectionFailure(true)
         .build()
 
     fun directDownloadClient(): OkHttpClient = baseClient.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
         .callTimeout(0, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
@@ -61,9 +64,10 @@ object NetworkClients {
 
     fun proxyDownloadClient(candidate: ProxyCandidate): OkHttpClient = baseClient.newBuilder()
         .through(candidate)
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .writeTimeout(20, TimeUnit.SECONDS)
+        // Short, because a lane keeps its progress and has other proxies to turn to.
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .writeTimeout(8, TimeUnit.SECONDS)
         .callTimeout(0, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false)
         .build()

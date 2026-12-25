@@ -45,6 +45,8 @@ object Format {
         return String.format(Locale.US, "%.1f Mbps", mbps)
     }
 
+    fun round1(value: Double): String = String.format(Locale.US, "%.1f", value)
+
     fun formatEta(seconds: Long): String {
         if (seconds <= 0L) return "—"
         if (seconds > 7L * 24L * 3600L) return "> 7d"

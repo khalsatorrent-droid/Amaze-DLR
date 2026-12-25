@@ -1,8 +1,8 @@
 package com.khalsatorrent.amazedlr.download
 
+import com.khalsatorrent.amazedlr.core.AppLog
 import com.khalsatorrent.amazedlr.core.DownloadItem
 import com.khalsatorrent.amazedlr.core.Format
-import com.khalsatorrent.amazedlr.core.LaneInfo
 import com.khalsatorrent.amazedlr.core.ProxyCandidate
 import com.khalsatorrent.amazedlr.network.HttpRangeReader
 import com.khalsatorrent.amazedlr.storage.StorageHandle
@@ -13,31 +13,20 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicIntegerArray
 import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicReference
-import kotlin.math.min
-
-data class LaneSpec(
-    val info: LaneInfo,
-    val proxy: ProxyCandidate?
-)
+import java.util.concurrent.atomic.AtomicReferenceArray
 
 data class ProgressSnapshot(
     val downloadedBytes: Long,
     val speedBps: Long,
-    val laneBytes: LongArray,
-    val laneChunks: IntArray,
-    val laneSpeeds: LongArray,
-    val laneFallback: BooleanArray,
-    val laneAlive: BooleanArray
+    val proxyBytes: Long = 0L,
+    val lanes: List<LaneLive> = emptyList()
 )
 
 sealed class EngineOutcome {
@@ -47,75 +36,100 @@ sealed class EngineOutcome {
         val localPath: String?
     ) : EngineOutcome()
 
-    data class Paused(val downloadedBytes: Long) : EngineOutcome()
+    /** [downloadedBytes] is null when the completed parts tell the progress. */
+    data class Paused(val downloadedBytes: Long?) : EngineOutcome()
     data class Failed(val message: String) : EngineOutcome()
     data object Cancelled : EngineOutcome()
 }
 
 private class StopDownloadException : IOException("Stopped")
 
-private class ProgressTracker(
-    laneCount: Int,
-    initialCompletedBytes: Long
-) {
-    val laneBytes = Array(laneCount) { AtomicLong(0L) }
-    val laneChunks = Array(laneCount) { AtomicInteger(0) }
-    private val completedBytes = AtomicLong(initialCompletedBytes)
-    private val inFlightBytes = AtomicLong(0L)
-
-    fun onBytes(lane: Int, delta: Long) {
-        laneBytes[lane].addAndGet(delta)
-        inFlightBytes.addAndGet(delta)
-    }
-
-    fun onAttemptFailed(lane: Int, delta: Long) {
-        laneBytes[lane].addAndGet(-delta)
-        inFlightBytes.addAndGet(-delta)
-    }
-
-    fun onChunkComplete(lane: Int, chunkBytes: Long) {
-        inFlightBytes.addAndGet(-chunkBytes)
-        completedBytes.addAndGet(chunkBytes)
-        laneChunks[lane].incrementAndGet()
-    }
-
-    fun downloaded(): Long = (completedBytes.get() + inFlightBytes.get()).coerceAtLeast(0L)
-}
-
 /**
- * Scheduling boundary for one download run.
+ * Runs one download from opening the destination file to finalizing it.
  *
- * The engine owns chunk queues, retries, lane fallback and progress reporting.
- * It never builds HTTP requests, reads sockets or touches FileChannels: bytes
- * flow from [HttpRangeReader]/[RangeSession] (network) into [StorageHandle]
- * positional writes (storage). That keeps transport, scheduling and destination
- * storage independently testable and replaceable.
+ * [LaneScheduler] decides which lane fetches what and through which proxy, [PartBoard]
+ * knows which bytes are missing, and [HttpPartTransport] moves them. The engine connects
+ * these with the destination file and reports progress twice a second.
  */
 class DownloadEngine(
     private val item: DownloadItem,
-    private val lanes: List<LaneSpec>,
     private val control: DownloadControl,
     private val storageManager: StorageManager,
+    /** Supplies the proxy lanes; not needed for single-stream downloads. */
+    private val finder: ProxyFinder?,
     private val onProgress: (ProgressSnapshot) -> Unit,
-    private val onChunkCompleted: (chunkIndex: Int, completedBytes: Long) -> Unit,
+    private val onChunkCompleted: (chunkIndex: Int) -> Unit,
     private val onStorageReady: (storageUri: String?, localPath: String?) -> Unit
 ) {
     private val sourceUrl: String = item.resolvedUrl ?: item.url
+    private val tag = "dl ${item.id.take(4)}"
 
     suspend fun run(): EngineOutcome {
-        return if (item.multipart && item.supportsRanges && item.totalBytes > 0L && item.chunkSize > 0L) {
-            runMultipart()
-        } else {
-            runSingle()
-        }
+        return if (finder != null) runMultipart(finder) else runSingle()
     }
 
     // ------------------------------------------------------------ multipart
 
-    private suspend fun runMultipart(): EngineOutcome {
+    /** Live counters of the lanes, starting from what an earlier run of this download reached. */
+    private inner class Lanes : LaneListener {
+        val count = item.lanes.size
+        private val bytes = Array(count) { AtomicLong(item.lanes[it].bytesDownloaded) }
+        private val chunks = Array(count) { AtomicInteger(item.lanes[it].chunksCompleted) }
+        private val used = Array(count) { AtomicInteger(item.lanes[it].proxiesUsed) }
+        private val proxies = AtomicReferenceArray<ProxyCandidate?>(count)
+        private val waiting = AtomicIntegerArray(count)
+        val problems = ConcurrentHashMap<String, AtomicInteger>()
+        val received = AtomicLong()
+        val viaProxies = AtomicLong(item.proxyBytes)
+
+        override fun onRoute(lane: Int, proxy: ProxyCandidate?) {
+            proxies.set(lane, proxy)
+            waiting.set(lane, 0)
+            if (proxy != null) {
+                used[lane].incrementAndGet()
+                AppLog.log { "$tag lane=${lane + 1} uses ${proxy.url} mbps=${Format.round1(proxy.speedMbps)}" }
+            } else if (lane > 0) {
+                AppLog.log { "$tag lane=${lane + 1} goes direct" }
+            }
+        }
+
+        override fun onWaiting(lane: Int) {
+            proxies.set(lane, null)
+            waiting.set(lane, 1)
+        }
+
+        override fun onBytes(lane: Int, count: Int) {
+            bytes[lane].addAndGet(count.toLong())
+            received.addAndGet(count.toLong())
+            if (proxies.get(lane) != null) viaProxies.addAndGet(count.toLong())
+        }
+
+        override fun onProblem(lane: Int, proxy: ProxyCandidate?, reason: String, bytes: Long, millis: Long) {
+            val who = if (proxy == null) "direct" else "proxy"
+            problems.computeIfAbsent("$who: $reason") { AtomicInteger() }.incrementAndGet()
+            AppLog.log { "$tag lane=${lane + 1} problem ${proxy?.url ?: "direct"} \"$reason\" got=$bytes ms=$millis" }
+        }
+
+        override fun onDirectMeasured(extraMbps: Double, oneLaneMbps: Double, allLanesMbps: Double) {
+            AppLog.log {
+                "$tag direct oneLane=${Format.round1(oneLaneMbps)} allLanes=${Format.round1(allLanesMbps)} " +
+                    "extraLaneWorth=${Format.round1(extraMbps)} Mbps, proxies must reach ${Format.round1(finder!!.minSpeedMbps)}"
+            }
+        }
+
+        fun chunkDone(lane: Int) {
+            chunks[lane].incrementAndGet()
+        }
+
+        fun totals() = LongArray(count) { bytes[it].get() }
+
+        fun live(speeds: LongArray) = List(count) {
+            LaneLive(proxies.get(it), waiting.get(it) == 1, bytes[it].get(), chunks[it].get(), speeds[it], used[it].get())
+        }
+    }
+
+    private suspend fun runMultipart(finder: ProxyFinder): EngineOutcome {
         val totalBytes = item.totalBytes
-        val chunkSize = item.chunkSize
-        val totalChunks = item.totalChunks
         val handle = try {
             storageManager.open(item, totalBytes)
         } catch (e: Exception) {
@@ -123,105 +137,85 @@ class DownloadEngine(
         }
         onStorageReady(handle.uri, handle.localPath)
 
-        val completed: MutableSet<Int> = ConcurrentHashMap.newKeySet()
-        completed.addAll(item.completedChunks)
-        val pending = ConcurrentLinkedQueue<Int>()
-        for (index in 0 until totalChunks) {
-            if (!completed.contains(index)) pending.add(index)
+        val before = Format.completedBytes(item.completedChunks, item.chunkSize, totalBytes)
+        val lanes = Lanes()
+        val board = PartBoard(totalBytes, item.chunkSize, item.totalChunks, item.completedChunks) { lane, chunk ->
+            lanes.chunkDone(lane)
+            onChunkCompleted(chunk)
         }
-        val initialCompletedBytes = Format.completedBytes(completed, chunkSize, totalBytes)
-        val tracker = ProgressTracker(lanes.size, initialCompletedBytes)
-        val inFlight = AtomicInteger(0)
-        val fatalError = AtomicReference<String?>(null)
-        val chunkAttempts = ConcurrentHashMap<Int, AtomicInteger>()
-        val fallbackFlags = AtomicIntegerArray(lanes.size)
-        val aliveFlags = AtomicIntegerArray(lanes.size)
-        for (i in lanes.indices) aliveFlags.set(i, 1)
-
-        fun snapshot(speedBps: Long, laneSpeeds: LongArray): ProgressSnapshot {
-            val laneBytes = LongArray(lanes.size) { tracker.laneBytes[it].get() }
-            val laneChunks = IntArray(lanes.size) { tracker.laneChunks[it].get() }
-            val fallback = BooleanArray(lanes.size) { fallbackFlags.get(it) == 1 }
-            val alive = BooleanArray(lanes.size) { aliveFlags.get(it) == 1 }
-            return ProgressSnapshot(
-                downloadedBytes = tracker.downloaded(),
-                speedBps = speedBps,
-                laneBytes = laneBytes,
-                laneChunks = laneChunks,
-                laneSpeeds = laneSpeeds,
-                laneFallback = fallback,
-                laneAlive = alive
-            )
+        val scheduler = LaneScheduler(
+            board = board,
+            transport = HttpPartTransport(sourceUrl, handle::writeAt, control),
+            supply = finder,
+            laneCount = lanes.count,
+            directFallback = item.directFallback,
+            gateMbps = item.minProxySpeedMbps,
+            shouldStop = { control.shouldStop },
+            listener = lanes
+        )
+        val startedAt = System.nanoTime()
+        AppLog.log {
+            "$tag start host=${Format.hostOf(sourceUrl)} https=${sourceUrl.startsWith("https", true)} bytes=$totalBytes done=$before " +
+                "part=${item.chunkSize} lanes=${lanes.count} gate=${item.minProxySpeedMbps} fallback=${item.directFallback}"
         }
 
         return try {
             coroutineScope {
+                val search = launch { finder.run() }
                 val ticker = launch {
                     var lastTime = System.nanoTime()
-                    var lastBytes = tracker.downloaded()
-                    val lastLaneBytes = LongArray(lanes.size)
+                    var last = lanes.totals()
+                    var ticks = 0
                     while (isActive) {
                         delay(500)
                         val now = System.nanoTime()
-                        val bytes = tracker.downloaded()
-                        val dt = (now - lastTime).coerceAtLeast(1L)
-                        val speed = ((bytes - lastBytes).coerceAtLeast(0L) * 1_000_000_000L) / dt
-                        val laneBytes = LongArray(lanes.size) { tracker.laneBytes[it].get() }
-                        val laneSpeeds = LongArray(lanes.size) { index ->
-                            ((laneBytes[index] - lastLaneBytes[index]).coerceAtLeast(0L) * 1_000_000_000L) / dt
+                        val seconds = (now - lastTime).coerceAtLeast(1L) / 1e9
+                        val totals = lanes.totals()
+                        val speeds = LongArray(totals.size) { ((totals[it] - last[it]).coerceAtLeast(0L) / seconds).toLong() }
+                        onProgress(ProgressSnapshot(before + lanes.received.get(), speeds.sum(), lanes.viaProxies.get(), lanes.live(speeds)))
+                        if (++ticks % LOG_EVERY_TICKS == 0) {
+                            AppLog.log {
+                                "$tag progress ${(before + lanes.received.get()) * 100 / totalBytes}% speed=${Format.formatSpeed(speeds.sum())} " +
+                                    "proxyLanes=${finder.activeCount}/${lanes.count - 1} ready=${finder.readyCount}"
+                            }
                         }
-                        onProgress(snapshot(speed, laneSpeeds))
                         lastTime = now
-                        lastBytes = bytes
-                        for (i in laneBytes.indices) lastLaneBytes[i] = laneBytes[i]
+                        last = totals
                     }
                 }
-
-                val workers = lanes.indices.map { laneIndex ->
-                    launch(Dispatchers.IO) {
-                        runMultipartWorker(
-                            laneIndex = laneIndex,
-                            lanes = lanes,
-                            item = item,
-                            control = control,
-                            handle = handle,
-                            pending = pending,
-                            inFlight = inFlight,
-                            completed = completed,
-                            chunkAttempts = chunkAttempts,
-                            tracker = tracker,
-                            fallbackFlags = fallbackFlags,
-                            aliveFlags = aliveFlags,
-                            fatalError = fatalError,
-                            sourceUrl = sourceUrl,
-                            onChunkCompleted = onChunkCompleted
-                        )
-                    }
-                }
-                workers.joinAll()
+                val error = scheduler.run()
+                search.cancel()
                 ticker.cancel()
-                onProgress(snapshot(0L, LongArray(lanes.size)))
+                val idle = LongArray(lanes.count)
+                onProgress(ProgressSnapshot(before + lanes.received.get(), 0L, lanes.viaProxies.get(), lanes.live(idle)))
+                AppLog.log {
+                    val seconds = (System.nanoTime() - startedAt) / 1e9
+                    val result = when {
+                        control.cancelled -> "cancelled"
+                        control.paused -> "paused"
+                        error != null -> "failed \"$error\""
+                        else -> "finished"
+                    }
+                    "$tag $result seconds=${Format.round1(seconds)} received=${lanes.received.get()} viaProxies=${lanes.viaProxies.get()} | " +
+                        lanes.problems.entries.sortedByDescending { it.value.get() }.joinToString { "${it.key}=${it.value.get()}" }
+                }
 
                 when {
                     control.cancelled -> {
                         handle.deleteFile()
                         EngineOutcome.Cancelled
                     }
-                    control.paused -> {
-                        handle.close()
-                        EngineOutcome.Paused(Format.completedBytes(completed, chunkSize, totalBytes))
-                    }
-                    fatalError.get() != null -> {
-                        handle.close()
-                        EngineOutcome.Failed(fatalError.get() ?: "Download failed")
-                    }
-                    completed.size >= totalChunks -> {
+                    board.isDone -> {
                         handle.finalizeFile()
                         EngineOutcome.Completed(totalBytes, handle.uri, handle.localPath)
                     }
+                    control.paused -> {
+                        handle.close()
+                        EngineOutcome.Paused(null)
+                    }
                     else -> {
                         handle.close()
-                        EngineOutcome.Failed("All lanes stopped before the file was complete")
+                        EngineOutcome.Failed(error ?: "All lanes stopped before the file was complete")
                     }
                 }
             }
@@ -231,159 +225,6 @@ class DownloadEngine(
         } catch (e: Exception) {
             handle.close()
             EngineOutcome.Failed(e.message ?: "Download engine error")
-        }
-    }
-
-    private suspend fun runMultipartWorker(
-        laneIndex: Int,
-        lanes: List<LaneSpec>,
-        item: DownloadItem,
-        control: DownloadControl,
-        handle: StorageHandle,
-        pending: ConcurrentLinkedQueue<Int>,
-        inFlight: AtomicInteger,
-        completed: MutableSet<Int>,
-        chunkAttempts: ConcurrentHashMap<Int, AtomicInteger>,
-        tracker: ProgressTracker,
-        fallbackFlags: AtomicIntegerArray,
-        aliveFlags: AtomicIntegerArray,
-        fatalError: AtomicReference<String?>,
-        sourceUrl: String,
-        onChunkCompleted: (Int, Long) -> Unit
-    ) {
-        val spec = lanes[laneIndex]
-        val proxy = spec.proxy.takeIf { !spec.info.isDirect && !spec.info.isFallback }
-        var usingDirect = proxy == null
-        var reader = if (proxy != null) {
-            HttpRangeReader.viaProxy(sourceUrl, proxy)
-        } else {
-            HttpRangeReader.direct(sourceUrl)
-        }
-        var laneAlive = true
-        val chunkSize = item.chunkSize
-        val totalBytes = item.totalBytes
-
-        while (!control.shouldStop && fatalError.get() == null) {
-            val chunk = pending.poll()
-            if (chunk == null) {
-                if (inFlight.get() == 0 && pending.isEmpty()) break
-                delay(20)
-                continue
-            }
-            inFlight.incrementAndGet()
-            val start = chunk.toLong() * chunkSize
-            val end = min(totalBytes - 1L, start + chunkSize - 1L)
-            val expected = end - start + 1L
-            var success = false
-            var lastError: String? = null
-            var proxyTries = 0
-            var directTries = 0
-
-            while (!success && !control.shouldStop && fatalError.get() == null) {
-                try {
-                    downloadChunk(
-                        reader = reader,
-                        start = start,
-                        end = end,
-                        expected = expected,
-                        handle = handle,
-                        tracker = tracker,
-                        laneIndex = laneIndex,
-                        control = control
-                    )
-                    success = true
-                } catch (e: Exception) {
-                    if (control.shouldStop) break
-                    lastError = e.message ?: e.javaClass.simpleName
-                    if (!usingDirect) {
-                        proxyTries++
-                        if (proxyTries >= 2) {
-                            if (item.directFallback) {
-                                usingDirect = true
-                                fallbackFlags.set(laneIndex, 1)
-                                reader = HttpRangeReader.direct(sourceUrl)
-                                proxyTries = 0
-                            } else {
-                                laneAlive = false
-                                aliveFlags.set(laneIndex, 0)
-                                break
-                            }
-                        } else {
-                            delay(150)
-                        }
-                    } else {
-                        directTries++
-                        if (directTries >= 3) break
-                        delay(250L * directTries)
-                    }
-                }
-            }
-
-            if (success) {
-                completed.add(chunk)
-                tracker.onChunkComplete(laneIndex, expected)
-                onChunkCompleted(chunk, tracker.downloaded())
-            } else if (!control.shouldStop && fatalError.get() == null) {
-                val attempts = chunkAttempts.computeIfAbsent(chunk) { AtomicInteger(0) }.incrementAndGet()
-                if (attempts >= Format.MAX_CHUNK_ATTEMPTS) {
-                    fatalError.compareAndSet(null, lastError ?: "A part of the file failed to download")
-                    control.cancelActiveCalls()
-                } else {
-                    pending.add(chunk)
-                }
-            }
-            inFlight.decrementAndGet()
-            if (!laneAlive) break
-        }
-        if (!laneAlive) aliveFlags.set(laneIndex, 0)
-    }
-
-    /**
-     * Copies one validated network byte range into its final file position.
-     * Network validation lives in [HttpRangeReader]; durable positioning lives
-     * in [StorageHandle.writeAt]. This function only moves bytes and accounts
-     * for progress/rollback on failed attempts.
-     */
-    private fun downloadChunk(
-        reader: HttpRangeReader,
-        start: Long,
-        end: Long,
-        expected: Long,
-        handle: StorageHandle,
-        tracker: ProgressTracker,
-        laneIndex: Int,
-        control: DownloadControl
-    ): Long {
-        var written = 0L
-        try {
-            val session = reader.openRange(start, end, control)
-            session.use { stream ->
-                val buffer = ByteArray(COPY_BUFFER_BYTES)
-                val byteBuffer = ByteBuffer.wrap(buffer)
-                var offset = 0L
-                while (offset < expected) {
-                    if (control.shouldStop) throw StopDownloadException()
-                    val want = min(buffer.size.toLong(), expected - offset).toInt()
-                    val read = stream.read(buffer, 0, want)
-                    if (read == -1) break
-                    byteBuffer.clear()
-                    byteBuffer.limit(read)
-                    var position = start + offset
-                    while (byteBuffer.hasRemaining()) {
-                        val n = handle.writeAt(byteBuffer, position)
-                        if (n <= 0) throw IOException("Could not write to the destination file")
-                        position += n
-                    }
-                    offset += read
-                    written += read
-                    tracker.onBytes(laneIndex, read.toLong())
-                }
-                if (offset != expected) throw IOException("Short read: got $offset of $expected bytes")
-            }
-            return written
-        } catch (e: Exception) {
-            if (written > 0L) tracker.onAttemptFailed(laneIndex, written)
-            throw e
         }
     }
 
@@ -415,15 +256,7 @@ class DownloadEngine(
                         val dt = (now - lastTime).coerceAtLeast(1L)
                         val speed = ((current - lastBytes).coerceAtLeast(0L) * 1_000_000_000L) / dt
                         onProgress(
-                            ProgressSnapshot(
-                                downloadedBytes = current,
-                                speedBps = speed,
-                                laneBytes = longArrayOf(current),
-                                laneChunks = intArrayOf(0),
-                                laneSpeeds = longArrayOf(speed),
-                                laneFallback = booleanArrayOf(false),
-                                laneAlive = booleanArrayOf(true)
-                            )
+                            ProgressSnapshot(current, speed, lanes = listOf(LaneLive(bytes = current, speedBps = speed)))
                         )
                         lastTime = now
                         lastBytes = current
@@ -433,15 +266,7 @@ class DownloadEngine(
                 val outcome = result.await()
                 ticker.cancel()
                 onProgress(
-                    ProgressSnapshot(
-                        downloadedBytes = bytes.get(),
-                        speedBps = 0L,
-                        laneBytes = longArrayOf(bytes.get()),
-                        laneChunks = intArrayOf(0),
-                        laneSpeeds = longArrayOf(0L),
-                        laneFallback = booleanArrayOf(false),
-                        laneAlive = booleanArrayOf(true)
-                    )
+                    ProgressSnapshot(bytes.get(), 0L, lanes = listOf(LaneLive(bytes = bytes.get(), speedBps = 0L)))
                 )
                 outcome
             }
@@ -513,5 +338,6 @@ class DownloadEngine(
 
     private companion object {
         const val COPY_BUFFER_BYTES = 64 * 1024
+        const val LOG_EVERY_TICKS = 20
     }
 }

@@ -11,6 +11,7 @@ import java.net.Socket
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
 /** A small proxy server for tests, well behaved or not. */
@@ -19,14 +20,26 @@ class LabProxy(
     private val behavior: Behavior = Behavior.GOOD,
     private val address: String = "127.0.0.1"
 ) : Closeable {
-    enum class Behavior { GOOD, STALLS, SLOW, LOGIN_PAGE, ALTERS_CONTENT }
+    enum class Behavior {
+        GOOD, STALLS, SLOW, LOGIN_PAGE, ALTERS_CONTENT,
+
+        /** Passes the speed test, then breaks every connection and disappears. */
+        DIES,
+
+        /** Passes the speed test, then keeps connections open without sending anything. */
+        HANGS
+    }
 
     private val server = ServerSocket(0, 50, InetAddress.getByName(address))
     private val sockets = ConcurrentHashMap.newKeySet<Socket>()
     private val accepted = AtomicInteger()
+    private val delivered = AtomicLong()
 
     val port: Int = server.localPort
     val connections: Int get() = accepted.get()
+
+    /** Bytes sent to clients so far. */
+    val bytes: Long get() = delivered.get()
     val candidate = ProxyCandidate("$protocol://$address:$port", protocol, address, port)
 
     init {
@@ -118,6 +131,10 @@ class LabProxy(
             if (behavior == Behavior.ALTERS_CONTENT && total > 50_000) buffer[0] = (buffer[0] + 1).toByte()
             // 12 KB pass at full speed (enough for the handshake), then about 0.3 Mbps.
             if (behavior == Behavior.SLOW && total > 12_000) Thread.sleep(read / 40L)
+            if (delivered.addAndGet(read.toLong()) > 700_000) {
+                if (behavior == Behavior.DIES) return close()
+                if (behavior == Behavior.HANGS) Thread.sleep(60_000)
+            }
             to.write(buffer, 0, read)
         }
     }

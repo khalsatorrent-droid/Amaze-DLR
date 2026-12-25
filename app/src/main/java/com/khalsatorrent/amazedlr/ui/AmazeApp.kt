@@ -78,6 +78,7 @@ fun AmazeApp(viewModel: AmazeViewModel) {
     val downloads by viewModel.downloads.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val proxyScan by viewModel.proxyScan.collectAsStateWithLifecycle()
+    val logSize by viewModel.logSize.collectAsStateWithLifecycle()
 
     var tabKey by rememberSaveable { mutableStateOf(AmazeTab.DOWNLOADS.key) }
     var showSheet by rememberSaveable { mutableStateOf(false) }
@@ -170,7 +171,10 @@ fun AmazeApp(viewModel: AmazeViewModel) {
                     )
                     AmazeTab.SETTINGS -> SettingsScreen(
                         settings = settings,
-                        onSettingsChange = viewModel::updateSettings
+                        onSettingsChange = viewModel::updateSettings,
+                        logSize = logSize,
+                        onShareLog = viewModel::shareLog,
+                        onClearLog = viewModel::clearLog
                     )
                 }
             }

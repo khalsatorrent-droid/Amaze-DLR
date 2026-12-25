@@ -33,7 +33,11 @@ data class LaneInfo(
     val bytesDownloaded: Long = 0,
     val chunksCompleted: Int = 0,
     val speedBps: Long = 0,
-    val alive: Boolean = true
+    val alive: Boolean = true,
+    /** Looking for a proxy and not downloading yet. */
+    val waiting: Boolean = false,
+    /** Proxies this lane has used so far, including the current one. */
+    val proxiesUsed: Int = 0
 )
 
 @Serializable
@@ -65,7 +69,9 @@ data class DownloadItem(
     val directFallback: Boolean = true,
     val statusMessage: String? = null,
     val scanTested: Int = 0,
-    val scanTotal: Int = 0
+    val scanTotal: Int = 0,
+    /** Bytes that came through proxies. */
+    val proxyBytes: Long = 0
 ) {
     val progressFraction: Float
         get() = if (totalBytes > 0L) {
@@ -77,8 +83,9 @@ data class DownloadItem(
     val isIndeterminate: Boolean
         get() = totalBytes <= 0L && status == DownloadStatus.DOWNLOADING
 
-    val activeLaneCount: Int
-        get() = lanes.count { it.alive && !it.isFallback || it.isFallback }
+    /** Share of the file that came through proxies, 0..100. */
+    val proxyPercent: Int
+        get() = if (totalBytes > 0L) (proxyBytes * 100 / totalBytes).toInt().coerceIn(0, 100) else 0
 }
 
 @Serializable
@@ -128,5 +135,7 @@ data class AppSettings(
     val directFallback: Boolean = true,
     val wifiOnly: Boolean = false,
     val themeMode: String = "dark",
-    val autoStartShared: Boolean = true
+    val autoStartShared: Boolean = true,
+    /** Keep a diagnostic log on the phone. */
+    val logging: Boolean = true
 )

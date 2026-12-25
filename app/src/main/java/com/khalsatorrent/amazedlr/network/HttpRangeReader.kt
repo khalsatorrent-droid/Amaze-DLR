@@ -106,9 +106,9 @@ class HttpRangeReader private constructor(
             try {
                 val code = response.code
                 if (requirePartial) {
-                    if (code != 206) throw IOException("Expected HTTP 206, got $code")
+                    if (code != 206) throw HttpStatusException(code)
                 } else if (code != 200 && code != 206) {
-                    throw IOException("Server returned HTTP $code")
+                    throw HttpStatusException(code)
                 }
                 if (code == 206) {
                     val headerStart = Format.parseContentRangeStart(response.header("Content-Range"))

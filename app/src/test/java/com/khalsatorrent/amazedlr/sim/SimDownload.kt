@@ -1,0 +1,142 @@
+package com.khalsatorrent.amazedlr.sim
+
+import com.khalsatorrent.amazedlr.core.Format
+import com.khalsatorrent.amazedlr.core.ProxyCandidate
+import com.khalsatorrent.amazedlr.core.ProxyGate
+import com.khalsatorrent.amazedlr.download.FinderTuning
+import com.khalsatorrent.amazedlr.download.LaneListener
+import com.khalsatorrent.amazedlr.download.LaneScheduler
+import com.khalsatorrent.amazedlr.download.LaneTuning
+import com.khalsatorrent.amazedlr.download.PartBoard
+import com.khalsatorrent.amazedlr.download.PartSink
+import com.khalsatorrent.amazedlr.download.PartTransport
+import com.khalsatorrent.amazedlr.download.ProxyFinder
+import com.khalsatorrent.amazedlr.network.ProxyScanner
+import com.khalsatorrent.amazedlr.network.ScanTuning
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.io.IOException
+import kotlin.math.min
+
+/** What one simulated download looked like. */
+class DownloadResult(
+    val seconds: Double,
+    val viaProxies: Double,
+    /** Average share of proxy lanes that were really running on a proxy. */
+    val laneShare: Double,
+    val wastedBytes: Double,
+    val retired: Int
+)
+
+private const val LANES = 8
+private const val GATE = 1.0
+
+/** Runs the app's real scheduler, proxy finder and scanner against [SimWorld]. */
+class SimDownload(
+    private val world: SimWorld,
+    private val clock: VirtualTime,
+    private val fileSize: Long,
+    private val lanes: LaneTuning = LaneTuning(),
+    private val finder: FinderTuning = FinderTuning(),
+    private val fallback: Boolean = true
+) {
+    suspend fun run(seed: Long): DownloadResult = coroutineScope {
+        val chunk = Format.computeChunkSize(fileSize, LANES)
+        val board = PartBoard(fileSize, chunk, Format.chunkCount(fileSize, chunk), emptyList())
+        var proxyBytes = 0L
+        var laneTime = 0.0
+        var retired = 0
+        val onProxySince = LongArray(LANES) { -1L }
+        val supply = ProxyFinder(LANES - 1, { request ->
+            ProxyScanner(world, world, ScanTuning.background(request.round), clock, { clock.now }, { seed + request.round }).scan(
+                testUrl = world.target.url,
+                fileSize = fileSize,
+                targetCount = request.count,
+                minSpeedMbps = maxOf(GATE, request.minSpeedMbps),
+                maxCandidates = ProxyGate.DEFAULT_SCAN_LIMIT,
+                partBytes = chunk,
+                skip = request.skip,
+                onFound = request.onFound
+            )
+        }, { _, _, _ -> retired++ }, finder)
+        val listener = object : LaneListener {
+            override fun onRoute(lane: Int, proxy: ProxyCandidate?) {
+                if (onProxySince[lane] >= 0) laneTime += clock.now - onProxySince[lane]
+                onProxySince[lane] = if (proxy != null) clock.now else -1L
+            }
+        }
+        val transport = object : PartTransport {
+            override suspend fun fetch(proxy: ProxyCandidate?, sink: PartSink) {
+                var position = sink.from
+                val wanted = sink.endExclusive - sink.from
+                world.download(proxy, wanted, 5_000L, 8_000L) { count ->
+                    val useful = min(count.toLong(), sink.room())
+                    if (proxy != null) proxyBytes += useful
+                    position += useful
+                    if (useful > 0) sink.stored(useful.toInt())
+                    sink.room() > 0
+                }
+            }
+        }
+        val started = clock.now
+        val search = launch { supply.run() }
+        val error = LaneScheduler(board, transport, supply, LANES, fallback, GATE, { false }, listener, lanes, { clock.now }).run()
+        search.cancel()
+        check(error == null) { "download failed: $error" }
+        check(board.isDone)
+        for (lane in onProxySince.indices) if (onProxySince[lane] >= 0) laneTime += clock.now - onProxySince[lane]
+        val millis = (clock.now - started).toDouble()
+        DownloadResult(millis / 1000, proxyBytes.toDouble() / fileSize, laneTime / millis / (LANES - 1), 0.0, retired)
+    }
+}
+
+/** 1.1.0: scan first, then two tries per proxy from the start of the part, then direct for good. */
+class LegacyDownload(private val world: SimWorld, private val clock: VirtualTime, private val fileSize: Long) {
+    suspend fun run(seed: Long): DownloadResult = coroutineScope {
+        val chunk = Format.computeChunkSize(fileSize, LANES)
+        val started = clock.now
+        val proxies = ProxyScanner(world, world, ScanTuning(), clock, { clock.now }, { seed }).scan(
+            world.target.url, fileSize, LANES - 1, GATE, ProxyGate.DEFAULT_SCAN_LIMIT, chunk
+        ).found
+        val pending = ArrayDeque((0 until Format.chunkCount(fileSize, chunk)).toList())
+        var running = 0
+        var proxyBytes = 0L
+        var wasted = 0.0
+        var laneTime = 0.0
+        var lost = 0
+        repeat(LANES) { lane ->
+            launch {
+                var proxy = if (lane == 0) null else proxies.getOrNull(lane - 1)
+                val since = clock.now
+                if (proxy != null) running++
+                while (true) {
+                    val part = pending.removeFirstOrNull() ?: break
+                    val length = Format.chunkLength(part, chunk, fileSize)
+                    var tries = 0
+                    while (true) {
+                        var got = 0L
+                        try {
+                            world.download(proxy, length, 8_000L, 20_000L) { got += it; true }
+                            if (proxy != null) proxyBytes += length
+                            break
+                        } catch (_: IOException) {
+                            wasted += got
+                            if (++tries >= 2 && proxy != null) {
+                                laneTime += clock.now - since
+                                proxy = null
+                                lost++
+                            } else {
+                                delay(150)
+                            }
+                        }
+                    }
+                }
+                if (proxy != null) laneTime += clock.now - since
+            }
+        }.let { }
+        coroutineContext[kotlinx.coroutines.Job]!!.children.forEach { it.join() }
+        val millis = (clock.now - started).toDouble()
+        DownloadResult(millis / 1000, proxyBytes.toDouble() / fileSize, laneTime / millis / (LANES - 1), wasted, lost)
+    }
+}

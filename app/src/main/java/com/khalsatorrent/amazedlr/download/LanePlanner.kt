@@ -4,111 +4,64 @@ import com.khalsatorrent.amazedlr.core.Format
 import com.khalsatorrent.amazedlr.core.LaneInfo
 import com.khalsatorrent.amazedlr.core.ProxyCandidate
 
-/**
- * Immutable lane assignment produced by the scheduler before an engine run.
- * Lane 0 is always direct; the remaining lanes are proxy lanes when qualified
- * proxies exist, otherwise labelled direct-fallback lanes (if enabled).
- */
-data class LanePlan(
-    val lanes: List<LaneInfo>,
-    val proxyByLane: Map<Int, ProxyCandidate>
+/** What a lane is doing at one moment. */
+data class LaneLive(
+    val proxy: ProxyCandidate? = null,
+    val waiting: Boolean = false,
+    val bytes: Long = 0L,
+    val chunks: Int = 0,
+    val speedBps: Long = 0L,
+    val proxiesUsed: Int = 0
 )
 
-/**
- * Pure lane-planning logic. It contains no network or storage code so it can be
- * unit-tested and so the scheduler can rebuild lanes from persisted state.
- */
+/** Pure mapping between the engine's lanes and what is stored and shown for them. */
 object LanePlanner {
-    fun plan(
-        connections: Int,
-        foundProxies: List<ProxyCandidate>,
-        directFallback: Boolean
-    ): LanePlan {
-        val laneCount = connections.coerceIn(8, 16)
-        val lanes = ArrayList<LaneInfo>(laneCount)
-        val proxies = HashMap<Int, ProxyCandidate>()
+    fun laneCount(connections: Int): Int = connections.coerceIn(8, 16)
 
-        lanes.add(
-            LaneInfo(
-                index = 0,
-                label = "Lane 01 · Direct",
-                protocol = "direct",
-                isDirect = true
-            )
-        )
-
-        for (proxy in foundProxies.sortedByDescending { it.speedMbps }) {
-            if (lanes.size >= laneCount) break
-            if (proxy.speedMbps <= 0.0) continue
-            val laneIndex = lanes.size
-            proxies[laneIndex] = proxy
-            lanes.add(
-                LaneInfo(
-                    index = laneIndex,
-                    label = "Lane %02d · %s".format(laneIndex + 1, Format.protocolLabel(proxy.protocol)),
-                    proxyUrl = proxy.url,
-                    protocol = proxy.protocol,
-                    country = proxy.country,
-                    anonymity = proxy.anonymity,
-                    speedMbps = proxy.speedMbps,
-                    isDirect = false,
-                    isFallback = false
-                )
-            )
-        }
-
-        if (directFallback) {
-            while (lanes.size < laneCount) {
-                val laneIndex = lanes.size
-                lanes.add(
-                    LaneInfo(
-                        index = laneIndex,
-                        label = "Lane %02d · Direct fallback".format(laneIndex + 1),
-                        protocol = "direct",
-                        isDirect = true,
-                        isFallback = true
-                    )
+    /** Lanes at the start of a run. Totals from an earlier run of the same download are kept. */
+    fun start(connections: Int, earlier: List<LaneInfo> = emptyList()): List<LaneInfo> =
+        List(laneCount(connections)) { index ->
+            show(LaneInfo(index = index, label = ""), LaneLive(waiting = index > 0)).let { lane ->
+                val before = earlier.getOrNull(index) ?: return@let lane
+                lane.copy(
+                    bytesDownloaded = before.bytesDownloaded,
+                    chunksCompleted = before.chunksCompleted,
+                    proxiesUsed = before.proxiesUsed
                 )
             }
         }
 
-        return LanePlan(lanes = lanes, proxyByLane = proxies)
-    }
-
-    fun proxyMapFromLanes(lanes: List<LaneInfo>): Map<Int, ProxyCandidate> {
-        val map = HashMap<Int, ProxyCandidate>()
-        for (lane in lanes) {
-            if (lane.isDirect || lane.isFallback) continue
-            proxyFromLane(lane)?.let { map[lane.index] = it }
-        }
-        return map
-    }
-
-    fun proxyFromLane(lane: LaneInfo): ProxyCandidate? {
-        val url = lane.proxyUrl ?: return null
-        val protocol = lane.protocol.lowercase()
-        val hostPort = url.substringAfter("://", url).substringBefore('/')
-        val host: String
-        val port: Int
-        if (hostPort.startsWith("[")) {
-            host = hostPort.substringAfter('[').substringBefore(']')
-            port = hostPort.substringAfter("]:", "").toIntOrNull() ?: return null
-        } else {
-            val idx = hostPort.lastIndexOf(':')
-            if (idx <= 0) return null
-            host = hostPort.substring(0, idx)
-            port = hostPort.substring(idx + 1).toIntOrNull() ?: return null
-        }
-        if (host.isBlank() || port !in 1..65535) return null
-        return ProxyCandidate(
-            url = url,
-            protocol = protocol,
-            host = host,
-            port = port,
-            country = lane.country,
-            anonymity = lane.anonymity ?: "unknown",
-            speedMbps = lane.speedMbps,
-            lastTestedAt = System.currentTimeMillis()
+    /** Updates [lane] with its live state. Totals are taken from [live] as they are. */
+    fun show(lane: LaneInfo, live: LaneLive): LaneInfo {
+        val number = "Lane %02d".format(lane.index + 1)
+        val base = lane.copy(
+            bytesDownloaded = live.bytes,
+            chunksCompleted = live.chunks,
+            speedBps = live.speedBps,
+            proxiesUsed = live.proxiesUsed,
+            alive = true,
+            waiting = false,
+            proxyUrl = null,
+            protocol = "direct",
+            country = null,
+            anonymity = null,
+            speedMbps = 0.0
         )
+        val proxy = live.proxy
+        return when {
+            lane.index == 0 -> base.copy(label = "$number · Direct", isDirect = true, isFallback = false)
+            proxy != null -> base.copy(
+                label = "$number · ${Format.protocolLabel(proxy.protocol)}",
+                isDirect = false,
+                isFallback = false,
+                proxyUrl = proxy.url,
+                protocol = proxy.protocol,
+                country = proxy.country,
+                anonymity = proxy.anonymity,
+                speedMbps = proxy.speedMbps
+            )
+            live.waiting -> base.copy(label = "$number · Finding a proxy", isDirect = false, isFallback = false, waiting = true)
+            else -> base.copy(label = "$number · Direct fallback", isDirect = true, isFallback = true)
+        }
     }
 }

@@ -130,10 +130,10 @@ class OkHttpProxyProber(
         val call = try {
             clientFor(candidate).newCall(rangeRequest(target, lastByte))
         } catch (e: IllegalArgumentException) {
-            return e.message ?: "Unusable proxy address"
+            return "unusable address"
         }
         if (limitMs != null) call.timeout().timeout(limitMs, TimeUnit.MILLISECONDS)
-        return call.executeCancellable(io, handle).getOrElse { it.message ?: "Connection failed" }
+        return call.executeCancellable(io, handle).getOrElse(Failures::describe)
     }
 
     private fun java.io.InputStream.readBytes(limit: Int): Int {

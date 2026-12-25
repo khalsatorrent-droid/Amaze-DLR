@@ -1,5 +1,6 @@
 package com.khalsatorrent.amazedlr.network
 
+import com.khalsatorrent.amazedlr.core.AppLog
 import com.khalsatorrent.amazedlr.core.Format
 import com.khalsatorrent.amazedlr.core.ProxyCandidate
 import com.khalsatorrent.amazedlr.core.ProxyGate
@@ -17,7 +18,6 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.util.Locale
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.min
 
@@ -27,15 +27,24 @@ data class ScanTuning(
     val checkers: Int = 96,
     /** Speed tests in flight. Kept low so tests do not compete for the phone's own bandwidth. */
     val speedTesters: Int = 6,
-    /** A scan never keeps a download waiting longer than this. */
+    /** One search never takes longer than this. */
     val timeBudgetMs: Long = 45_000L
-)
+) {
+    companion object {
+        /** The first search of a download runs at full speed; replacements are looked for quietly. */
+        fun background(round: Int): ScanTuning =
+            if (round == 0) ScanTuning() else ScanTuning(checkers = 48, speedTesters = 3)
+    }
+}
 
-/** [selected] fills the lanes; [found] is every proxy that passed; [failedWarm] are pool entries that did not. */
+/**
+ * [found] is every proxy that passed, fastest first. [failedWarm] are pool entries that
+ * did not. [tested] are all addresses that were tried.
+ */
 data class ScanOutcome(
-    val selected: List<ProxyCandidate>,
-    val found: List<ProxyCandidate> = selected,
-    val failedWarm: Set<String> = emptySet()
+    val found: List<ProxyCandidate>,
+    val failedWarm: Set<String> = emptySet(),
+    val tested: Set<String> = emptySet()
 )
 
 /**
@@ -67,7 +76,9 @@ class ProxyScanner(
         maxCandidates: Int,
         partBytes: Long = TEST_BYTES,
         cached: List<ProxyCandidate> = emptyList(),
+        skip: Set<String> = emptySet(),
         shouldStop: () -> Boolean = { false },
+        onFound: (ProxyCandidate) -> Unit = {},
         onState: (ProxyScanState) -> Unit = {}
     ): ScanOutcome {
         if (targetCount <= 0) return ScanOutcome(emptyList())
@@ -77,8 +88,8 @@ class ProxyScanner(
             testBytes = if (fileSize > 0L) min(TEST_BYTES, fileSize) else TEST_BYTES,
             partBytes = partBytes
         )
-        val run = Run(target, targetCount, ProxyGate.sanitize(minSpeedMbps), maxCandidates.coerceAtLeast(1), shouldStop, onState)
-        return withContext(scheduler) { run.execute(cached) }
+        val run = Run(target, targetCount, ProxyGate.sanitize(minSpeedMbps), maxCandidates.coerceAtLeast(1), shouldStop, onFound, onState)
+        return withContext(scheduler) { run.execute(cached, skip) }
     }
 
     private class Usable(val candidate: ProxyCandidate, val warm: Boolean, val latencyMs: Long)
@@ -90,6 +101,7 @@ class ProxyScanner(
         private val gate: Double,
         private val maxCandidates: Int,
         private val shouldStop: () -> Boolean,
+        private val onFound: (ProxyCandidate) -> Unit,
         private val onState: (ProxyScanState) -> Unit
     ) {
         private val startedAt = nowMs()
@@ -97,6 +109,7 @@ class ProxyScanner(
         private val warm = ArrayDeque<ProxyCandidate>()
         private val found = ArrayList<ProxyCandidate>()
         private val failedWarm = HashSet<String>()
+        private val testedUrls = HashSet<String>()
         private val enough = CompletableDeferred<Unit>()
 
         /** Bumped whenever new candidates arrive or the lists are finished. */
@@ -107,11 +120,17 @@ class ProxyScanner(
         private var tested = 0
         private var dirty = false
 
-        suspend fun execute(cached: List<ProxyCandidate>): ScanOutcome = coroutineScope {
+        /** Why proxies were turned down, for the log. */
+        private val reasons = HashMap<String, Int>()
+
+        suspend fun execute(cached: List<ProxyCandidate>, skip: Set<String>): ScanOutcome = coroutineScope {
+            queue.skip(skip)
             cached.distinctBy { it.url }
+                .filter { it.url !in skip }
                 .sortedWith(compareBy<ProxyCandidate> { it.failures }.thenByDescending { it.lastTestedAt })
                 .take(MAX_WARM)
                 .forEach { warm.add(it); queue.exclude(it) }
+            AppLog.log { "scan start need=$targetCount gate=$gate warm=${warm.size} skip=${skip.size} limit=$maxCandidates" }
             publish(active = true)
 
             val work = launch { pipeline() }
@@ -126,7 +145,11 @@ class ProxyScanner(
             watcher.cancelAndJoin()
             work.cancelAndJoin()
             publish(active = false)
-            ScanOutcome(selectDiverse(found, targetCount), found.sortedByDescending { it.speedMbps }, failedWarm)
+            AppLog.log {
+                val why = reasons.entries.sortedByDescending { it.value }.take(12).joinToString { "${it.key}=${it.value}" }
+                "scan end found=${found.size}/$targetCount tested=$tested warmFailed=${failedWarm.size} ms=${nowMs() - startedAt} | $why | ${queue.summary()}"
+            }
+            ScanOutcome(found.sortedByDescending { it.speedMbps }, failedWarm, testedUrls)
         }
 
         private suspend fun pipeline() = coroutineScope {
@@ -142,6 +165,7 @@ class ProxyScanner(
             try {
                 feeds.lists().collect { list ->
                     queue.offer(list)
+                    AppLog.log { "scan list ${list.firstOrNull()?.let { "${it.source}/${it.protocol}" }} size=${list.size} ms=${nowMs() - startedAt}" }
                     feedVersion.value++
                     dirty = true
                 }
@@ -161,7 +185,10 @@ class ProxyScanner(
                 val candidate = takeNext() ?: return
                 when (val check = prober.check(candidate, target)) {
                     is ProxyCheck.Usable -> usable.trySend(Usable(candidate, isWarm, check.latencyMs))
-                    is ProxyCheck.Rejected -> finish(candidate, isWarm, quality = 0)
+                    is ProxyCheck.Rejected -> {
+                        reasons.merge(check.reason, 1, Int::plus)
+                        finish(candidate, isWarm, quality = 0)
+                    }
                 }
             }
         }
@@ -186,17 +213,21 @@ class ProxyScanner(
                     0.0
                 }
                 if (speed >= gate) {
-                    found.add(
-                        item.candidate.copy(
-                            speedMbps = speed,
-                            latencyMs = (measure as ProxyMeasure.Measured).firstByteMs,
-                            lastTestedAt = System.currentTimeMillis(),
-                            failures = 0
-                        )
+                    val proxy = item.candidate.copy(
+                        speedMbps = speed,
+                        latencyMs = (measure as ProxyMeasure.Measured).firstByteMs,
+                        lastTestedAt = System.currentTimeMillis(),
+                        failures = 0
                     )
+                    found.add(proxy)
                     finish(item.candidate, item.warm, quality = 2)
+                    AppLog.log {
+                        "scan pass ${proxy.url} ${proxy.source} mbps=${Format.round1(speed)} firstByteMs=${proxy.latencyMs} warm=${item.warm} ms=${nowMs() - startedAt}"
+                    }
+                    onFound(proxy)
                     if (found.size >= targetCount) enough.complete(Unit)
                 } else {
+                    reasons.merge("speed test: ${(measure as? ProxyMeasure.Rejected)?.reason ?: "Too slow"}", 1, Int::plus)
                     finish(item.candidate, item.warm, quality = 1)
                 }
             }
@@ -204,6 +235,7 @@ class ProxyScanner(
 
         private fun finish(candidate: ProxyCandidate, isWarm: Boolean, quality: Int) {
             tested++
+            testedUrls.add(candidate.url)
             dirty = true
             if (isWarm) {
                 if (quality < 2) failedWarm.add(candidate.url)
@@ -261,36 +293,5 @@ class ProxyScanner(
         private const val TICK_MS = 200L
         const val POOL_TEST_URL = "https://proof.ovh.net/files/100Mb.dat"
         const val POOL_TEST_SIZE = 104_857_600L
-
-        /**
-         * Prefer speed, but avoid filling every lane with proxies from the same /16
-         * subnet so a single network hiccup does not take down several lanes at once.
-         */
-        fun selectDiverse(found: List<ProxyCandidate>, count: Int): List<ProxyCandidate> {
-            if (count <= 0) return emptyList()
-            val sorted = found.sortedByDescending { it.speedMbps }
-            val selected = ArrayList<ProxyCandidate>(count)
-            val usedSubnets = HashSet<String>()
-            for (candidate in sorted) {
-                if (selected.size >= count) break
-                if (usedSubnets.add(subnetKey(candidate.host))) selected.add(candidate)
-            }
-            if (selected.size < count) {
-                for (candidate in sorted) {
-                    if (selected.size >= count) break
-                    if (selected.none { it.url == candidate.url }) selected.add(candidate)
-                }
-            }
-            return selected
-        }
-
-        private fun subnetKey(host: String): String {
-            val parts = host.split('.')
-            return if (parts.size == 4 && parts.all { it.toIntOrNull() != null }) {
-                "${parts[0]}.${parts[1]}"
-            } else {
-                host.lowercase(Locale.US)
-            }
-        }
     }
 }
