@@ -64,7 +64,7 @@ object Mega : Site {
         if (files.isEmpty()) throw StreamRefused("This MEGA folder is empty")
         return SiteOffer(
             title = tree.nodes[start]?.name ?: "MEGA folder",
-            detail = "${files.size} files",
+            detail = filesText(files.size),
             choices = files.map { node ->
                 val place = tree.path(node, start)
                 SiteChoice(node.name, listOf(Format.formatBytes(node.bytes), place).filter(String::isNotEmpty).joinToString(" · "), request(url, "${node.id}:${encode(node.key!!.raw)}", node.name, node.bytes), node.bytes)

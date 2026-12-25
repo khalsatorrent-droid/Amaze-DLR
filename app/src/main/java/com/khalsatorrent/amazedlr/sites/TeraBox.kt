@@ -44,7 +44,7 @@ object TeraBox : Site {
         val files = ArrayList<SiteChoice>()
         collect(share, null, "", 0, files)
         if (files.isEmpty()) throw StreamRefused("There are no files behind this TeraBox link")
-        return SiteOffer(if (files.size == 1) files.first().label else "TeraBox share", if (files.size == 1) "One file" else "${files.size} files", files, pickMany = files.size > 1)
+        return SiteOffer(if (files.size == 1) files.first().label else "TeraBox share", filesText(files.size), files, pickMany = files.size > 1)
     }
 
     override fun open(url: String, choice: String): SiteSource {

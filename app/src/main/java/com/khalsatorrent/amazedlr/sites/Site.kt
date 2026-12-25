@@ -24,6 +24,8 @@ data class SiteOffer(
     val combine: ((List<Int>) -> DownloadRequest)? = null
 )
 
+internal fun filesText(count: Int) = if (count == 1) "One file" else "$count files"
+
 /** Where the chosen thing is at this moment. */
 sealed interface SiteSource {
     data class Video(val quality: StreamQuality) : SiteSource

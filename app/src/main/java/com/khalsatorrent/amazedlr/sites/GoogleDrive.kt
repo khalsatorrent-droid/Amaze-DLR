@@ -42,7 +42,7 @@ object GoogleDrive : Site {
         val files = ArrayList<SiteChoice>()
         val title = list(link, "", 0, files)
         if (files.isEmpty()) throw SiteLoginNeeded("This folder is empty, or its owner has not shared it with everyone who has the link.", url)
-        return SiteOffer(title, "${files.size} files" + if (files.size >= MAX_FILES) " (the first $MAX_FILES)" else "", files, pickMany = true)
+        return SiteOffer(title, filesText(files.size) + if (files.size >= MAX_FILES) " (the first $MAX_FILES)" else "", files, pickMany = true)
     }
 
     override fun open(url: String, choice: String): SiteSource {
