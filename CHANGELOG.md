@@ -4,6 +4,8 @@ Write what is new under "Unreleased". The Release workflow turns it into the not
 
 ## Unreleased
 
+## 1.6.1
+
 - **YouTube:** videos opened from a mix or a playlist work. They were refused with "URL not accepted".
 
 ## 1.6.0
