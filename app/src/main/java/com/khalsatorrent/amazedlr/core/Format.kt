@@ -120,13 +120,8 @@ object Format {
         name = name.replace(Regex("""\s+"""), " ").trim().trimEnd('.', ' ')
         if (name.isEmpty() || name == "." || name == "..") return "download.bin"
         if (name.length > 120) {
-            val dot = name.lastIndexOf('.')
-            name = if (dot in 1..20) {
-                val ext = name.substring(dot).take(16)
-                name.substring(0, 120 - ext.length) + ext
-            } else {
-                name.take(120)
-            }
+            val ext = name.substringAfterLast('.', "").let { if (it.length in 1..12 && ' ' !in it) ".$it" else "" }
+            name = name.take(120 - ext.length).trimEnd('.', ' ') + ext
         }
         return name
     }

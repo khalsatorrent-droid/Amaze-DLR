@@ -147,5 +147,6 @@ class FormatTest {
     fun titlesKeepTheirSigns() {
         assertEquals("AC-DC + C++ 100% live.mp4", Format.fileNameFromTitle("AC/DC + C++ 100% live.mp4"))
         assertEquals("What_ Really_", Format.fileNameFromTitle("What? Really?"))
+        assertEquals("a".repeat(116) + ".mp4", Format.fileNameFromTitle("a".repeat(150) + ".mp4"))
     }
 }
