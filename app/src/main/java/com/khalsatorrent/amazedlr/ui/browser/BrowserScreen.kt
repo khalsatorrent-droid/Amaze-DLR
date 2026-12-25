@@ -64,6 +64,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -200,6 +203,7 @@ private fun BrowserTab.webOrNull() = web
 private fun AddressBar(tab: BrowserTab, tabCount: Int, onOpen: (String) -> Unit, onTabs: () -> Unit, onMenu: () -> Unit) {
     val palette = LocalAmazePalette.current
     val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     var editing by remember(tab.id) { mutableStateOf(false) }
     var text by remember(tab.id) { mutableStateOf(TextFieldValue("")) }
     val shown = if (editing) text else TextFieldValue(if (tab.isStart) "" else WebAddress.pretty(tab.url))
@@ -250,9 +254,11 @@ private fun AddressBar(tab: BrowserTab, tabCount: Int, onOpen: (String) -> Unit,
                     keyboardActions = KeyboardActions(onGo = {
                         val typed = text.text
                         focus.clearFocus()
+                        keyboard?.hide()
+                        editing = false
                         onOpen(typed)
                     }),
-                    modifier = Modifier.fillMaxWidth().onFocusChanged { state ->
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Web address" }.onFocusChanged { state ->
                         if (state.isFocused && !editing) text = TextFieldValue(tab.url, TextRange(0, tab.url.length))
                         editing = state.isFocused
                     }

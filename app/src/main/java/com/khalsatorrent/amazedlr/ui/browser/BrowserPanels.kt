@@ -465,7 +465,7 @@ private fun TabRow(tab: BrowserTab, selected: Boolean, onClick: () -> Unit, onCl
             .fillMaxWidth()
             .padding(vertical = 3.dp)
             .clip(shape)
-            .background(if (selected) palette.chipSelected else palette.chip)
+            .background(if (selected) palette.accentMint.copy(alpha = 0.15f) else palette.chip)
             .border(1.dp, if (selected) palette.accentMint.copy(alpha = 0.5f) else palette.cardBorderTop, shape)
             .clickable(onClick = onClick)
             .padding(start = 12.dp),

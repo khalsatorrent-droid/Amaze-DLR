@@ -121,7 +121,7 @@ def tap(what, seconds=20, long=False):
 
 
 def go(address):
-    tap("Search or type a web address|10\\.0\\.2\\.2")
+    tap("Web address")
     adb("shell", "input", "text", address)
     adb("shell", "input", "keyevent", "ENTER")
     time.sleep(2)
@@ -155,7 +155,16 @@ def update():
     print("before the update: " + version())
     adb("shell", "am", "force-stop", PACKAGE)
     adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
-    see("Version 99.0.0 is here", 30)
+    # "Later" was tapped at the start, so the offer now waits in the settings.
+    tap("^Settings$", 40)
+    for _ in range(6):
+        if find("Update to 99.0.0"):
+            break
+        adb("shell", "input", "swipe", "500", "1700", "500", "500", "300")
+        time.sleep(1)
+    shot("settings")
+    tap("Update to 99.0.0")
+    see("Version 99.0.0 is here")
     see("A newer version")
     shot("update")
     adb("shell", "appops", "set", PACKAGE, "REQUEST_INSTALL_PACKAGES", "allow")
