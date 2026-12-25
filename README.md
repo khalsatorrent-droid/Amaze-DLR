@@ -135,7 +135,7 @@ If you need guaranteed proxy throughput, free public proxies are the wrong tool 
 - **Share/open with Amaze DLR** from browsers and other apps (`ACTION_SEND` text links, `ACTION_VIEW` http/https links).
 
 ### Videos
-- **Streams**: HLS (also AES-128 encrypted) and DASH are saved in the chosen quality. Six parts load at once; an interrupted stream continues where it stopped.
+- **Streams**: HLS (also AES-128 encrypted) and DASH are saved in the chosen quality. The parts come over the same lanes as files, with proxies where they are faster; an interrupted stream continues where it stopped.
 - **Separate picture and sound** are joined into one MP4 or WebM file by Android, without encoding anything again, so nothing is lost and it takes seconds.
 - **YouTube** videos, shorts and playlists, up to the best quality the phone can join, only the sound, or the subtitles. Read with the [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor).
 - Live broadcasts and copy-protected (DRM) videos cannot be saved.

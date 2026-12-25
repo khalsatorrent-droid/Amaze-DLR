@@ -24,6 +24,8 @@ import kotlin.math.min
 
 /** Where a transfer puts its bytes. */
 interface PartSink {
+    /** What is being fetched right now. */
+    val piece: Piece
     val from: Long
 
     /** As far as the request should reach. The transfer may end earlier: see [room]. */
@@ -122,7 +124,7 @@ interface LaneListener {
  * Trouble with proxies can never fail a download; only the direct connection can.
  */
 class LaneScheduler(
-    private val board: PartBoard,
+    private val board: WorkBoard,
     private val transport: PartTransport,
     private val supply: ProxySupply,
     private val laneCount: Int,
@@ -298,7 +300,7 @@ class LaneScheduler(
             delay(tuning.idleMs * 3)
             val now = nowMs()
             for ((lane, transfer) in transfers) {
-                if (lane >= openLanes || now - transfer.movedAt > transfer.patienceMs(now)) transfer.piece.abort?.invoke()
+                if (lane >= openLanes && board.divisible || now - transfer.movedAt > transfer.patienceMs(now)) transfer.piece.abort?.invoke()
             }
         }
     }
@@ -365,15 +367,15 @@ class LaneScheduler(
                 silences = 0
             }
             if (transfer.bytes >= PartBoard.MIN_SPLIT) bytesPerMs = transfer.bytes.toDouble() / millis
-            board.giveBack(transfer.piece)
+            board.giveBack(transfer.piece, refused = problem?.final == true && !problem.tired)
             claimed = transfer.claimed
-            if (proxy != null && transfer.swap && problem == null) {
+            if (proxy != null && (transfer.swap || !supply.wanted) && problem == null) {
                 supply.release(proxy)
                 proxy = null
                 announced = false
                 continue
             }
-            if (problem == null || !running || lane >= openLanes) continue
+            if (problem == null || !running || lane >= openLanes || transfer.piece.superseded) continue
 
             listener.onProblem(lane, proxy, problem.reason, transfer.bytes, millis)
             if (proxy != null) {
@@ -468,7 +470,7 @@ class LaneScheduler(
 
     private inner class Transfer(
         private val lane: Int,
-        first: PartBoard.Piece,
+        first: Piece,
         private val proxy: ProxyCandidate?,
         private val gauge: Gauge,
         /** Connections before this one that never said anything. */
@@ -476,7 +478,7 @@ class LaneScheduler(
     ) : PartSink {
         /** What this transfer works on; it goes on with the next part when that is still free. */
         @Volatile
-        var piece: PartBoard.Piece = first
+        override var piece: Piece = first
             private set
         override val from: Long = first.from
         override val endExclusive: Long = board.reach(first)
@@ -503,12 +505,14 @@ class LaneScheduler(
             private set
 
         override fun room(): Long {
-            if (tooSlow || fading || swap || claimed != null || lane >= openLanes || shouldStop()) return 0L
-            if (lane in 1 until laneCount && proxy == null && decided && bytes >= PartBoard.MIN_SPLIT && supply.available) {
+            if (shouldStop() || tooSlow && !board.nearlyDone(piece)) return 0L
+            // Work that cannot be left half-way is finished first; the lane changes after it.
+            if (board.divisible && (fading || swap || claimed != null || lane >= openLanes)) return 0L
+            if (board.divisible && lane in 1 until laneCount && proxy == null && decided && bytes >= PartBoard.MIN_SPLIT && supply.available) {
                 claimed = supply.take()
                 if (claimed != null) return 0L
             }
-            if (proxy != null && !supply.wanted) {
+            if (proxy != null && !supply.wanted && board.divisible) {
                 swap = true
                 return 0L
             }

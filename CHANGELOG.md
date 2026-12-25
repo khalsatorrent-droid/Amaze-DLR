@@ -4,6 +4,17 @@ Write what is new under "Unreleased". The Release workflow turns it into the not
 
 ## Unreleased
 
+**Video streams use all lanes.** HLS (.m3u8) and DASH streams used to load six parts at a time, in order, so one slow part held up the rest.
+
+- **Proxies for streams,** with the same reserve, tests and automatic replacement as for files. If a link only works from your own address, the app notices and stays direct. Logins never go through a proxy without encryption.
+- **More direct connections,** up to 32, while each one adds speed.
+- A part that gets stuck is taken over by another lane, and near the end the slowest parts are fetched twice; the first one to finish counts.
+- The lanes show in the card and in the log, and "Continue without proxies" works for streams too.
+- Every complete part survives an interruption, also those that arrived out of order.
+- Saving a finished video needs about twice its size in free space instead of three times.
+- **Fixed:** the app could close by itself in the moment a torrent finished.
+- Parts of deleted downloads that were left behind because Android closed the app are removed at the next start.
+
 ## 1.7.0
 
 **Uses more of a fast connection.** Many servers give each connection only a few Mbps.

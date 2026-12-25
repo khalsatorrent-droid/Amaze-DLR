@@ -24,7 +24,9 @@ class OkHttpProxyProber(
     private val headers: Map<String, String> = emptyMap(),
     private val clientFor: (ProxyCandidate) -> OkHttpClient = NetworkClients::proxyTestClient,
     private val directClient: () -> OkHttpClient = NetworkClients::directProbeClient,
-    private val io: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(MAX_THREADS)
+    private val io: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(MAX_THREADS),
+    /** For the parts of a stream, which many servers only send whole. */
+    private val wholeFiles: Boolean = false
 ) : ProxyProber {
     private val referenceLock = Mutex()
     private var referenceLoaded = false
@@ -36,8 +38,10 @@ class OkHttpProxyProber(
     override suspend fun check(candidate: ProxyCandidate, target: ProbeTarget): ProxyCheck {
         val started = System.nanoTime()
         val problem = request(candidate, target, lastByte = 0L) { response ->
-            response.problemWith(target) ?: run {
+            val whole = wholeFiles && response.code == 200
+            (if (whole) null else response.problemWith(target)) ?: run {
                 val body = response.body ?: return@run "Empty body"
+                if (whole) return@run if (body.byteStream().readBytes(limit = 1) == 1) null else "Empty body"
                 if (body.byteStream().readBytes(limit = 2) == 1) null else "Wrong length"
             }
         }

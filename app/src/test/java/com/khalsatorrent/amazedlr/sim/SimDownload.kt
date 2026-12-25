@@ -12,6 +12,7 @@ import com.khalsatorrent.amazedlr.download.PartSink
 import com.khalsatorrent.amazedlr.download.PartTransport
 import com.khalsatorrent.amazedlr.download.ProxyFinder
 import com.khalsatorrent.amazedlr.download.SampleProber
+import com.khalsatorrent.amazedlr.download.SegmentBoard
 import com.khalsatorrent.amazedlr.network.ProxyBook
 import com.khalsatorrent.amazedlr.network.ProxyScanner
 import com.khalsatorrent.amazedlr.network.ScanRequest
@@ -149,5 +150,71 @@ class LegacyDownload(private val world: SimWorld, private val clock: VirtualTime
         coroutineContext[kotlinx.coroutines.Job]!!.children.forEach { it.join() }
         val millis = (clock.now - started).toDouble()
         DownloadResult(millis / 1000, proxyBytes.toDouble() / fileSize, laneTime / millis / (LANES - 1), wasted, lost)
+    }
+}
+
+/** A video stream of [parts] small files over the app's lanes. */
+class SimStream(private val world: SimWorld, private val clock: VirtualTime, private val parts: Int, private val partBytes: Long, private val maxLanes: Int = 32) {
+    suspend fun run(seed: Long): DownloadResult = coroutineScope {
+        val board = SegmentBoard(parts, emptySet())
+        val book = ProxyBook { clock.now }
+        var proxyBytes = 0L
+        var retired = 0
+        val transport = object : PartTransport {
+            override suspend fun fetch(proxy: ProxyCandidate?, sink: PartSink) {
+                board.expect(sink.piece, partBytes)
+                var got = 0L
+                world.download(proxy, partBytes, 5_000L, 8_000L) { count ->
+                    got += count
+                    sink.stored(count)
+                    sink.room() > 0
+                }
+                if (got >= partBytes && board.arrived(sink.piece)) {
+                    board.finish(sink.piece.chunk)
+                    if (proxy != null) proxyBytes += partBytes
+                }
+            }
+        }
+        val prober = SampleProber(world, board, transport, nowMs = { clock.now })
+        val supply = ProxyFinder(LANES - 1, book, { request ->
+            ProxyScanner(book, world, prober, ScanTuning.background(request.round), clock, { clock.now }, { seed + request.round }).scan(
+                ScanRequest(
+                    ProxyScanner.target(world.target.url, 0L, 1_000_000L), "files.example", request.count, GATE,
+                    request.minSpeedMbps, ProxyGate.DEFAULT_SCAN_LIMIT, request.skip
+                ),
+                onFound = request.onFound
+            )
+        }, { _, _, _ -> retired++ }, nowMs = { clock.now })
+        val started = clock.now
+        val search = launch { supply.run() }
+        val error = LaneScheduler(board, transport, supply, LANES, true, GATE, { false }, nowMs = { clock.now }, maxLanes = maxLanes).run()
+        search.cancel()
+        check(error == null) { "stream failed: $error" }
+        DownloadResult((clock.now - started) / 1000.0, proxyBytes.toDouble() / (parts * partBytes), 0.0, 0.0, retired)
+    }
+}
+
+/** 1.7.0: six parts at a time over direct connections, written in order, so the slowest holds up the rest. */
+class LegacyStream(private val world: SimWorld, private val clock: VirtualTime, private val parts: Int, private val partBytes: Long) {
+    suspend fun run(): DownloadResult = coroutineScope {
+        val started = clock.now
+        val waiting = ArrayDeque<kotlinx.coroutines.Job>()
+        var next = 0
+        while (next < parts || waiting.isNotEmpty()) {
+            while (next < parts && waiting.size < 6) {
+                next++
+                waiting.addLast(launch {
+                    var tries = 0
+                    while (true) try {
+                        world.download(null, partBytes, 15_000L, 20_000L) { true }
+                        break
+                    } catch (_: IOException) {
+                        delay(400L shl ++tries)
+                    }
+                })
+            }
+            waiting.removeFirst().join()
+        }
+        DownloadResult((clock.now - started) / 1000.0, 0.0, 0.0, 0.0, 0)
     }
 }

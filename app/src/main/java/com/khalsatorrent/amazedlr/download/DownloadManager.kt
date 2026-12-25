@@ -22,6 +22,7 @@ import com.khalsatorrent.amazedlr.network.DirectProbe
 import com.khalsatorrent.amazedlr.network.NetworkMonitor
 import com.khalsatorrent.amazedlr.network.ProbeException
 import com.khalsatorrent.amazedlr.network.ProbeResult
+import com.khalsatorrent.amazedlr.network.ProbeTarget
 import com.khalsatorrent.amazedlr.network.ProxyBook
 import com.khalsatorrent.amazedlr.network.ProxyProber
 import com.khalsatorrent.amazedlr.network.ProxyScanner
@@ -95,6 +96,7 @@ class DownloadManager private constructor(context: Context) {
 
     init {
         logs.setEnabled(_settings.value.logging)
+        scope.launch { storage.removeLeftovers { id -> item(id) != null } }
         applySpeedLimit(_settings.value)
     }
 
@@ -833,9 +835,39 @@ class DownloadManager private constructor(context: Context) {
 
     private suspend fun runStream(item: DownloadItem, control: DownloadControl, quality: StreamQuality? = null) {
         val id = item.id
-        val engine = StreamEngine(item, control, storage, storage.streamFolder(item), quality) { bytes, total, speed, note -> showProgress(id, bytes, total, speed, note) }
-        updateItem(id) { it.copy(status = DownloadStatus.DOWNLOADING, lanes = emptyList(), stream = true, statusMessage = "Reading the stream…") }
+        val ready = updateItem(id) { current ->
+            val lanes = LanePlanner.start(current.connections, current.lanes, current.useProxies && quality == null)
+            current.copy(
+                status = DownloadStatus.DOWNLOADING, stream = true, scanTested = 0, scanTotal = 0, proxiesFound = 0, statusMessage = "Reading the stream…",
+                // Sites with a reader of their own hand out links for this phone alone and do not like many connections.
+                lanes = if (quality == null) lanes else lanes.take(SITE_STREAM_LANES)
+            )
+        } ?: return
+        var finder: ProxyFinder? = null
+        val engine = StreamEngine(
+            ready, control, storage, storage.streamFolder(item), quality,
+            finderFor = { target, allowed, prober ->
+                proxiesFor(ready, control, prober, target, enabled = allowed && quality == null).also { finder = it }
+            },
+            maxLanes = if (quality == null) MAX_LANES else 0
+        ) { now ->
+            updateItem(id) { current ->
+                if (!current.status.isActive) return@updateItem current
+                val proxies = finder?.takeIf { it.wanted }?.let { " · " + laneMessage(current, it) }.orEmpty()
+                current.copy(
+                    status = DownloadStatus.DOWNLOADING, downloadedBytes = now.bytes, totalBytes = now.total, speedBps = now.speed,
+                    retries = if (now.speed > 0L) 0 else current.retries,
+                    proxyBytes = maxOf(current.proxyBytes, now.proxyBytes),
+                    proxiesFound = finder?.activeCount ?: 0,
+                    lanes = if (now.lanes.isEmpty()) current.lanes.map { it.copy(speedBps = 0L) } else LanePlanner.showAll(current.lanes, now.lanes),
+                    statusMessage = if (now.lanes.isEmpty()) now.note else now.note + proxies
+                )
+            }
+            notifyProgress()
+        }
         settle(id, control, engine.run())
+        saveBook()
+        restock()
     }
 
     /**
@@ -851,17 +883,22 @@ class DownloadManager private constructor(context: Context) {
     }
 
     private fun finderFor(item: DownloadItem, control: DownloadControl, prober: ProxyProber, proxies: Boolean): ProxyFinder {
-        val searched = AtomicLong(0L)
         val url = item.resolvedUrl ?: item.url
+        return proxiesFor(item, control, prober, ProxyScanner.target(url, item.totalBytes, RUN_BYTES), proxies && RequestHeaders.canUseProxies(url, item.headers))
+    }
+
+    /** A finder of proxies that can load [target] for this download. */
+    private fun proxiesFor(item: DownloadItem, control: DownloadControl, prober: ProxyProber, target: ProbeTarget, enabled: Boolean): ProxyFinder {
+        val searched = AtomicLong(0L)
         return ProxyFinder(
-            lanes = item.lanes.size - 1,
+            lanes = LanePlanner.laneCount(item.connections) - 1,
             book = book,
             search = { request ->
                 scanLock.withLock {
                     ProxyScanner(book, prober = prober, tuning = ScanTuning.background(request.round)).scan(
                         ScanRequest(
-                            target = ProxyScanner.target(url, item.totalBytes, RUN_BYTES),
-                            server = Format.hostOf(url),
+                            target = target,
+                            server = Format.hostOf(target.url),
                             count = request.count,
                             gateMbps = item.minProxySpeedMbps,
                             neededMbps = request.minSpeedMbps,
@@ -883,7 +920,7 @@ class DownloadManager private constructor(context: Context) {
             onRetired = { proxy, reason, bytes ->
                 AppLog.log { "dl ${item.id.take(4)} dropped ${proxy.url} \"$reason\" delivered=$bytes" }
             },
-            enabled = proxies && RequestHeaders.canUseProxies(url, item.headers),
+            enabled = enabled,
             allowed = { wants(item.id) }
         )
     }
@@ -1094,6 +1131,8 @@ class DownloadManager private constructor(context: Context) {
 
         /** What a proxy usually delivers over one connection; its start-up time counts against that. */
         const val RUN_BYTES = 4_194_304L
+
+        const val SITE_STREAM_LANES = 6
 
         private const val RESTOCK_DELAY_MS = 3_000L
         private const val FRESH_MS = 6 * 3_600_000L

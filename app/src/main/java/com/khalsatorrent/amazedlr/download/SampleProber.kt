@@ -19,7 +19,7 @@ import java.io.IOException
  */
 class SampleProber(
     private val base: ProxyProber,
-    private val board: PartBoard,
+    private val board: WorkBoard,
     private val transport: PartTransport,
     private val onBytes: (Int) -> Unit = {},
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L }
@@ -28,10 +28,13 @@ class SampleProber(
         if (!target.isHttps) return base.measure(candidate, target, gateMbps)
         val piece = board.sample(ProxyScanner.TEST_BYTES, nowMs())
             ?: return ProxyMeasure.Rejected("the download is almost done")
-        val meter = SpeedMeter(piece.endExclusive - piece.from, nowMs())
+        // Parts of a stream are fetched whole and do not say beforehand how large they are.
+        val expected = if (board.divisible) piece.endExclusive - piece.from else maxOf(target.partBytes, 1L)
+        val meter = SpeedMeter(expected, nowMs())
         val sink = object : PartSink {
+            override val piece = piece
             override val from = piece.from
-            override val endExclusive = piece.endExclusive
+            override val endExclusive = if (board.divisible) piece.endExclusive else board.reach(piece)
             override fun room() = if (hopeless()) 0L else board.room(piece)
             override fun stored(count: Int) {
                 val now = nowMs()
@@ -41,10 +44,10 @@ class SampleProber(
 
             private fun hopeless() = meter.runningMs > HOPELESS_AFTER_MS && meter.mbps() < gateMbps / 3
         }
-        val limitMs = FIRST_BYTE_ALLOWANCE_MS + (ProxyScanner.TEST_BYTES * 8.0 / 1000.0 / gateMbps * 1.2).toLong()
+        val limitMs = FIRST_BYTE_ALLOWANCE_MS + (expected * 8.0 / 1000.0 / gateMbps * 1.2).toLong()
         try {
             val ended = withTimeoutOrNull(limitMs) { transport.fetch(candidate, sink) }
-            if (ended == null || meter.bytes < MIN_BYTES || meter.mbps() < gateMbps / 3) return ProxyMeasure.Rejected("too slow")
+            if (ended == null || meter.bytes < minOf(MIN_BYTES, expected / 4) || meter.mbps() < gateMbps / 3) return ProxyMeasure.Rejected("too slow")
             return ProxyMeasure.Measured(meter.mbps(), meter.firstByteMs)
         } catch (e: IOException) {
             return ProxyMeasure.Rejected(Failures.describe(e))

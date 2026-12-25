@@ -148,6 +148,8 @@ PROBING ── DirectProbe (direct, 1-byte Range) ──► metadata, Range supp
 - **Failing.** Proxies can never fail a download. It fails when no lane received a byte for 25 seconds (6 seconds when the server answers but refuses), or at once when the file cannot be written.
 - **Progress.** A 500 ms ticker reports lane state and throughput. Pause aborts all calls through `DownloadControl`; completed parts are kept.
 
+**Streams (`StreamEngine`)** run the same `LaneScheduler`, `ProxyFinder` and `LaneMeter` over a `SegmentBoard`. Parts are small files of unknown size, so they are fetched whole and cannot be left half-way (`WorkBoard.divisible`): a lane changes its route between parts. Idle lanes fetch the slowest parts a second time. `SegmentTransport` loads a part into a file, and `SegmentStore` decrypts it and appends it to its track when its turn has come; until then it waits as `part-N`. Playlists and keys always come directly. Proxies are tried on missing parts (`SampleProber`); for http links they must first deliver a part that equals the one loaded directly. Streams of sites with their own reader use six direct lanes.
+
 **Single-stream (`runSingle`)**:
 
 - One direct `HttpRangeReader`, one ticker, one blocking copy on `Dispatchers.IO`.
