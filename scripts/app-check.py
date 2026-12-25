@@ -310,9 +310,11 @@ def other_sites():
         ("Google table", "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit"),
         ("Drive folder", "https://drive.google.com/drive/folders/15uNXeRBIhVvZJIhL4yTw4IsStMhUaaxl"),
         ("TeraBox", "https://www.terabox.com/s/1AbCdEfGhIjKlMnOpQrStUv"),
+        # A film under a free licence. Only its list of files is loaded.
+        ("Magnet", "magnet:?xt=urn:btih:dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c&dn=Big+Buck+Bunny&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fexplodie.org%3A6969"),
     ):
         send(link)
-        found = wait("One file|\\d+ files|did not work|needs your login", 60)
+        found = wait("One file|\\d+ files|did not work|needs your login", 110)
         shot("site-" + name.replace(" ", "-"))
         print(f"   {name}: {words()}")
         if found and find("One file|Download 1 file"):
