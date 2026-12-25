@@ -10,7 +10,7 @@ import org.json.JSONObject
 object PageWatcher {
     const val CHANNEL = "amazeMedia"
 
-    data class Report(val url: String, val mime: String?, val seconds: Double, val height: Int)
+    data class Report(val url: String, val mime: String?, val seconds: Double, val height: Int, val name: String? = null)
 
     /** Reports come from web pages, so nothing in them is trusted. */
     fun read(message: String): Report? {
@@ -21,7 +21,8 @@ object PageWatcher {
             url = url,
             mime = json.optString("m").take(100).ifBlank { null },
             seconds = json.optDouble("d", 0.0).takeIf { it.isFinite() && it in 0.0..1e6 } ?: 0.0,
-            height = json.optInt("h", 0).coerceIn(0, 20_000)
+            height = json.optInt("h", 0).coerceIn(0, 20_000),
+            name = json.optString("n").take(200).ifBlank { null }
         )
     }
 
@@ -30,21 +31,28 @@ object PageWatcher {
   var port = window.$CHANNEL;
   if (!port) return;
   var told = {}, count = 0;
-  function tell(url, mime, seconds, height) {
+  function tell(url, mime, seconds, height, name) {
     try {
       url = new URL(url, location.href).href;
       if (url.indexOf('http') !== 0) return;
       var key = url + '|' + (seconds ? 1 : 0);
       if (told[key] || count > 400) return;
       told[key] = 1; count++;
-      port.postMessage(JSON.stringify({u: url, m: mime || '', d: isFinite(seconds) ? seconds : 0, h: height || 0}));
+      port.postMessage(JSON.stringify({u: url, m: mime || '', d: isFinite(seconds) ? seconds : 0, h: height || 0, n: name || ''}));
     } catch (e) {}
   }
   var media = /^(video|audio)\/|mpegurl|dash\+xml/i;
   var texts = /json|text|xml|javascript|octet|mpegurl|^$/i;
   var links = /https?:(?:\\?\/){2}[^"'\s<>\\]+(?:\\?\/[^"'\s<>\\]*)*?\.(?:m3u8|mpd|mp4|webm)(?:\?[^"'\s<>\\]*)?/gi;
+  // Cloud storage sites tell their own page the address of each file next to its name.
+  function files(value, depth) {
+    if (!value || typeof value !== 'object' || depth > 6) return;
+    if (typeof value.dlink === 'string' && value.dlink) tell(value.dlink, 'x-file', 0, 0, value.server_filename || value.filename || value.name);
+    for (var key in value) files(value[key], depth + 1);
+  }
   function search(text) {
     if (!text || text.length > 3000000) return;
+    if (text.indexOf('"dlink"') >= 0) try { files(JSON.parse(text), 0); } catch (e) {}
     var found = text.replace(/\\u0026/g, '&').match(links) || [];
     for (var i = 0; i < found.length && i < 40; i++) tell(found[i].replace(/\\\//g, '/').replace(/&amp;/g, '&'));
   }

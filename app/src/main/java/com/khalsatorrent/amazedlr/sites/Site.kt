@@ -2,6 +2,7 @@ package com.khalsatorrent.amazedlr.sites
 
 import com.khalsatorrent.amazedlr.core.DownloadRequest
 import com.khalsatorrent.amazedlr.stream.StreamQuality
+import com.khalsatorrent.amazedlr.stream.StreamRefused
 
 /** Something behind a link to a site, for the user to choose from. */
 data class SiteChoice(
@@ -20,6 +21,23 @@ data class SiteOffer(
     val pickMany: Boolean = false
 )
 
+/** Where the chosen thing is at this moment. */
+sealed interface SiteSource {
+    data class Video(val quality: StreamQuality) : SiteSource
+
+    data class File(
+        val url: String,
+        val headers: Map<String, String> = emptyMap(),
+        /** Set when the site sends the file encrypted. */
+        val key: FileKey? = null,
+        /** For sites that count or check the address the file goes to. */
+        val directOnly: Boolean = false
+    ) : SiteSource
+}
+
+/** The site only gives this to people who are logged in. [page] is where to do that. */
+class SiteLoginNeeded(message: String, val page: String) : java.io.IOException(message)
+
 /**
  * A site whose links lead to a page instead of a file, and that needs its own way to get at
  * the file. Downloads keep the link to the page and ask again at every start, because the
@@ -34,15 +52,15 @@ interface Site {
 
     fun handles(url: String): Boolean
 
-    /** @throws com.khalsatorrent.amazedlr.stream.StreamRefused with a message for the user */
+    /** @throws StreamRefused or [SiteLoginNeeded] with a message for the user */
     fun offer(url: String): SiteOffer
 
-    /** Addresses for [choice], which is empty when the user has not chosen anything. */
-    fun open(url: String, choice: String): StreamQuality
+    /** Finds [choice], which is empty when the user has not chosen anything. */
+    fun open(url: String, choice: String): SiteSource
 }
 
 object Sites {
-    private val all: List<Site> = listOf(YouTube)
+    private val all: List<Site> = listOf(YouTube, Mega, GoogleDrive, TeraBox)
 
     fun of(url: String): Site? = all.firstOrNull { it.handles(url) }
 

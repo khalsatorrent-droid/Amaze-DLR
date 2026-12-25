@@ -78,7 +78,9 @@ object YouTube : Site {
         return SiteOffer(info.name, info.uploaderName.orEmpty() + length, choices)
     }
 
-    override fun open(url: String, choice: String): StreamQuality {
+    override fun open(url: String, choice: String): SiteSource = SiteSource.Video(quality(url, choice))
+
+    private fun quality(url: String, choice: String): StreamQuality {
         val info = read(url)
         val sound = sound(info)
         if (choice == SOUND) {

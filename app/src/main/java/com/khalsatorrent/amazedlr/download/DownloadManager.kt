@@ -31,6 +31,8 @@ import com.khalsatorrent.amazedlr.storage.LogStore
 import com.khalsatorrent.amazedlr.storage.ProxyPoolStore
 import com.khalsatorrent.amazedlr.storage.SettingsStore
 import com.khalsatorrent.amazedlr.storage.StorageManager
+import com.khalsatorrent.amazedlr.sites.SiteLoginNeeded
+import com.khalsatorrent.amazedlr.sites.SiteSource
 import com.khalsatorrent.amazedlr.sites.Sites
 import com.khalsatorrent.amazedlr.stream.StreamQuality
 import com.khalsatorrent.amazedlr.stream.StreamRefused
@@ -508,32 +510,38 @@ class DownloadManager private constructor(context: Context) {
             return
         }
 
+        var source: SiteSource.File? = null
         val site = item.site?.let(Sites::byId)
         if (site != null) {
-            updateItem(id) { it.copy(status = DownloadStatus.PROBING, statusMessage = "Asking ${site.label} for the video…", error = null) }
+            updateItem(id) { it.copy(status = DownloadStatus.PROBING, statusMessage = "Asking ${site.label}…", error = null) }
             notifyProgress()
-            val quality = try {
+            val found = try {
                 withContext(Dispatchers.IO) { site.open(item.url, item.choice) }
             } catch (e: IOException) {
+                val refused = e is StreamRefused || e is SiteLoginNeeded
                 when {
                     control.cancelled -> storage.deletePartial(item)
                     control.paused -> finishPaused(id, null)
-                    else -> fail(id, if (e is StreamRefused) e.message.orEmpty() else "Could not reach ${site.label}", retry = e !is StreamRefused)
+                    else -> fail(id, if (refused) e.message.orEmpty() else "Could not reach ${site.label}", retry = !refused)
                 }
                 return
             }
-            runStream(item.copy(headers = site.headers), control, quality)
-            return
+            when (found) {
+                is SiteSource.Video -> return runStream(item.copy(headers = site.headers), control, found.quality)
+                is SiteSource.File -> source = found
+            }
         }
 
         // 1) Probe the origin directly for name, size and Range support.
-        val needsProbe = (item.resolvedUrl.isNullOrBlank() && !item.stream) ||
+        val address = source?.url ?: item.url
+        val headers = source?.headers ?: item.headers
+        val needsProbe = source != null || (item.resolvedUrl.isNullOrBlank() && !item.stream) ||
             (!item.stream && item.totalBytes <= 0L && item.downloadedBytes <= 0L)
         if (needsProbe) {
             updateItem(id) { it.copy(status = DownloadStatus.PROBING, statusMessage = "Reading file info from server…", error = null) }
             notifyProgress()
             val probe = try {
-                DirectProbe.probe(item.url, item.headers, control)
+                DirectProbe.probe(address, headers, control)
             } catch (e: ProbeException) {
                 when {
                     control.cancelled -> {
@@ -567,7 +575,7 @@ class DownloadManager private constructor(context: Context) {
                 return
             }
 
-            val stream = isStream(probe)
+            val stream = source == null && isStream(probe)
             val total = if (probe.totalBytes > 0L && !stream) probe.totalBytes else 0L
             // With a new link to the same file, what is already there stays.
             val keep = item.downloadedBytes > 0L && total > 0L && item.totalBytes == total && item.supportsRanges && probe.supportsRanges &&
@@ -577,7 +585,7 @@ class DownloadManager private constructor(context: Context) {
             val connections = appSettings.connections.coerceIn(8, 16)
             val chunkSize = if (multipart) Format.computeChunkSize(total, connections) else 0L
             item = updateItem(id, forcePersist = true) { current ->
-                if (keep) current.copy(resolvedUrl = probe.finalUrl, headers = headersFor(probe.finalUrl, current), statusMessage = null, error = null)
+                if (keep) current.copy(resolvedUrl = probe.finalUrl, headers = headersFor(probe.finalUrl, address, headers), statusMessage = null, error = null)
                 else current.copy(
                     stream = stream,
                     storageUri = null,
@@ -585,10 +593,12 @@ class DownloadManager private constructor(context: Context) {
                     resolvedUrl = probe.finalUrl,
                     fileName = when {
                         stream -> streamName(current.chosenName ?: probe.fileName, probe.finalUrl)
+                        // The site has told the name; what the server calls an encrypted file says nothing.
+                        source != null -> current.chosenName ?: probe.fileName
                         else -> current.chosenName?.let { Format.ensureExtension(it, probe.mimeType) } ?: probe.fileName
                     },
-                    headers = headersFor(probe.finalUrl, current),
-                    mimeType = probe.mimeType,
+                    headers = headersFor(probe.finalUrl, address, headers),
+                    mimeType = if (source?.key != null) Format.mimeFromExtension(current.fileName) else probe.mimeType,
                     totalBytes = total,
                     supportsRanges = probe.supportsRanges && total > 0L,
                     multipart = multipart,
@@ -635,7 +645,7 @@ class DownloadManager private constructor(context: Context) {
                     statusMessage = if (resumable && current.downloadedBytes > 0L) "Resuming…" else "Starting download…"
                 )
             } ?: return
-            runEngine(item, control, inParts = false)
+            runEngine(item, control, inParts = false, source)
             return
         }
 
@@ -650,7 +660,7 @@ class DownloadManager private constructor(context: Context) {
                 statusMessage = null
             )
         } ?: return
-        runEngine(item, control, inParts = true)
+        runEngine(item, control, inParts = true, source)
     }
 
     private fun isStream(probe: ProbeResult): Boolean =
@@ -683,15 +693,15 @@ class DownloadManager private constructor(context: Context) {
      * After a redirect to another site the first site's login is of no use and none of its
      * business. If the browser is logged in there as well, that login is taken instead.
      */
-    private fun headersFor(finalUrl: String, item: DownloadItem): Map<String, String> {
-        if (Format.hostOf(finalUrl) == Format.hostOf(item.url)) return item.headers
-        val rest = RequestHeaders.withoutSecrets(item.headers)
-        if (rest.size == item.headers.size) return rest
+    private fun headersFor(finalUrl: String, firstUrl: String, headers: Map<String, String>): Map<String, String> {
+        if (Format.hostOf(finalUrl) == Format.hostOf(firstUrl)) return headers
+        val rest = RequestHeaders.withoutSecrets(headers)
+        if (rest.size == headers.size) return rest
         val login = runCatching { CookieManager.getInstance().getCookie(finalUrl) }.getOrNull()
         return if (login.isNullOrBlank()) rest else rest + ("Cookie" to login)
     }
 
-    private fun finderFor(item: DownloadItem, control: DownloadControl, prober: ProxyProber): ProxyFinder {
+    private fun finderFor(item: DownloadItem, control: DownloadControl, prober: ProxyProber, proxies: Boolean): ProxyFinder {
         val searched = AtomicLong(0L)
         val url = item.resolvedUrl ?: item.url
         return ProxyFinder(
@@ -723,7 +733,7 @@ class DownloadManager private constructor(context: Context) {
             onRetired = { proxy, reason, bytes ->
                 AppLog.log { "dl ${item.id.take(4)} dropped ${proxy.url} \"$reason\" delivered=$bytes" }
             },
-            enabled = RequestHeaders.canUseProxies(url, item.headers)
+            enabled = proxies && RequestHeaders.canUseProxies(url, item.headers)
         )
     }
 
@@ -733,6 +743,7 @@ class DownloadManager private constructor(context: Context) {
         val active = finder.activeCount
         val fastDirect = finder.minSpeedMbps > item.minProxySpeedMbps
         return when {
+            !finder.enabled && item.site != null -> "Direct lanes only on ${Sites.byId(item.site)?.label}"
             !finder.enabled -> "Direct only, so that your login never passes through a proxy unencrypted"
             finder.addressBound -> "This link only works from your own address, so proxies can't help"
             active >= lanes -> "All $lanes proxy lanes running"
@@ -742,14 +753,15 @@ class DownloadManager private constructor(context: Context) {
         }
     }
 
-    private suspend fun runEngine(item: DownloadItem, control: DownloadControl, inParts: Boolean) {
+    private suspend fun runEngine(item: DownloadItem, control: DownloadControl, inParts: Boolean, source: SiteSource.File?) {
         val id = item.id
         var finder: ProxyFinder? = null
         val engine = DownloadEngine(
             item = item,
             control = control,
             storageManager = storage,
-            finderFor = if (inParts) { prober -> finderFor(item, control, prober).also { finder = it } } else null,
+            finderFor = if (inParts) { prober -> finderFor(item, control, prober, source?.directOnly != true).also { finder = it } } else null,
+            transform = source?.key?.let { key -> key::decrypt },
             onProgress = { snapshot ->
                 updateItem(id) { current ->
                     if (current.status != DownloadStatus.QUEUED && current.status != DownloadStatus.DOWNLOADING) {

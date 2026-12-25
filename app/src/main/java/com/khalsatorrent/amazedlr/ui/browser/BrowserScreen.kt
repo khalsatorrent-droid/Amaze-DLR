@@ -2,6 +2,7 @@ package com.khalsatorrent.amazedlr.ui.browser
 
 import android.app.Activity
 import android.net.Uri
+import android.os.SystemClock
 import android.view.ViewGroup
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -52,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -148,26 +150,25 @@ fun BrowserScreen(
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (tab.isStart) StartPage(browser, onOpen = browser::open) else PageView(browser, tab)
             val found = tab.offers.size
-            val site = Sites.of(tab.url)
-            if (site != null) {
-                GradientButton(
-                    text = "Download from ${site.label}",
-                    icon = Icons.Rounded.Download,
-                    onClick = { onSite(tab.url) },
-                    height = 46.dp,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(14.dp)
-                )
-            } else if (found > 0) {
-                GradientButton(
-                    text = if (found == 1) "1 file found" else "$found files found",
-                    icon = Icons.Rounded.Download,
-                    onClick = {
-                        browser.scanForMedia()
-                        panel = BrowserPanel.MEDIA
-                    },
-                    height = 46.dp,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(14.dp)
-                )
+            Column(
+                modifier = Modifier.align(Alignment.BottomEnd).padding(14.dp),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Sites.of(tab.url)?.let { site ->
+                    GradientButton("Download from ${site.label}", { onSite(tab.url) }, icon = Icons.Rounded.Download, height = 46.dp)
+                }
+                if (found > 0) {
+                    GradientButton(
+                        text = if (found == 1) "1 file found" else "$found files found",
+                        icon = Icons.Rounded.Download,
+                        onClick = {
+                            browser.scanForMedia()
+                            panel = BrowserPanel.MEDIA
+                        },
+                        height = 46.dp
+                    )
+                }
             }
         }
     }
@@ -206,6 +207,7 @@ private fun AddressBar(tab: BrowserTab, tabCount: Int, onOpen: (String) -> Unit,
     val keyboard = LocalSoftwareKeyboardController.current
     var editing by remember(tab.id) { mutableStateOf(false) }
     var text by remember(tab.id) { mutableStateOf(TextFieldValue("")) }
+    var focusedAt by remember { mutableLongStateOf(0L) }
     val shown = if (editing) text else TextFieldValue(if (tab.isStart) "" else WebAddress.pretty(tab.url))
 
     Row(
@@ -246,7 +248,12 @@ private fun AddressBar(tab: BrowserTab, tabCount: Int, onOpen: (String) -> Unit,
                 }
                 BasicTextField(
                     value = shown,
-                    onValueChange = { text = it },
+                    onValueChange = { value ->
+                        // The tap that opens the field also places the cursor. The address stays selected
+                        // instead, so that typing replaces it.
+                        val onlyCursor = value.text == text.text || value.text == WebAddress.pretty(tab.url)
+                        if (!(onlyCursor && SystemClock.uptimeMillis() - focusedAt < 400)) text = value
+                    },
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.textPrimary),
                     cursorBrush = SolidColor(palette.accentMint),
@@ -259,7 +266,10 @@ private fun AddressBar(tab: BrowserTab, tabCount: Int, onOpen: (String) -> Unit,
                         onOpen(typed)
                     }),
                     modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Web address" }.onFocusChanged { state ->
-                        if (state.isFocused && !editing) text = TextFieldValue(tab.url, TextRange(0, tab.url.length))
+                        if (state.isFocused && !editing) {
+                            text = TextFieldValue(tab.url, TextRange(0, tab.url.length))
+                            focusedAt = SystemClock.uptimeMillis()
+                        }
                         editing = state.isFocused
                     }
                 )

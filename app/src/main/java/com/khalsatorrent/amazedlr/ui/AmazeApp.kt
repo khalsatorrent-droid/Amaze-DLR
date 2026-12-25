@@ -203,7 +203,18 @@ fun AmazeApp(viewModel: AmazeViewModel) {
     }
 
     siteLink?.let { link ->
-        SiteSheet(link.site.label, { viewModel.load(link) }, { viewModel.download(link, it) }, viewModel::closeSite)
+        SiteSheet(
+            label = link.site.label,
+            load = { viewModel.load(link) },
+            onDownload = { viewModel.download(link, it) },
+            onBrowse = {
+                viewModel.closeSite()
+                viewModel.browser.newTab(it)
+                tabKey = AmazeTab.BROWSER.key
+                showSheet = false
+            },
+            onClose = viewModel::closeSite
+        )
     }
 
     if (showSheet) {

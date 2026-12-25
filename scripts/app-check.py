@@ -216,10 +216,57 @@ def streams():
         failures.append(f"expected pictures 180 and 270 lines high, got {heights}")
 
 
+def send(link):
+    """Shares a link with the app, as other apps do."""
+    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity", "-a", "android.intent.action.SEND", "-t", "text/plain",
+        "--es", "android.intent.extra.TEXT", "'" + link + "'")
+
+
+def words():
+    return " | ".join(filter(None, (n.get("text") for n in nodes())))[:700]
+
+
+def other_sites():
+    """Tells how real links work. They belong to others and may be gone, so nothing here fails the check."""
+    for name, link in (
+        ("MEGA folder", "https://mega.nz/folder/e4diDZ7T#iJnegBO_m6OXBQp27lHCrg"),
+        ("MEGA file", "https://mega.nz/file/vJ9EBJBC#vA1XpbngXcnN7lqXEWGQFPDc5ZlG6yltCHwGN-0O2LQ"),
+        ("Google table", "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit"),
+        ("Drive folder", "https://drive.google.com/drive/folders/15uNXeRBIhVvZJIhL4yTw4IsStMhUaaxl"),
+        ("TeraBox", "https://www.terabox.com/s/1AbCdEfGhIjKlMnOpQrStUv"),
+    ):
+        send(link)
+        found = wait("One file|\\d+ files|did not work|needs your login", 60)
+        shot("site-" + name.replace(" ", "-"))
+        print(f"   {name}: {words()}")
+        if found and find("One file|Download 1 file"):
+            tap("^Download ")
+            time.sleep(4)
+            for _ in range(60):
+                if not find("Asking|Downloading|Starting|lanes on|Direct lanes only"):
+                    break
+                time.sleep(3)
+            shot("done-" + name.replace(" ", "-"))
+            print(f"   {name}: {words()}")
+        else:
+            adb("shell", "input", "keyevent", "BACK")
+            time.sleep(1)
+    print(adb("shell", "ls", "-l", "/sdcard/Download/AmazeDLR/"))
+    film = "bbb_sunflower_1080p_60fps_normal.mp4"
+    if film in adb("shell", "ls", "/sdcard/Download/AmazeDLR/"):
+        # Written by many lanes in any order and decrypted on the way, so look at several places of it.
+        adb("shell", "true")
+        subprocess.run(["adb", "pull", f"/sdcard/Download/AmazeDLR/{film}", "film.mp4"], capture_output=True, timeout=300)
+        for start in ("0", "200", "400", "610"):
+            out = subprocess.run(["ffmpeg", "-v", "error", "-ss", start, "-i", "film.mp4", "-t", "12", "-f", "null", "-"], capture_output=True, text=True).stderr
+            print(f"   film at {start} s: " + (out[:300] or "fine"))
+        log = adb("shell", "run-as", PACKAGE, "sh", "-c", "'cat files/log/*'")
+        print("\n".join("   " + line for line in log.splitlines() if "dl " in line)[-2500:])
+
+
 def youtube():
     """Only tells how it went: YouTube often refuses the addresses of data centers."""
-    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity", "-a", "android.intent.action.SEND", "-t", "text/plain",
-        "--es", "android.intent.extra.TEXT", "https://www.youtube.com/watch?v=jNQXAC9IVRw")
+    send("https://www.youtube.com/watch?v=jNQXAC9IVRw")
     if wait("Sound only|YouTube did not work", 60):
         shot("youtube")
         print("   YouTube: " + " | ".join(filter(None, (n.get("text") for n in nodes())))[:700])
@@ -330,7 +377,7 @@ def main():
     sys.exit(1 if failures else 0)
 
 
-EXTRA = [streams, youtube]
+EXTRA = [streams, youtube, other_sites]
 
 if __name__ == "__main__":
     main()

@@ -12,7 +12,7 @@ This document describes how Amaze DLR keeps **network transport**, **download sc
 | **Scheduling / domain** | `download/` | Queue and state ownership (`DownloadManager`), chunk scheduling (`DownloadEngine`), lane allocation (`LanePlanner`), pause/cancel handle (`DownloadControl`), foreground service (`DownloadService`), notifications (`DownloadNotifier`) | Raw OkHttp `Call`/`Request` construction, raw `FileChannel`/`File` persistence, Compose |
 | **Browser** | `browser/` | Tabs and WebViews (`Browser`, `BrowserTab`), bookmarks and history (`BrowserStore`), ad blocking (`HostBlocker`), media detection (`MediaFinder`), address parsing (`WebAddress`). It hands a `DownloadRequest` with the login headers to the UI | Downloading, scheduling, Compose |
 | **Streams** | `stream/` | HLS and DASH parsing (`HlsPlaylist`, `DashManifest`), loading and decrypting parts (`StreamFetcher`), joining picture and sound (`MediaJoiner`) | Download state, Compose |
-| **Sites** | `sites/` | Readers for sites whose links lead to a page instead of a file (`Site`, `YouTube`). They are asked again at every start, because the addresses expire | Download state, Compose |
+| **Sites** | `sites/` | Readers for sites whose links lead to a page instead of a file (`Site`, `YouTube`, `Mega`, `GoogleDrive`, `TeraBox`) and decryption while writing (`FileKey`). They are asked again at every start, because the addresses expire | Download state, Compose |
 | **Platform glue** | `platform/` | Android open/share intents for completed downloads (`DownloadIntents`) | Compose, network |
 | **UI** | `ui/`, `MainActivity` | Compose screens/components/theme, `AmazeViewModel`, app shell | Direct file I/O, proxies/OkHttp, persistent stores |
 

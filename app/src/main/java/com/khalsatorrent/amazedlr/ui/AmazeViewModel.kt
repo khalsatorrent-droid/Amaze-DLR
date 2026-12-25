@@ -18,6 +18,7 @@ import com.khalsatorrent.amazedlr.download.DownloadManager
 import com.khalsatorrent.amazedlr.network.BlockListClient
 import com.khalsatorrent.amazedlr.platform.DownloadIntents
 import com.khalsatorrent.amazedlr.sites.Site
+import com.khalsatorrent.amazedlr.sites.SiteLoginNeeded
 import com.khalsatorrent.amazedlr.sites.SiteOffer
 import com.khalsatorrent.amazedlr.sites.Sites
 import com.khalsatorrent.amazedlr.stream.StreamRefused
@@ -136,7 +137,7 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun load(link: SiteLink): Result<SiteOffer> = withContext(Dispatchers.IO) {
         runCatching { link.site.offer(link.url) }.recoverCatching { error ->
             AppLog.log { "${link.site.id}: ${error.javaClass.simpleName} ${error.message?.take(160)}" }
-            throw if (error is StreamRefused) error else IOException("${link.site.label} could not be reached. Check your connection.")
+            throw if (error is StreamRefused || error is SiteLoginNeeded) error else IOException("${link.site.label} could not be reached. Check your connection.")
         }
     }
 
