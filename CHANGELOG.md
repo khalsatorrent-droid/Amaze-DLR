@@ -4,6 +4,8 @@ Write what is new under "Unreleased". The Release workflow turns it into the not
 
 ## Unreleased
 
+## 1.7.0
+
 **Uses more of a fast connection.** Many servers give each connection only a few Mbps.
 
 - The app now opens more direct connections, up to 32, for as long as each one adds speed, and closes them again when they do not. In the simulator, 200 MB over a 100 Mbps line from a server that gives 3.5 Mbps per connection take 22 seconds instead of 36 to 59.
