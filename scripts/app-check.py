@@ -199,6 +199,12 @@ def streams():
         info = json.loads(subprocess.run(["ffprobe", "-v", "error", "-of", "json", "-show_entries", "stream=codec_type,codec_name,height,duration", "check.mp4"],
                                          capture_output=True, text=True).stdout or "{}").get("streams", [])
         print(f"   {name}: " + ", ".join(f"{s.get('codec_name')} {s.get('height', '')} {s.get('duration')}s" for s in info))
+        if any(not s.get("codec_name") for s in info):
+            data = open("check.mp4", "rb").read()
+            at = data.find(b"moov") - 4
+            print(f"MOOV {base64.b64encode(data[at:at + int.from_bytes(data[at:at + 4], 'big')]).decode()}")
+            print(subprocess.run(["ffprobe", "-hide_banner", "check.mp4"], capture_output=True, text=True).stderr)
+            failures.append(f"{name} has a track without a known format")
         broken = subprocess.run(["ffmpeg", "-v", "error", "-i", "check.mp4", "-f", "null", "-"], capture_output=True, text=True).stderr
         if broken:
             print("   " + broken[:500])

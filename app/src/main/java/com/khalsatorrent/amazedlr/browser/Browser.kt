@@ -13,6 +13,7 @@ import android.os.Message
 import android.print.PrintAttributes
 import android.print.PrintManager
 import android.view.View
+import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.HttpAuthHandler
@@ -214,7 +215,12 @@ class Browser(
         val page = pageOf(tab)
         if (!fresh) page.loadUrl(url)
         // The page takes over from the address field, which otherwise keeps the keyboard open.
-        main.postDelayed({ if (tab.web === page) page.requestFocus() }, 300)
+        main.postDelayed({
+            if (tab.web === page && page.isAttachedToWindow) {
+                page.requestFocus()
+                app.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(page.windowToken, 0)
+            }
+        }, 300)
     }
 
     /** True when there was somewhere to go back to. */
