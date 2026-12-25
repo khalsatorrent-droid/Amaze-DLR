@@ -1,7 +1,12 @@
 package com.khalsatorrent.amazedlr.ui
 
 import android.app.Application
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.view.textclassifier.TextClassifier
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.khalsatorrent.amazedlr.browser.Browser
@@ -21,6 +26,7 @@ import com.khalsatorrent.amazedlr.sites.Site
 import com.khalsatorrent.amazedlr.sites.SiteLoginNeeded
 import com.khalsatorrent.amazedlr.sites.SiteOffer
 import com.khalsatorrent.amazedlr.sites.Sites
+import com.khalsatorrent.amazedlr.storage.Backup
 import com.khalsatorrent.amazedlr.stream.StreamRefused
 import com.khalsatorrent.amazedlr.ui.screens.DownloadActions
 import com.khalsatorrent.amazedlr.update.Updater
@@ -99,8 +105,117 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
         replaceLink = manager::replaceLink,
         schedule = ::schedule,
         checksums = { id -> withContext(Dispatchers.IO) { manager.checksums(id) } },
-        deleteWithFile = manager::deleteWithFile
+        deleteWithFile = manager::deleteWithFile,
+        unzip = ::unzip
     )
+
+    private fun unzip(id: String) {
+        _messages.trySend("Unpacking…")
+        viewModelScope.launch(Dispatchers.IO) {
+            manager.unzip(id).fold(
+                { count -> _messages.trySend("Unpacked: $count ${if (count == 1) "file" else "files"}") },
+                { error -> _messages.trySend("Could not unpack: ${error.message}") }
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------- copied links
+
+    private val _copied = MutableStateFlow<String?>(null)
+
+    /** A link from the clipboard that has not been offered yet. */
+    val copied = _copied.asStateFlow()
+    private var lastCopied: String? = null
+
+    /** Called when the app comes to the front; Android does not let apps look at any other time. */
+    fun lookAtClipboard() {
+        if (!settings.value.watchClipboard) return
+        val clipboard = getApplication<Application>().getSystemService(ClipboardManager::class.java)
+        val about = clipboard.primaryClipDescription ?: return
+        // Android tells the user whenever an app reads the clipboard, so ask first whether it can be a link.
+        if (!about.hasMimeType("text/*")) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && about.classificationStatus == ClipDescription.CLASSIFICATION_COMPLETE &&
+            about.getConfidenceScore(TextClassifier.TYPE_URL) < 0.5f
+        ) return
+        val text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()?.trim() ?: return
+        val link = Format.normalizeUrl(text) ?: return
+        if (link == lastCopied || about.label == OWN_CLIP) return
+        lastCopied = link
+        // Web pages are copied all the time; only offer what leads to a file or a known site.
+        if (Sites.of(link) != null || Format.looksLikeFile(link)) _copied.value = link
+    }
+
+    fun forgetCopied() {
+        _copied.value = null
+    }
+
+    // ---------------------------------------------------------------- backup, text files
+
+    fun saveBackup(target: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val (settings, downloads) = manager.export()
+            val pages = browser.store.data.value
+            val done = runCatching {
+                getApplication<Application>().contentResolver.openOutputStream(target, "wt")!!.use {
+                    it.write(Backup(settings = settings, downloads = downloads, bookmarks = pages.bookmarks, history = pages.history).write().toByteArray())
+                }
+            }.isSuccess
+            _messages.trySend(if (done) "Backup saved" else "The backup could not be saved")
+        }
+    }
+
+    fun restoreBackup(source: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val backup = read(source)?.let(Backup::read)
+            if (backup == null) {
+                _messages.trySend("This is not a backup of Amaze DLR")
+                return@launch
+            }
+            manager.restore(backup.settings, backup.downloads)
+            browser.store.change { data ->
+                data.copy(
+                    bookmarks = (data.bookmarks + backup.bookmarks).distinctBy { it.url },
+                    history = (data.history + backup.history).distinctBy { it.url }.sortedByDescending { it.at }.take(1_000)
+                )
+            }
+            _messages.trySend("Backup restored: ${backup.downloads.size} downloads, ${backup.bookmarks.size} bookmarks")
+        }
+    }
+
+    /** Text of a file the user has picked, at most 20 MB. */
+    private fun read(source: Uri): String? = runCatching {
+        getApplication<Application>().contentResolver.openInputStream(source)!!.use { input ->
+            val data = input.readNBytesCompat(20_000_000)
+            data.toString(Charsets.UTF_8)
+        }
+    }.getOrNull()
+
+    suspend fun linksIn(source: Uri): List<String> = withContext(Dispatchers.IO) { read(source)?.let(Batch::links).orEmpty() }
+
+    private fun java.io.InputStream.readNBytesCompat(limit: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(64 * 1024)
+        while (out.size() < limit) {
+            val read = read(buffer)
+            if (read < 0) break
+            out.write(buffer, 0, read)
+        }
+        return out.toByteArray()
+    }
+
+    /** Remembers a folder from Android's picker, also after a restart. */
+    fun chooseFolder(tree: Uri) {
+        val resolver = getApplication<Application>().contentResolver
+        val kept = runCatching {
+            resolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }.isSuccess
+        if (kept) updateSettings(settings.value.copy(folder = tree.toString())) else _messages.trySend("This folder cannot be used")
+    }
+
+    fun enqueueFiles(requests: List<DownloadRequest>) {
+        manager.enqueueAll(requests)
+        _messages.trySend("Download started: ${requests.size} ${if (requests.size == 1) "file" else "files"}. You can keep browsing.")
+    }
 
     private fun schedule(id: String, at: Long) {
         manager.schedule(id, at)

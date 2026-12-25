@@ -37,6 +37,8 @@ import com.khalsatorrent.amazedlr.sites.Sites
 import com.khalsatorrent.amazedlr.stream.StreamQuality
 import com.khalsatorrent.amazedlr.stream.StreamRefused
 import java.io.IOException
+import java.util.zip.ZipInputStream
+import java.nio.ByteBuffer
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -61,7 +63,7 @@ class DownloadManager private constructor(context: Context) {
     private val store = DownloadStore(appContext)
     private val settingsStore = SettingsStore(appContext)
     private val poolStore = ProxyPoolStore(appContext)
-    private val storage = StorageManager(appContext) { _settings.value.sortFolders }
+    private val storage = StorageManager(appContext, { _settings.value.sortFolders }, { _settings.value.folder })
     private val network = NetworkMonitor(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
@@ -412,7 +414,7 @@ class DownloadManager private constructor(context: Context) {
             else -> Format.ensureExtension(typed, item.mimeType)
         }
         val renamed = storage.rename(item, name) ?: return false
-        updateItem(id, forcePersist = true) { it.copy(fileName = renamed.fileName, chosenName = renamed.fileName, localPath = renamed.localPath) }
+        updateItem(id, forcePersist = true) { it.copy(fileName = renamed.fileName, chosenName = renamed.fileName, localPath = renamed.localPath, storageUri = renamed.storageUri) }
         return true
     }
 
@@ -440,6 +442,63 @@ class DownloadManager private constructor(context: Context) {
         }
         digests.mapValues { (_, digest) -> digest.digest().joinToString("") { "%02x".format(it) } }
     }.getOrNull()
+
+    /** Unpacks a finished ZIP file into a folder with its name. Returns how many files that were. */
+    fun unzip(id: String): Result<Int> = runCatching {
+        val item = item(id) ?: throw IOException("The file is no longer there")
+        val folder = item.fileName.substringBeforeLast('.').ifBlank { "Archive" }
+        var count = 0
+        ZipInputStream(storage.read(item) ?: throw IOException("The file is no longer there")).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                if (entry.isDirectory) continue
+                // Names in an archive must not lead out of the folder.
+                val place = entry.name.replace('\\', '/').split('/').filter { it.isNotBlank() && it != "." && it != ".." }.map(Format::sanitizeFileName)
+                val name = place.lastOrNull() ?: continue
+                val target = DownloadItem(id = "zip", url = "", fileName = name, mimeType = Format.mimeFromExtension(name))
+                val handle = storage.open(target, -1L, (listOf(folder) + place.dropLast(1)).joinToString("/") + "/")
+                try {
+                    val buffer = ByteBuffer.allocate(256 * 1024)
+                    var position = 0L
+                    while (true) {
+                        val read = zip.read(buffer.array(), 0, buffer.capacity())
+                        if (read < 0) break
+                        buffer.position(0).limit(read)
+                        while (buffer.hasRemaining()) position += handle.writeAt(buffer, position)
+                        buffer.clear()
+                    }
+                    handle.finalizeFile()
+                } catch (e: IOException) {
+                    handle.deleteFile()
+                    throw e
+                }
+                count++
+            }
+        }
+        if (count == 0) throw IOException("This archive is empty, damaged or has a password")
+        count
+    }
+
+    /** Settings and finished or paused downloads, for a backup. */
+    fun export(): Pair<AppSettings, List<DownloadItem>> = _settings.value to _downloads.value.map { it.copy(headers = RequestHeaders.withoutSecrets(it.headers)) }
+
+    /** Adds what a backup holds. Downloads that are in the list already stay as they are. */
+    fun restore(settings: AppSettings, downloads: List<DownloadItem>) {
+        // Permission for a chosen folder does not move to another phone.
+        updateSettings(settings.copy(folder = _settings.value.folder))
+        mutate(forcePersist = true) { list ->
+            val known = list.map { it.id }.toSet()
+            list + downloads.filter { it.id !in known }.map { item ->
+                val unfinished = item.status != DownloadStatus.COMPLETED
+                val here = storage.exists(item)
+                when {
+                    unfinished && !here -> item.copy(status = DownloadStatus.PAUSED, wait = null, storageUri = null, localPath = null, resolvedUrl = null, completedChunks = emptyList(), downloadedBytes = 0L)
+                    unfinished -> item.copy(status = DownloadStatus.PAUSED, wait = null)
+                    else -> item
+                }
+            }
+        }
+    }
 
     /** Removes the entry and the file itself. */
     fun deleteWithFile(id: String) {

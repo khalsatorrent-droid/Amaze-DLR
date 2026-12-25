@@ -43,7 +43,8 @@ class DownloadActions(
     val replaceLink: (id: String, url: String) -> Unit,
     val schedule: (id: String, at: Long) -> Unit,
     val checksums: suspend (id: String) -> Map<String, String>?,
-    val deleteWithFile: (id: String) -> Unit
+    val deleteWithFile: (id: String) -> Unit,
+    val unzip: (id: String) -> Unit
 )
 
 private enum class Question { RENAME, LINK, CHECKSUM, DELETE }
@@ -70,6 +71,7 @@ internal fun DownloadMenu(item: DownloadItem, actions: DownloadActions) {
                 entry("Start later…") { pickTime(context) { actions.schedule(item.id, it) } }
                 entry("Use a new link…") { question = Question.LINK }
             }
+            if (done && item.fileName.endsWith(".zip", ignoreCase = true)) entry("Unpack") { actions.unzip(item.id) }
             if (done) entry("Checksums") { question = Question.CHECKSUM }
             entry("Copy link") { copyText(context, item.url) }
             if (idle) entry(if (done) "Delete file" else "Delete download") { question = Question.DELETE }

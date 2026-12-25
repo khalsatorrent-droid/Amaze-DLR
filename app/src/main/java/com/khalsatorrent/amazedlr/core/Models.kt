@@ -170,6 +170,10 @@ data class AppSettings(
     val autoRetry: Boolean = true,
     /** Videos, music and so on each get a folder of their own. */
     val sortFolders: Boolean = false,
+    /** Chosen with Android's folder picker; null is Downloads/AmazeDLR. */
+    val folder: String? = null,
+    /** Offer to download a link that was copied in another app. */
+    val watchClipboard: Boolean = true,
     /** Look for new versions of the app when it starts. */
     val checkUpdates: Boolean = true
 )

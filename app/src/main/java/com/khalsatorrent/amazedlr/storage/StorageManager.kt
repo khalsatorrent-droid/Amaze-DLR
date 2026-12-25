@@ -6,6 +6,7 @@ import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.system.Os
 import androidx.core.content.FileProvider
@@ -84,22 +85,71 @@ class StorageHandle internal constructor(
 class StorageManager(
     context: Context,
     /** Whether files are sorted into folders by kind. */
-    private val sorted: () -> Boolean = { false }
+    private val sorted: () -> Boolean = { false },
+    /** Folder the user has chosen, as an address from Android's folder picker; null is Downloads/AmazeDLR. */
+    private val chosenFolder: () -> String? = { null }
 ) {
     private val appContext = context.applicationContext
     private val resolver = appContext.contentResolver
 
-    fun open(item: DownloadItem, totalBytes: Long): StorageHandle {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            openMediaStore(item, totalBytes)
-        } else {
-            openLegacy(item, totalBytes)
+    /** Opens the file of [item], or creates it. [inside] is a folder below the usual one, ending with a slash. */
+    fun open(item: DownloadItem, totalBytes: Long, inside: String? = null): StorageHandle {
+        // A download stays where it was started, even when another folder was chosen since.
+        val started = !item.storageUri.isNullOrBlank() || !item.localPath.isNullOrBlank()
+        val folder = inside?.let { "AmazeDLR/$it" } ?: Format.folderFor(item.fileName, sorted())
+        val tree = if (started) null else chosenFolder()?.let(Uri::parse)
+        return when {
+            tree != null || isDocument(item.storageUri) -> openDocument(item, totalBytes, tree, folder.removePrefix("AmazeDLR/"))
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> openMediaStore(item, totalBytes, folder)
+            else -> openLegacy(item, totalBytes, folder)
         }
+    }
+
+    // ---------------------------------------------------------------- the folder the user has chosen
+
+    private fun isDocument(uri: String?): Boolean = !uri.isNullOrBlank() && DocumentsContract.isDocumentUri(appContext, Uri.parse(uri))
+
+    private fun openDocument(item: DownloadItem, totalBytes: Long, tree: Uri?, folder: String): StorageHandle {
+        val existing = item.storageUri?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+        val uri = existing ?: try {
+            var parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+            for (name in folder.split('/').filter(String::isNotEmpty)) parent = folderIn(parent, name)
+            // With a neutral type the name stays exactly as it is. The folder makes it unique by itself.
+            DocumentsContract.createDocument(resolver, parent, "application/octet-stream", item.fileName)
+        } catch (e: Exception) {
+            throw IOException("The folder you chose is not available. Choose it again in Settings.", e)
+        } ?: throw IOException("A file could not be created in the folder you chose")
+        val pfd = resolver.openFileDescriptor(uri, "rw") ?: throw IOException("Destination is not writable")
+        val out = FileOutputStream(pfd.fileDescriptor)
+        if (totalBytes > 0L) runCatching { Os.ftruncate(pfd.fileDescriptor, totalBytes) }
+        return StorageHandle(
+            channel = out.channel,
+            uri = uri.toString(),
+            localPath = null,
+            closeables = listOf(out.channel, out, pfd),
+            onFinalize = {},
+            onDelete = { DocumentsContract.deleteDocument(resolver, uri) }
+        )
+    }
+
+    private fun folderIn(parent: Uri, name: String): Uri {
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(parent, DocumentsContract.getDocumentId(parent))
+        val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE)
+        resolver.query(children, columns, null, null, null)?.use { cursor ->
+            while (cursor.moveToNext()) {
+                if (cursor.getString(1) == name && cursor.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR) {
+                    return DocumentsContract.buildDocumentUriUsingTree(parent, cursor.getString(0))
+                }
+            }
+        }
+        return DocumentsContract.createDocument(resolver, parent, DocumentsContract.Document.MIME_TYPE_DIR, name) ?: throw IOException("Folder not created")
     }
 
     fun deletePartial(item: DownloadItem) {
         if (item.stream) runCatching { streamFolder(item).deleteRecursively() }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !item.storageUri.isNullOrBlank()) {
+        if (isDocument(item.storageUri)) {
+            runCatching { DocumentsContract.deleteDocument(resolver, Uri.parse(item.storageUri)) }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !item.storageUri.isNullOrBlank()) {
             runCatching { resolver.delete(Uri.parse(item.storageUri), null, null) }
         }
         if (!item.localPath.isNullOrBlank()) {
@@ -109,7 +159,9 @@ class StorageManager(
 
     /** Renames the file and returns its new path or address, or null when that is not possible. */
     fun rename(item: DownloadItem, name: String): DownloadItem? = runCatching {
-        if (!item.storageUri.isNullOrBlank()) {
+        if (isDocument(item.storageUri)) {
+            DocumentsContract.renameDocument(resolver, Uri.parse(item.storageUri), name)?.let { item.copy(fileName = name, storageUri = it.toString()) }
+        } else if (!item.storageUri.isNullOrBlank()) {
             val values = ContentValues().apply { put(MediaStore.Downloads.DISPLAY_NAME, name) }
             if (resolver.update(Uri.parse(item.storageUri), values, null, null) > 0) item.copy(fileName = name) else null
         } else {
@@ -123,6 +175,8 @@ class StorageManager(
         if (item.storageUri.isNullOrBlank()) item.localPath?.let { File(it).inputStream() } else resolver.openInputStream(uri)
     }
 
+    fun exists(item: DownloadItem): Boolean = runCatching { read(item)?.use { true } }.getOrNull() ?: false
+
     /** Where the parts of a stream are collected. */
     fun streamFolder(item: DownloadItem): File = File(appContext.externalCacheDir ?: appContext.cacheDir, "streams/${item.id}")
 
@@ -134,9 +188,9 @@ class StorageManager(
         }.getOrNull()
     }
 
-    private fun openMediaStore(item: DownloadItem, totalBytes: Long): StorageHandle {
+    private fun openMediaStore(item: DownloadItem, totalBytes: Long, folder: String): StorageHandle {
         val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        val relativePath = Environment.DIRECTORY_DOWNLOADS + "/" + Format.folderFor(item.fileName, sorted())
+        val relativePath = Environment.DIRECTORY_DOWNLOADS + "/" + folder
 
         // Resume an existing pending MediaStore entry when possible.
         val existingUri = item.storageUri?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
@@ -211,10 +265,10 @@ class StorageManager(
         }.getOrDefault(false)
     }
 
-    private fun openLegacy(item: DownloadItem, totalBytes: Long): StorageHandle {
+    private fun openLegacy(item: DownloadItem, totalBytes: Long, folder: String): StorageHandle {
         val baseDir = appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
             ?: File(appContext.filesDir, "downloads")
-        val dir = File(baseDir, Format.folderFor(item.fileName, sorted()))
+        val dir = File(baseDir, folder)
         if (!dir.exists() && !dir.mkdirs()) throw IOException("Could not create download directory")
 
         val existing = item.localPath?.let { File(it) }?.takeIf { it.exists() }
