@@ -22,6 +22,7 @@ import com.khalsatorrent.amazedlr.core.Format
 import com.khalsatorrent.amazedlr.download.DownloadAlarms
 import com.khalsatorrent.amazedlr.download.DownloadManager
 import com.khalsatorrent.amazedlr.network.BlockListClient
+import com.khalsatorrent.amazedlr.network.DirectProbe
 import com.khalsatorrent.amazedlr.platform.DownloadIntents
 import com.khalsatorrent.amazedlr.sites.Site
 import com.khalsatorrent.amazedlr.sites.SiteLoginNeeded
@@ -263,8 +264,12 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun tellSchedule(at: Long) {
+        _messages.trySend(scheduleText(at))
+    }
+
+    private fun scheduleText(at: Long): String {
         val inexact = if (DownloadAlarms.isExact(getApplication())) "" else " Android may delay it a little; allow \"Alarms & reminders\" for this app to be exact."
-        _messages.trySend("Starts ${Format.formatDate(at)}.$inexact")
+        return "Starts ${Format.formatDate(at)}.$inexact"
     }
 
     /** A link that leads to a choice first, such as the qualities of a YouTube video. */
@@ -296,6 +301,30 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
         else _messages.trySend(if (requests.size == 1) "Download added" else "Download added: ${requests.size} files")
     }
 
+    private val _pages = Channel<String>(Channel.BUFFERED)
+
+    /** Web pages to open in the browser. */
+    val pages = _pages.receiveAsFlow()
+
+    /** Downloads a link that leads to a file, and opens one that leads to a web page. */
+    private fun downloadOrOpen(link: String, startAt: Long, added: String) {
+        if (Format.looksLikeFile(link)) {
+            manager.enqueue(DownloadRequest(link, startAt = startAt))
+            _messages.trySend(added)
+            return
+        }
+        viewModelScope.launch {
+            val type = withContext(Dispatchers.IO) { runCatching { DirectProbe.probe(link).mimeType }.getOrNull() }
+            if (type == "text/html") {
+                _pages.trySend(link)
+                _messages.trySend("This link is a web page, so it opens in the browser")
+            } else {
+                manager.enqueue(DownloadRequest(link, startAt = startAt))
+                _messages.trySend(added)
+            }
+        }
+    }
+
     /** Links to known sites that come in a list take the usual quality without asking. */
     private fun requestFor(url: String, startAt: Long) = DownloadRequest(url, startAt = startAt, site = Sites.of(url)?.id)
 
@@ -306,10 +335,13 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
             _messages.trySend("That doesn't look like a valid http(s) link")
             return false
         }
-        if (links.size == 1 && askSite(links.first(), startAt)) return true
+        if (links.size == 1) {
+            if (!askSite(links.first(), startAt)) downloadOrOpen(links.first(), startAt, if (startAt > 0L) scheduleText(startAt) else "Download added — probing file info…")
+            return true
+        }
         manager.enqueueAll(links.map { requestFor(it, startAt) })
         if (startAt > 0L) tellSchedule(startAt)
-        else _messages.trySend(if (links.size == 1) "Download added — probing file info…" else "Download added: ${links.size} files")
+        else _messages.trySend("Download added: ${links.size} files")
         return true
     }
 
@@ -324,12 +356,9 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
             _messages.trySend("That doesn't look like a valid http(s) link")
             return false
         }
-        if (askSite(normalized)) return true
-        manager.enqueue(DownloadRequest(normalized))
-        _messages.trySend(
-            if (source != null) "$source link added — probing file info…"
-            else "Download added — probing file info…"
-        )
+        if (!askSite(normalized)) {
+            downloadOrOpen(normalized, 0L, if (source != null) "$source link added — probing file info…" else "Download added — probing file info…")
+        }
         return true
     }
 

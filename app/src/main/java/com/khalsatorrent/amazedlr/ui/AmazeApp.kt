@@ -131,6 +131,13 @@ fun AmazeApp(viewModel: AmazeViewModel) {
         }
     }
 
+    LaunchedEffect(Unit) {
+        viewModel.pages.collect { page ->
+            viewModel.browser.newTab(page)
+            tabKey = AmazeTab.BROWSER.key
+        }
+    }
+
     BackHandler(enabled = activeTab != AmazeTab.DOWNLOADS) {
         tabKey = AmazeTab.DOWNLOADS.key
     }
