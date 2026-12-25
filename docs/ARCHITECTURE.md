@@ -1,0 +1,283 @@
+# Amaze DLR — Architecture
+
+This document describes how Amaze DLR keeps **network transport**, **download scheduling**, **destination storage** and **UI** separate, and how a download moves through those layers.
+
+## 1. Layers at a glance
+
+| Layer | Package | Owns | Must not contain |
+|---|---|---|---|
+| **Core** | `core/` | Serializable models (`DownloadItem`, `LaneInfo`, `ProxyCandidate`, `ProxyScanState`, `AppSettings`), formatting/chunk math (`Format`), shared links (`Links`), cancellation contract (`TransferGuard`) | Android networking, file I/O, Compose |
+| **Network** | `network/` | OkHttp clients (`NetworkClients`), connectivity (`NetworkMonitor`), metadata probe (`DirectProbe`), validated byte-range streams (`HttpRangeReader`, `RangeSession`), Proxifly feed parsing (`ProxyListClient`), proxy speed testing (`ProxyScanner`) | File writes, chunk queues, download state, Compose |
+| **Storage** | `storage/` | Final-file destination (`StorageManager`, `StorageHandle`), JSON record stores (`DownloadStore`, `SettingsStore`, `ProxyPoolStore`) | OkHttp, scheduling, Compose |
+| **Scheduling / domain** | `download/` | Queue and state ownership (`DownloadManager`), chunk scheduling (`DownloadEngine`), lane allocation (`LanePlanner`), pause/cancel handle (`DownloadControl`), foreground service (`DownloadService`), notifications (`DownloadNotifier`) | Raw OkHttp `Call`/`Request` construction, raw `FileChannel`/`File` persistence, Compose |
+| **Platform glue** | `platform/` | Android open/share intents for completed downloads (`DownloadIntents`) | Compose, network |
+| **UI** | `ui/`, `MainActivity` | Compose screens/components/theme, `AmazeViewModel`, app shell | Direct file I/O, proxies/OkHttp, persistent stores |
+
+Dependency direction is inward: `ui → download → (network, storage) → core` and `ui → platform → storage → core`. `network` and `storage` do not depend on each other. `download` is the only layer that composes both.
+
+## 2. Contracts at the boundaries
+
+### 2.1 Cancellation: `TransferGuard`
+
+`core/TransferGuard.kt` is the only thing network code knows about scheduling:
+
+```kotlin
+interface TransferGuard {
+    val shouldStop: Boolean
+    fun attach(stop: () -> Unit)
+    fun detach(stop: () -> Unit)
+}
+```
+
+- `DownloadControl` (scheduling) implements it with `paused`, `cancelled` and a concurrent set of in-flight stop handles.
+- `DirectProbe.probe(url, guard)` attaches `{ call.cancel() }` before `call.execute()` and detaches it in `finally`. It never imports `DownloadControl`.
+- `HttpRangeReader.openRange(...)` / `openStream(...)` attach a stop handle to the call; `RangeSession.close()` detaches it. Pause and cancel abort in-flight socket reads without the network layer knowing why.
+- `attach` re-checks `shouldStop` after registering to close the race where pause/cancel lands between the check and registration.
+
+### 2.2 Network → scheduler: `HttpRangeReader` and `RangeSession`
+
+`HttpRangeReader` builds the request and validates the response:
+
+- `Accept-Encoding: identity`, custom user agent, `Accept: */*`.
+- `openRange(start, endInclusive)` requires HTTP `206` and a `Content-Range` start that matches the requested start.
+- `openStream(rangeStart)` accepts `200` or `206`; single-stream callers inspect `RangeSession.responseCode` to detect a server that ignored `Range` and restarted at byte 0.
+- Exposes only `responseCode`, `startOffset`, `expectedBytes`, `read(buffer, offset, length)` and `close()`. No destination information exists in this layer.
+
+`HttpRangeReader.forLane(url, proxy)` chooses the right client: direct or a proxy-configured `OkHttpClient` (`HTTP` via `CONNECT`, `SOCKS5`/`SOCKS4` via Java `Proxy`).
+
+### 2.3 Scheduler → storage: `StorageManager` and `StorageHandle`
+
+`StorageManager.open(item, totalBytes)` returns a `StorageHandle`:
+
+```kotlin
+class StorageHandle internal constructor(...) : Closeable {
+    val uri: String?
+    val localPath: String?
+    fun writeAt(buffer: ByteBuffer, position: Long): Int
+    fun truncate(size: Long)
+    fun finalizeFile()
+    fun deleteFile()
+    override fun close()
+}
+```
+
+- All `FileChannel`, `FileOutputStream`, `RandomAccessFile`, MediaStore `ContentValues`, `IS_PENDING`, `Os.ftruncate` and legacy `MediaScannerConnection` logic stays inside `storage/`.
+- The engine performs positional writes through `writeAt`, never sees a `FileChannel`, and never opens or closes the destination itself.
+- `finalizeFile()` closes the descriptor and clears `IS_PENDING` (Android 10+) or triggers a media scan (Android 8–9).
+- `deleteFile()` closes and deletes the pending entry/file, used on cancel.
+
+### 2.4 Persistence stores
+
+| Store | Storage | Caller |
+|---|---|---|
+| `DownloadStore` | `filesDir/downloads.json` (atomic temp+rename) | `DownloadManager` |
+| `SettingsStore` | `amaze_settings` SharedPreferences | `DownloadManager` |
+| `ProxyPoolStore` | `filesDir/proxy_pool.json` (atomic temp+rename) | `DownloadManager` |
+| `StorageManager` | MediaStore Downloads or app-specific external Downloads | `DownloadEngine` via manager |
+
+`DownloadStore.load()` converts any record that was active at process death into `PAUSED`, recomputes completed bytes from chunk indices, and clears ephemeral speed fields.
+
+## 3. Scheduling model
+
+### 3.1 `DownloadManager`
+
+Singleton owned by the application process (`DownloadManager.get(context)`). It exposes:
+
+- `StateFlow<List<DownloadItem>> downloads`
+- `StateFlow<AppSettings> settings`
+- `StateFlow<ProxyScanState> proxyScan`
+
+Commands: `enqueue`, `start`, `pause`, `cancel`, `removeRecord`, `clearCompleted`, `pauseAll`, `resumeAll`, `cancelAllActive`, `scanProxyPool`, `updateSettings`.
+
+It holds a per-item `ActiveJob(job, control)` map; state mutations are serialized through a single lock and persisted at most every 1.2 s during progress updates (immediately on lifecycle transitions). Notification updates are throttled to 0.9 s.
+
+`executeItem` is the orchestration pipeline:
+
+```text
+enqueue / start
+   │
+   ▼
+PROBING ── DirectProbe (direct, 1-byte Range) ──► metadata, Range support, size
+   │
+   ├── small (<1 MiB) / no Range / unknown size ──► QUEUED (single direct lane) ──► single-stream engine
+   │
+   └── multipart capable
+          │
+          ▼
+       SCANNING ── ProxyScanner over Proxifly against resolved URL ──► qualified proxies
+          │
+          ▼
+       LanePlanner.plan(connections, found, directFallback)
+          │           lane 0 direct + proxy lanes + optional labelled fallback lanes
+          ▼
+       QUEUED ──► DOWNLOADING (DownloadEngine)
+          │
+          ├── Completed / Paused / Failed / Cancelled
+          ▼
+       finalize / persist / notify
+```
+
+- With no persisted lanes, `ProxyScanner.scan(...)` runs. `ProxyPoolStore` feeds a warm pool that is re-tested but never trusted blindly. New qualifying proxies are merged into the pool (max 80, stale after 24 h).
+- On resume with existing lanes, `LanePlanner.proxyMapFromLanes` reconstructs `ProxyCandidate`s from persisted `LaneInfo`; the engine starts with those lanes and completed chunk indices.
+- `LanePlanner.plan` is pure and clamps the lane count to 8–16. Lane 0 is always direct. Qualified proxies are sorted by measured speed. If fallback is enabled, remaining lanes are marked `isDirect = true, isFallback = true` with an amber "Direct fallback" label.
+- Wi-Fi-only gating happens before probe/scan/engine and sets `PAUSED` with a clear "Waiting for Wi-Fi" status message.
+
+### 3.2 `DownloadEngine`
+
+`run()` chooses multipart or single-stream.
+
+**Multipart (`runMultipart`)**:
+
+1. `storageManager.open(item, totalBytes)` → `StorageHandle`; reports `uri`/`localPath` via `onStorageReady`.
+2. Builds `completed` from `item.completedChunks`; fills `pending: ConcurrentLinkedQueue<Int>` with every missing chunk index.
+3. Starts one coroutine worker per lane on `Dispatchers.IO`, plus a 500 ms ticker that computes combined and per-lane throughput deltas and calls `onProgress`.
+4. Each worker repeatedly polls a chunk, computes `[start, endInclusive]`, and copies that range:
+   - Network: `reader.openRange(start, end, control)` → a validated `RangeSession`.
+   - Copy loop: 64 KiB buffer; `session.read(...)` → `StorageHandle.writeAt(buffer, start + offset)`.
+   - Progress tracker adds bytes as they arrive; on a failed attempt it rolls back the in-flight byte delta for that lane.
+5. Failure handling:
+   - **Proxy lane:** first failure waits 150 ms and retries; the second switches to `HttpRangeReader.direct(sourceUrl)` if `item.directFallback` is true, sets the lane's fallback flag (so the UI label turns amber), and retries the chunk. If fallback is off, the lane is marked offline and exits.
+   - **Direct lane:** up to 3 attempts with 250 ms × attempt backoff, then the lane exits.
+   - **Chunk:** returned to `pending`, unless it has been requeued 6 times (`Format.MAX_CHUNK_ATTEMPTS`), which records a fatal error and cancels all in-flight calls through `control.cancelActiveCalls()`.
+6. Completion: when all chunks are complete, `handle.finalizeFile()` and `Completed`. Pause closes the handle and returns the sum of completed chunk lengths. Cancel deletes the handle file. Workers use `inFlight` + `pending.isEmpty()` so no worker exits while another still owns a chunk that might be requeued.
+
+**Single-stream (`runSingle`)**:
+
+- One direct `HttpRangeReader`, one ticker, one blocking copy on `Dispatchers.IO`.
+- If `supportsRanges` and `totalBytes` are known, resumes at `downloadedBytes` with `Range: bytes=N-`.
+- If the server answers `200` instead of `206`, `StorageHandle.truncate(0)` rewinds the file and counters so the download restarts from byte 0 consistently.
+- Pause closes the handle and returns the current offset; cancel deletes the file; completion finalizes and reports the written total.
+
+### 3.3 Adaptive chunking
+
+`Format.computeChunkSize(totalBytes, connections)`:
+
+```text
+target   = totalBytes / (connections × 8)
+clamped  = clamp(target, 64 KiB, 8 MiB)
+aligned  = largest multiple of 64 KiB ≤ clamped and ≥ 64 KiB
+result   = min(aligned, max(64 KiB, totalBytes))
+```
+
+This keeps enough parts for every lane to stay busy on fast connections while avoiding tiny-request overhead. `Format.MIN_MULTIPART_BYTES = 1 MiB` avoids scanning proxies for trivially small files.
+
+## 4. Network layer details
+
+### 4.1 OkHttp profiles (`NetworkClients`)
+
+One shared base client owns the connection pool (64 idle, 60 s) and dispatcher (128 requests, 128 per host). Derived clients vary timeouts and proxies:
+
+| Client | Connect / read / call timeout | Proxy | Retry |
+|---|---|---|---|
+| `directDownloadClient` | 15 s / 30 s / none | none | on connection failure |
+| `directProbeClient` | 15 s / 15 s / 25 s | none | on connection failure |
+| `listClient` | 15 s / 30 s / 45 s | none | on connection failure |
+| `proxyTestClient` | 3 s / 5 s / 6 s | candidate | off |
+| `proxyDownloadClient` | 8 s / 20 s / none | candidate | off |
+
+### 4.2 Proxifly feeds (`ProxyListClient`)
+
+- Fetches `proxies/protocols/{http,socks5,socks4}/data.json` from `raw.githubusercontent.com/proxifly/free-proxy-list/main/...`, falling back to `cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/...`.
+- Skips entries with protocols not supported by OkHttp, invalid host/port, or TLS proxy URLs (`https://`), because OkHttp has no HTTPS-proxy transport.
+- De-duplicates by `host:port`. Ordering is deterministic for a given seed:
+  - HTTPS target: SOCKS5 → HTTP elite → HTTP other → SOCKS4.
+  - HTTP target: HTTP elite → HTTP other → SOCKS5 → SOCKS4.
+- Within each tier candidates are shuffled with `Random(seed)` to spread load across scans.
+
+### 4.3 Proxy scanner (`ProxyScanner`)
+
+- Tests warm cached candidates first (fresh within 20 minutes, max 64), then fetches fresh feeds.
+- Batches of 48 candidates run concurrently on `Dispatchers.IO`. Each candidate gets a `Range: bytes=0-(testBytes-1)` request through its proxy to the real target URL (`testBytes = 256 KiB`, or a smaller valid range for tiny files).
+- Qualification requires all of:
+  1. HTTP `206`
+  2. `Content-Range` start of 0 (if header is present)
+  3. Every requested byte read to completion
+  4. Effective throughput `bytes × 8 / elapsedSeconds / 1_000_000 ≥ threshold`
+- Throughput uses wall-clock time around the whole request, including proxy connect and latency, so measured speed reflects what the lane can actually deliver.
+- `selectDiverse(found, count)` first picks the fastest proxies with unique `/16` IPv4 prefixes (or unique hostnames), then fills any remaining slots with the next fastest proxies.
+- `scan` reports `ProxyScanState` snapshots (phase, tested, total, found, target, elapsed) through `onState`; the scheduler maps these into the download record and the app-wide `proxyScan` state.
+- Scanning stops early when `found.size >= targetCount`, `shouldStop()` becomes true, or candidates are exhausted.
+
+### 4.4 Direct probe (`DirectProbe`)
+
+Sends `Range: bytes=0-0` followed redirects. Metadata precedence:
+
+- File name: `Content-Disposition` (`filename*` preferred, then quoted/bare `filename`) → final URL path segment → `download.bin`, then sanitized and given an extension from MIME.
+- MIME: sanitized `Content-Type` → extension lookup.
+- Size/Range support: `206` + numeric `Content-Range` total → range-capable; otherwise `200` with `Content-Length` → non-range-capable. `206` without a numeric total is treated as non-range-capable for scheduling safety.
+
+## 5. Storage layer details
+
+### 5.1 Android 10+ (API 29+): MediaStore
+
+- Destination collection: `MediaStore.Downloads` on `VOLUME_EXTERNAL_PRIMARY`.
+- Relative path: `Download/AmazeDLR/`.
+- Insert with `IS_PENDING = 1`; collision-safe display names (`name (1).ext`, …) queried against the same relative path.
+- `openFileDescriptor(uri, "rw")` → `FileOutputStream` → `FileChannel`. File length is pre-sized with `Os.ftruncate(fd, totalBytes)` when the total is known, so positional writes land at their final offsets immediately.
+- Existing `storageUri` is reused on resume; if it cannot be reopened, a new unique pending file is created.
+- `finalizeFile()` sets `IS_PENDING = 0`; cancel deletes the MediaStore row.
+
+### 5.2 Android 8–9 (API 26–28): app-specific external storage
+
+- Directory: `getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)/AmazeDLR` (fallback `filesDir/downloads/AmazeDLR`).
+- `RandomAccessFile(file, "rw")`; `setLength(totalBytes)` when known, otherwise truncate to 0.
+- Existing `localPath` is reused on resume; otherwise a unique name is chosen (`name (1).ext`, …).
+- Finalize closes the file, then calls `MediaScannerConnection.scanFile`.
+- `contentUri()` wraps the file with `FileProvider` (`${applicationId}.fileprovider`, paths in `res/xml/file_paths.xml`) so open/share intents can grant read access.
+
+### 5.3 File layout summary
+
+```text
+Android 10+ : /storage/emulated/0/Download/AmazeDLR/<name>
+Android 8–9 : /storage/emulated/0/Android/data/com.khalsatorrent.amazedlr/files/Download/AmazeDLR/<name>
+App records : /data/data/com.khalsatorrent.amazedlr/files/downloads.json
+Warm pool   : /data/data/com.khalsatorrent.amazedlr/files/proxy_pool.json
+Settings    : SharedPreferences "amaze_settings" → key "settings_json"
+```
+
+## 6. Platform integration
+
+- **`DownloadService`** is a foreground service with `foregroundServiceType="dataSync"`. It updates the ongoing notification, acquires a non-reference-counted partial wake lock (6 h cap), and stops itself when no active items remain. Notification actions are forwarded back into `DownloadManager`.
+- **`DownloadNotifier`** owns notification channels (`active`, `completed`, `errors`), progress notifications for one or many items (Pause/Resume/Cancel), completion notifications with an Open action, and failure notifications.
+  - Notification layer is Android platform glue for the scheduler; its only storage touch is asking `StorageManager` for a content URI when adding the Open action.
+- **`DownloadIntents`** (`platform/`) resolves the completed file's content URI through `StorageManager` and builds system Open/Share choosers with `FLAG_GRANT_READ_URI_PERMISSION`. The ViewModel calls it; Compose screens never touch storage or intents directly.
+- **`MainActivity`** is edge-to-edge, owns `AmazeViewModel`, and forwards `ACTION_SEND` text and `ACTION_VIEW` links from `onCreate` / `onNewIntent` into `AmazeViewModel.handleIntent`.
+- **`AmazeDlrApplication`** creates notification channels at startup.
+
+## 7. UI layer
+
+- `MainActivity` collects `settings` for theme selection and applies the matching `AmazeDlrTheme` (dark / light / system). `AmazeApp` renders the aurora background, a custom three-tab bottom bar, snackbar host, and the modal new-download sheet.
+- `AmazeViewModel` is the only bridge between Compose and `DownloadManager`/`DownloadIntents`. It converts command results and open/share errors into a buffered `Channel<String>` consumed as snackbars.
+- Screens are stateless with respect to persistence: they receive immutable `DownloadItem`/`AppSettings`/`ProxyScanState` values and emit callbacks.
+- UI files import only `core` models/formatting/links, `ui` primitives and `ui`/`download` entry points through the ViewModel. They do not import `network`, `storage`, OkHttp, `DownloadEngine`, or `HttpRangeReader`. Shared outbound links live in `core/Links.kt` so the UI never needs a network class just to open the Proxifly or project page.
+
+### Visual system
+
+| Token | Dark | Light |
+|---|---|---|
+| Canvas | `#060A13` → `#0A1120` aurora/grid overlay | `#EEF3FB` → `#E4ECF9` |
+| Card | glass `#151F33` → `#0C1425` | `#FFFFFF` → `#F7FAFF` glass |
+| Accent mint | `#5EF2C2` | `#0C9C78` |
+| Accent cyan | `#4CC9F0` | `#0A7FB3` |
+| Accent violet | `#9385FF` | `#6353E8` |
+| Accent amber | `#FFC857` | `#C57C00` |
+| Status red | `#FF6B7A` | `#D83A4B` |
+
+Custom Canvas/Compose graphics: `BrandMark` (layered rounded-square mark with the gradient down-arrow + spark), `EmptyDownloadsArt` (stacked download sheets, lane tracks, orbit rings), `ProxyRadar` (animated concentric sweep and blips while scanning), `SpeedGraph` (filled area + stroke), `LaneStrip` (per-lane progress capsules), and launcher/notification vectors. `docs/banner.svg` is the hand-authored README hero.
+
+## 8. Tests
+
+Unit tests avoid Android framework classes and cover pure logic:
+
+- `core/FormatTest` — URL extraction/validation, file-name sanitization, `Content-Disposition` and `Content-Range` parsing, MIME/extension mapping, human-readable formatting, adaptive chunk math/coverage, file-kind classification, host parsing.
+- `network/ProxySelectionTest` — candidate de-duplication and tier ordering for HTTPS/HTTP targets, deterministic seed-based shuffling, subnet-diverse selection (first pass + fallback pass), empty/zero edge cases.
+- `download/LanePlannerTest` — lane 0 direct invariant, fastest-proxy ordering, labelled direct fallback fill, proxies-only mode, 8–16 clamping, resume candidate reconstruction (IPv4/IPv6/malformed), proxy-map filtering.
+
+Instrumented tests are not included; engine behavior is verified by compilation plus unit coverage of the pure planning pieces, and the debug APK is built in CI-less local verification.
+
+## 9. Known architectural trade-offs
+
+- `DownloadManager` is intentionally the single scheduler/orchestrator and is large; it is the only class that knows all layers. Pulling state transitions into a separate reducer would be possible, but the current locked-mutation helpers keep cross-layer races (pause/cancel vs. engine outcome) easy to audit in one file.
+- Progress state updates trigger `StateFlow` emissions every 500 ms per active item. JSON persistence is throttled (1.2 s) and notifications are throttled (0.9 s) to keep I/O off the hot path.
+- Warm pool entries are persisted for 24 h for display across launches, but only entries re-tested within the 20-minute cache window are considered warm candidates; all others are re-fetched from live feeds.
+- No proxy-lane-only / direct-only switch exists in v1.0. When fallback is off, only proxies that pass the gate join lane 1; raising the gate and disabling fallback is the way to minimize proxy use.

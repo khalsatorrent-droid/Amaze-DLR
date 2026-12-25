@@ -1,0 +1,129 @@
+package com.khalsatorrent.amazedlr.core
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class DownloadStatus {
+    PROBING,
+    SCANNING,
+    QUEUED,
+    DOWNLOADING,
+    PAUSED,
+    COMPLETED,
+    FAILED;
+
+    val isActive: Boolean
+        get() = this == PROBING || this == SCANNING || this == QUEUED || this == DOWNLOADING
+
+    val isFinished: Boolean
+        get() = this == COMPLETED || this == FAILED
+}
+
+@Serializable
+data class LaneInfo(
+    val index: Int,
+    val label: String,
+    val proxyUrl: String? = null,
+    val protocol: String = "direct",
+    val country: String? = null,
+    val anonymity: String? = null,
+    val speedMbps: Double = 0.0,
+    val isDirect: Boolean = true,
+    val isFallback: Boolean = false,
+    val bytesDownloaded: Long = 0,
+    val chunksCompleted: Int = 0,
+    val speedBps: Long = 0,
+    val alive: Boolean = true
+)
+
+@Serializable
+data class DownloadItem(
+    val id: String,
+    val url: String,
+    val resolvedUrl: String? = null,
+    val fileName: String = "Preparing…",
+    val mimeType: String = "application/octet-stream",
+    val totalBytes: Long = 0,
+    val downloadedBytes: Long = 0,
+    val status: DownloadStatus = DownloadStatus.PROBING,
+    val createdAt: Long = System.currentTimeMillis(),
+    val completedAt: Long? = null,
+    val error: String? = null,
+    val connections: Int = 8,
+    val chunkSize: Long = 0,
+    val totalChunks: Int = 0,
+    val completedChunks: List<Int> = emptyList(),
+    val lanes: List<LaneInfo> = emptyList(),
+    val supportsRanges: Boolean = true,
+    val multipart: Boolean = true,
+    val storageUri: String? = null,
+    val localPath: String? = null,
+    val speedBps: Long = 0,
+    val averageSpeedBps: Long = 0,
+    val minProxySpeedMbps: Double = 2.0,
+    val proxiesFound: Int = 0,
+    val directFallback: Boolean = true,
+    val statusMessage: String? = null,
+    val scanTested: Int = 0,
+    val scanTotal: Int = 0
+) {
+    val progressFraction: Float
+        get() = if (totalBytes > 0L) {
+            (downloadedBytes.toDouble() / totalBytes.toDouble()).coerceIn(0.0, 1.0).toFloat()
+        } else {
+            0f
+        }
+
+    val isIndeterminate: Boolean
+        get() = totalBytes <= 0L && status == DownloadStatus.DOWNLOADING
+
+    val activeLaneCount: Int
+        get() = lanes.count { it.alive && !it.isFallback || it.isFallback }
+}
+
+@Serializable
+data class ProxyCandidate(
+    val url: String,
+    val protocol: String,
+    val host: String,
+    val port: Int,
+    val country: String? = null,
+    val city: String? = null,
+    val anonymity: String = "unknown",
+    val https: Boolean = false,
+    val score: Int = 1,
+    val speedMbps: Double = 0.0,
+    val latencyMs: Long = 0,
+    val lastTestedAt: Long = 0
+) {
+    val displayHost: String
+        get() = "$host:$port"
+}
+
+@Serializable
+data class ProxyScanState(
+    val active: Boolean = false,
+    val phase: String = "Idle",
+    val tested: Int = 0,
+    val totalCandidates: Int = 0,
+    val found: List<ProxyCandidate> = emptyList(),
+    val target: Int = 0,
+    val elapsedMs: Long = 0,
+    val message: String? = null,
+    val source: String = "Proxifly",
+    val finishedAt: Long? = null
+) {
+    val bestSpeedMbps: Double
+        get() = found.maxOfOrNull { it.speedMbps } ?: 0.0
+}
+
+@Serializable
+data class AppSettings(
+    val connections: Int = 8,
+    val minProxySpeedMbps: Double = 2.0,
+    val scanLimit: Int = 600,
+    val directFallback: Boolean = true,
+    val wifiOnly: Boolean = false,
+    val themeMode: String = "dark",
+    val autoStartShared: Boolean = true
+)

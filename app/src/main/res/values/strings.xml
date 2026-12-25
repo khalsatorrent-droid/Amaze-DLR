@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Amaze DLR</string>
+    <string name="channel_downloads_name">Active downloads</string>
+    <string name="channel_downloads_description">Progress for downloads running in the background</string>
+    <string name="channel_completed_name">Completed downloads</string>
+    <string name="channel_completed_description">Alerts when a download finishes</string>
+    <string name="channel_errors_name">Download errors</string>
+    <string name="channel_errors_description">Alerts when a download fails</string>
+</resources>
