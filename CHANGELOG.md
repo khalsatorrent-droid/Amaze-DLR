@@ -4,6 +4,8 @@ Write what is new under "Unreleased". The Release workflow turns it into the not
 
 ## Unreleased
 
+## 1.2.0
+
 **Failed proxies are replaced while a download runs.**
 
 - When a proxy dies, stalls or becomes too slow, its lane gets a new one. The app keeps searching in the background and keeps spares ready. Before, a lane gave up its proxy after two tries and stayed direct for good.
