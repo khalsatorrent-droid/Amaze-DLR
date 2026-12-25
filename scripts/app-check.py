@@ -423,7 +423,6 @@ def lanes():
     tap("^Settings$")
     see("Use proxies")
     shot("settings-lanes")
-    tap("^Use proxies$")
     began = time.time()
     send(SITE + "/slow/big.bin")
     time.sleep(12)
@@ -440,8 +439,6 @@ def lanes():
         failures.append("the file over many lanes was not saved correctly")
     if Slow.most <= 9:
         failures.append("no extra lanes were opened")
-    tap("^Settings$")
-    tap("^Use proxies$")
 
 
 def scroll_to(what):
@@ -640,6 +637,13 @@ def update():
     shot("updated")
 
 
+def no_proxies():
+    """GitHub's machines are for testing this app, not for looking for proxies on the internet."""
+    tap("^Settings$")
+    tap("^Use proxies$")
+    tap("^Downloads$")
+
+
 def main():
     part = os.environ.get("PART", "1")
     server = http.server.ThreadingHTTPServer(("0.0.0.0", 8123), Site)
@@ -653,6 +657,7 @@ def main():
         # Only one thing, to look into it.
         if wait("^Later$", 30):
             tap("^Later$")
+        no_proxies()
         globals()[part]()
         crashed()
         print("\n".join(applog()[-60:]))
@@ -660,6 +665,7 @@ def main():
         sys.exit(1 if failures else 0)
     # Everything after this runs in the updated app.
     update()
+    no_proxies()
     shot("start")
 
     tap("^Browser$")

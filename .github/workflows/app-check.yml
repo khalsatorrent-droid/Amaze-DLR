@@ -2,13 +2,16 @@ name: App check
 
 # Installs the app on an emulator and uses it: opens pages in the browser, downloads a
 # file behind a login, switches tabs, and looks for crashes. Screenshots are in the log.
+#
+# An emulator is a lot of work for GitHub's free machines, so this runs only when someone
+# starts it: once before a release, not for every change.
 
 on:
-  pull_request:
   workflow_dispatch:
     inputs:
       only:
         description: Try only one part of the app, by the name of its function in scripts/app-check.py
+        required: false
 
 permissions:
   contents: read

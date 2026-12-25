@@ -4,9 +4,9 @@ name: Build
 # Release workflow publishes the signed one.
 
 on:
-  push:
-    branches: [main]
   pull_request:
+    paths-ignore: ["**.md", "docs/**", "scripts/app-check.py", ".github/workflows/app-check.yml"]
+  workflow_dispatch:
 
 permissions:
   contents: read
