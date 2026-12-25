@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit
 
 object NetworkClients {
     const val USER_AGENT =
-        "Mozilla/5.0 (Linux; Android 15; AmazeDLR/1.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        "Mozilla/5.0 (Linux; Android 15; AmazeDLR/1.0.1) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
     private val connectionPool = ConnectionPool(64, 60, TimeUnit.SECONDS)
     private val dispatcher = Dispatcher().apply {

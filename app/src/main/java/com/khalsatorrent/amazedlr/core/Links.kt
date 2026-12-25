@@ -6,5 +6,6 @@ package com.khalsatorrent.amazedlr.core
  */
 object Links {
     const val PROXIFLY_SOURCE = "https://github.com/proxifly/free-proxy-list"
+    const val IPLOCATE_SOURCE = "https://github.com/iplocate/free-proxy-list"
     const val PROJECT_REPO = "https://github.com/khalsatorrent-droid/Amaze-DLR"
 }

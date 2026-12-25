@@ -72,11 +72,11 @@ fun ProxiesScreen(
     val bestSpeed = scan.bestSpeedMbps
     val maxSpeed = max(found.maxOfOrNull { it.speedMbps } ?: 0.0, settings.minProxySpeedMbps * 1.25)
     val gate = settings.minProxySpeedMbps
-    val openSource: () -> Unit = {
+    val openUrl: (String) -> Unit = { url ->
         try {
-            uriHandler.openUri(Links.PROXIFLY_SOURCE)
+            uriHandler.openUri(url)
         } catch (_: Exception) {
-            // No browser available; the URL is also visible in Settings and README.
+            // No browser available; the URLs are also visible in Settings and README.
         }
     }
 
@@ -98,7 +98,7 @@ fun ProxiesScreen(
                     color = palette.textPrimary
                 )
                 Text(
-                    text = "Proxifly live feeds · speed-tested before every use",
+                    text = "Proxifly + IPLocate live feeds · speed-tested before every use",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.textSecondary,
                     maxLines = 1,
@@ -118,7 +118,6 @@ fun ProxiesScreen(
                     scan = scan,
                     gate = gate,
                     onScan = onScan,
-                    onOpenSource = openSource,
                     palette = palette
                 )
             }
@@ -174,8 +173,8 @@ fun ProxiesScreen(
                     Spacer(Modifier.height(14.dp))
                     InfoRow(
                         icon = Icons.Rounded.CloudQueue,
-                        title = "1 · Live Proxifly feeds",
-                        subtitle = "HTTP elite proxies are tried first for HTTPS targets, alongside SOCKS5 and SOCKS4. Every feed is reshuffled on each scan so you never hammer the same dead list.",
+                        title = "1 · Live Proxifly + IPLocate feeds",
+                        subtitle = "Proxifly contributes HTTP, SOCKS5 and SOCKS4 entries with anonymity ratings; IPLocate adds a larger HTTP, SOCKS5 and SOCKS4 pool refreshed every 30 minutes. Every feed is reshuffled on each scan, so you never hammer the same dead list.",
                         tint = palette.accentMint
                     )
                     Spacer(Modifier.height(13.dp))
@@ -200,12 +199,20 @@ fun ProxiesScreen(
                         tint = palette.accentAmber
                     )
                     Spacer(Modifier.height(14.dp))
-                    OutlinedActionButton(
-                        text = "Open Proxifly free-proxy-list on GitHub",
-                        onClick = openSource,
-                        icon = Icons.AutoMirrored.Rounded.OpenInNew,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedActionButton(
+                            text = "Proxifly list",
+                            onClick = { openUrl(Links.PROXIFLY_SOURCE) },
+                            icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedActionButton(
+                            text = "IPLocate list",
+                            onClick = { openUrl(Links.IPLOCATE_SOURCE) },
+                            icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
         }
@@ -217,7 +224,6 @@ private fun ScannerHeroCard(
     scan: ProxyScanState,
     gate: Double,
     onScan: () -> Unit,
-    onOpenSource: () -> Unit,
     palette: AmazePalette
 ) {
     val foundCount = scan.found.size
@@ -226,7 +232,7 @@ private fun ScannerHeroCard(
         scan.phase == "Warm pool" -> "Warm pool on standby"
         scan.phase == "Ready" -> "Fast proxies ready"
         scan.phase == "No fast proxies" -> "None passed the gate"
-        scan.phase == "Feed unavailable" -> "Proxifly unreachable"
+        scan.phase == "Feed unavailable" -> "Proxy feeds unreachable"
         scan.phase == "Scan failed" -> "Scan failed"
         scan.found.isNotEmpty() -> "Fast proxies ready"
         scan.finishedAt != null -> "Scan complete"
@@ -237,7 +243,7 @@ private fun ScannerHeroCard(
     } else if (foundCount > 0) {
         "$foundCount validated prox${if (foundCount == 1) "y" else "ies"} ready. Each one clears the ${Format.formatMbps(gate)} gate and is re-tested before a download uses it."
     } else {
-        "Pull free proxies from Proxifly and keep only the ones that sustain ${Format.formatMbps(gate)} against a real file with a 256 KiB Range request."
+        "Pull free proxies from Proxifly and IPLocate and keep only the ones that sustain ${Format.formatMbps(gate)} against a real file with a 256 KiB Range request."
     }
     val shape = RoundedCornerShape(28.dp)
 
@@ -256,7 +262,7 @@ private fun ScannerHeroCard(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = "PROXIFLY SCANNER",
+                    text = "PROXY SCANNER",
                     style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.25.sp),
                     color = if (scan.active) palette.accentAmber else palette.accentCyan
                 )
@@ -310,23 +316,14 @@ private fun ScannerHeroCard(
         }
 
         Spacer(Modifier.height(14.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            GradientButton(
-                text = if (scan.active) "Scanning…" else "Scan now",
-                onClick = onScan,
-                icon = Icons.Rounded.Refresh,
-                enabled = !scan.active,
-                height = 46.dp,
-                modifier = Modifier.weight(1f)
-            )
-            OutlinedActionButton(
-                text = "Proxifly source",
-                onClick = onOpenSource,
-                icon = Icons.AutoMirrored.Rounded.OpenInNew,
-                height = 46.dp,
-                modifier = Modifier.weight(1f)
-            )
-        }
+        GradientButton(
+            text = if (scan.active) "Scanning…" else "Scan now",
+            onClick = onScan,
+            icon = Icons.Rounded.Refresh,
+            enabled = !scan.active,
+            height = 46.dp,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
@@ -425,7 +422,7 @@ private fun EmptyProxyCard(
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = scan.message ?: "Free proxies churn constantly and most cannot hold ${Format.formatMbps(gate)}. Amaze DLR never lowers the bar — amber direct-fallback lanes keep downloads moving when Proxifly comes up short.",
+                text = scan.message ?: "Free proxies churn constantly and most cannot hold ${Format.formatMbps(gate)}. Amaze DLR never lowers the bar — amber direct-fallback lanes keep downloads moving when the free lists come up short.",
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.textSecondary,
                 textAlign = TextAlign.Center,
@@ -497,6 +494,7 @@ private fun ProxyCard(
                     text = buildString {
                         append(Format.countryLabel(proxy.country))
                         proxy.city?.takeIf { it.isNotBlank() }?.let { append(" · $it") }
+                        append(" · ${proxy.source}")
                         append(" · ${proxy.anonymity}")
                     },
                     style = MaterialTheme.typography.bodySmall,

@@ -287,9 +287,9 @@ fun NewDownloadSheet(
                 Spacer(Modifier.height(10.dp))
                 Text(
                     text = buildString {
-                        append("Lane 1 is always direct. Up to ${settings.connections - 1} more lanes pull through Proxifly proxies that pass the ${Format.formatMbps(settings.minProxySpeedMbps)} speed test on this exact URL.")
+                        append("Lane 1 is always direct. Up to ${settings.connections - 1} more lanes pull through free Proxifly and IPLocate proxies that pass the ${Format.formatMbps(settings.minProxySpeedMbps)} speed test on this exact URL.")
                         if (settings.directFallback) {
-                            append(" If Proxifly comes up short, unused lanes switch to clearly-labelled direct fallbacks so the download still completes.")
+                            append(" If the free lists come up short, unused lanes switch to clearly-labelled direct fallbacks so the download still completes.")
                         } else {
                             append(" With direct fallback off, only qualified proxies join lane 1.")
                         }

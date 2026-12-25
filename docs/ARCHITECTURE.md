@@ -6,8 +6,8 @@ This document describes how Amaze DLR keeps **network transport**, **download sc
 
 | Layer | Package | Owns | Must not contain |
 |---|---|---|---|
-| **Core** | `core/` | Serializable models (`DownloadItem`, `LaneInfo`, `ProxyCandidate`, `ProxyScanState`, `AppSettings`), formatting/chunk math (`Format`), shared links (`Links`), cancellation contract (`TransferGuard`) | Android networking, file I/O, Compose |
-| **Network** | `network/` | OkHttp clients (`NetworkClients`), connectivity (`NetworkMonitor`), metadata probe (`DirectProbe`), validated byte-range streams (`HttpRangeReader`, `RangeSession`), Proxifly feed parsing (`ProxyListClient`), proxy speed testing (`ProxyScanner`) | File writes, chunk queues, download state, Compose |
+| **Core** | `core/` | Serializable models (`DownloadItem`, `LaneInfo`, `ProxyCandidate`, `ProxyScanState`, `AppSettings`), formatting/chunk math (`Format`), the proxy speed-gate rule and settings migration (`ProxyGate`), shared links (`Links`), cancellation contract (`TransferGuard`) | Android networking, file I/O, Compose |
+| **Network** | `network/` | OkHttp clients (`NetworkClients`), connectivity (`NetworkMonitor`), metadata probe (`DirectProbe`), validated byte-range streams (`HttpRangeReader`, `RangeSession`), Proxifly + IPLocate feed parsing (`ProxyListClient`), proxy speed testing (`ProxyScanner`) | File writes, chunk queues, download state, Compose |
 | **Storage** | `storage/` | Final-file destination (`StorageManager`, `StorageHandle`), JSON record stores (`DownloadStore`, `SettingsStore`, `ProxyPoolStore`) | OkHttp, scheduling, Compose |
 | **Scheduling / domain** | `download/` | Queue and state ownership (`DownloadManager`), chunk scheduling (`DownloadEngine`), lane allocation (`LanePlanner`), pause/cancel handle (`DownloadControl`), foreground service (`DownloadService`), notifications (`DownloadNotifier`) | Raw OkHttp `Call`/`Request` construction, raw `FileChannel`/`File` persistence, Compose |
 | **Platform glue** | `platform/` | Android open/share intents for completed downloads (`DownloadIntents`) | Compose, network |
@@ -77,6 +77,10 @@ class StorageHandle internal constructor(...) : Closeable {
 
 `DownloadStore.load()` converts any record that was active at process death into `PAUSED`, recomputes completed bytes from chunk indices, and clears ephemeral speed fields.
 
+`SettingsStore.load()` migrates v1.0.0 settings through `ProxyGate.migrateLegacy`: schema 1 (or a missing `settings_schema`) with the legacy 2.0 Mbps default becomes the 1.0 Mbps default. `save()` writes `settings_schema = 2`, so a deliberate 2.0 Mbps choice made afterward persists. `ProxyGate.sanitize` snaps the gate to 0.5 Mbps steps and clamps it to the 0.5–10.0 Mbps range.
+
+`ProxyListClient` records each candidate's `source` label (`Proxifly` or `IPLocate`). The warm-pool JSON may contain entries saved before this field existed; `ignoreUnknownKeys` plus the default value decodes them as `Proxifly`.
+
 ## 3. Scheduling model
 
 ### 3.1 `DownloadManager`
@@ -104,7 +108,7 @@ PROBING ── DirectProbe (direct, 1-byte Range) ──► metadata, Range supp
    └── multipart capable
           │
           ▼
-       SCANNING ── ProxyScanner over Proxifly against resolved URL ──► qualified proxies
+       SCANNING ── ProxyScanner over Proxifly + IPLocate against resolved URL ──► qualified proxies
           │
           ▼
        LanePlanner.plan(connections, found, directFallback)
@@ -175,18 +179,22 @@ One shared base client owns the connection pool (64 idle, 60 s) and dispatcher (
 | `proxyTestClient` | 3 s / 5 s / 6 s | candidate | off |
 | `proxyDownloadClient` | 8 s / 20 s / none | candidate | off |
 
-### 4.2 Proxifly feeds (`ProxyListClient`)
+### 4.2 Free-proxy feeds (`ProxyListClient`)
 
-- Fetches `proxies/protocols/{http,socks5,socks4}/data.json` from `raw.githubusercontent.com/proxifly/free-proxy-list/main/...`, falling back to `cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/...`.
+- Fetches Proxifly and IPLocate in parallel, one task per protocol and source (six feeds):
+  - **Proxifly:** `proxies/protocols/{http,socks5,socks4}/data.json` from `raw.githubusercontent.com/proxifly/free-proxy-list/main/...`, falling back to `cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/...`. JSON entries carry protocol, host, port, anonymity, score and geolocation.
+  - **IPLocate:** `protocols/{http,socks5,socks4}.txt` from `raw.githubusercontent.com/iplocate/free-proxy-list/main/...`, falling back to `cdn.jsdelivr.net/gh/iplocate/free-proxy-list@main/...`. Plain-text `host:port` lines, refreshed upstream every 30 minutes; entries are labelled `IPLocate` with anonymity `anonymous` because the list provides no per-proxy rating. `protocols/https.txt` is skipped because OkHttp cannot tunnel through TLS-to-proxy endpoints.
+- A failed source/feed is ignored while another feed succeeds; if every feed fails, `fetchAll` throws so the scanner reports `Feed unavailable`.
 - Skips entries with protocols not supported by OkHttp, invalid host/port, or TLS proxy URLs (`https://`), because OkHttp has no HTTPS-proxy transport.
-- De-duplicates by `host:port`. Ordering is deterministic for a given seed:
+- De-duplicates by `host:port` (Proxifly entries are added first), preserving each candidate's `source` label. Ordering is deterministic for a given seed:
   - HTTPS target: SOCKS5 → HTTP elite → HTTP other → SOCKS4.
   - HTTP target: HTTP elite → HTTP other → SOCKS5 → SOCKS4.
 - Within each tier candidates are shuffled with `Random(seed)` to spread load across scans.
 
 ### 4.3 Proxy scanner (`ProxyScanner`)
 
-- Tests warm cached candidates first (fresh within 20 minutes, max 64), then fetches fresh feeds.
+- Tests warm cached candidates first (fresh within 20 minutes, max 64), then fetches fresh Proxifly and IPLocate feeds.
+- Clamps the requested `minSpeedMbps` through `ProxyGate.sanitize` (1.0 Mbps default, 0.5 Mbps floor, 10.0 Mbps ceiling, 0.5 Mbps steps) before testing or reporting.
 - Batches of 48 candidates run concurrently on `Dispatchers.IO`. Each candidate gets a `Range: bytes=0-(testBytes-1)` request through its proxy to the real target URL (`testBytes = 256 KiB`, or a smaller valid range for tiny files).
 - Qualification requires all of:
   1. HTTP `206`
@@ -232,7 +240,7 @@ Android 10+ : /storage/emulated/0/Download/AmazeDLR/<name>
 Android 8–9 : /storage/emulated/0/Android/data/com.khalsatorrent.amazedlr/files/Download/AmazeDLR/<name>
 App records : /data/data/com.khalsatorrent.amazedlr/files/downloads.json
 Warm pool   : /data/data/com.khalsatorrent.amazedlr/files/proxy_pool.json
-Settings    : SharedPreferences "amaze_settings" → key "settings_json"
+Settings    : SharedPreferences "amaze_settings" → keys "settings_json" + "settings_schema" (2)
 ```
 
 ## 6. Platform integration
@@ -249,7 +257,7 @@ Settings    : SharedPreferences "amaze_settings" → key "settings_json"
 - `MainActivity` collects `settings` for theme selection and applies the matching `AmazeDlrTheme` (dark / light / system). `AmazeApp` renders the aurora background, a custom three-tab bottom bar, snackbar host, and the modal new-download sheet.
 - `AmazeViewModel` is the only bridge between Compose and `DownloadManager`/`DownloadIntents`. It converts command results and open/share errors into a buffered `Channel<String>` consumed as snackbars.
 - Screens are stateless with respect to persistence: they receive immutable `DownloadItem`/`AppSettings`/`ProxyScanState` values and emit callbacks.
-- UI files import only `core` models/formatting/links, `ui` primitives and `ui`/`download` entry points through the ViewModel. They do not import `network`, `storage`, OkHttp, `DownloadEngine`, or `HttpRangeReader`. Shared outbound links live in `core/Links.kt` so the UI never needs a network class just to open the Proxifly or project page.
+- UI files import only `core` models/formatting/links, `ui` primitives and `ui`/`download` entry points through the ViewModel. They do not import `network`, `storage`, OkHttp, `DownloadEngine`, or `HttpRangeReader`. Shared outbound links live in `core/Links.kt` so the UI never needs a network class just to open the Proxifly, IPLocate or project page.
 
 ### Visual system
 
@@ -269,8 +277,9 @@ Custom Canvas/Compose graphics: `BrandMark` (layered rounded-square mark with th
 
 Unit tests avoid Android framework classes and cover pure logic:
 
-- `core/FormatTest` — URL extraction/validation, file-name sanitization, `Content-Disposition` and `Content-Range` parsing, MIME/extension mapping, human-readable formatting, adaptive chunk math/coverage, file-kind classification, host parsing.
-- `network/ProxySelectionTest` — candidate de-duplication and tier ordering for HTTPS/HTTP targets, deterministic seed-based shuffling, subnet-diverse selection (first pass + fallback pass), empty/zero edge cases.
+- `core/FormatTest` — URL extraction/validation, file-name sanitization, `Content-Disposition` and `Content-Range` parsing, MIME/extension mapping, human-readable formatting (including 500 Kbps / 1.0 Mbps gate labels), adaptive chunk math/coverage, file-kind classification, host parsing.
+- `core/ProxyGateTest` — 1.0 Mbps default and 0.5 Mbps opt-in floor, slider step coverage, half-step snapping and clamping, NaN/infinite guards, legacy 2.0 Mbps → 1.0 Mbps settings migration and schema-2 preservation of explicit choices.
+- `network/ProxySelectionTest` — IPLocate plain-text parsing and junk rejection, source merge/dedupe, candidate tier ordering for HTTPS/HTTP targets, deterministic seed-based shuffling, subnet-diverse selection (first pass + fallback pass), empty/zero edge cases.
 - `download/LanePlannerTest` — lane 0 direct invariant, fastest-proxy ordering, labelled direct fallback fill, proxies-only mode, 8–16 clamping, resume candidate reconstruction (IPv4/IPv6/malformed), proxy-map filtering.
 
 Instrumented tests are not included; engine behavior is verified by compilation plus unit coverage of the pure planning pieces, and the debug APK is built in CI-less local verification.
@@ -280,4 +289,4 @@ Instrumented tests are not included; engine behavior is verified by compilation 
 - `DownloadManager` is intentionally the single scheduler/orchestrator and is large; it is the only class that knows all layers. Pulling state transitions into a separate reducer would be possible, but the current locked-mutation helpers keep cross-layer races (pause/cancel vs. engine outcome) easy to audit in one file.
 - Progress state updates trigger `StateFlow` emissions every 500 ms per active item. JSON persistence is throttled (1.2 s) and notifications are throttled (0.9 s) to keep I/O off the hot path.
 - Warm pool entries are persisted for 24 h for display across launches, but only entries re-tested within the 20-minute cache window are considered warm candidates; all others are re-fetched from live feeds.
-- No proxy-lane-only / direct-only switch exists in v1.0. When fallback is off, only proxies that pass the gate join lane 1; raising the gate and disabling fallback is the way to minimize proxy use.
+- No proxy-lane-only / direct-only switch exists in v1.0.x. When fallback is off, only proxies that pass the gate join lane 1; raising the gate and disabling fallback is the way to minimize proxy use.

@@ -86,6 +86,8 @@ class FormatTest {
         assertEquals("1.0 MB/s", Format.formatSpeed(1_048_576))
         assertEquals("2.0 Mbps", Format.formatMbps(2.0))
         assertEquals("8.0 Mbps", Format.formatMbps(8.0))
+        assertEquals("500 Kbps", Format.formatMbps(0.5))
+        assertEquals("1.0 Mbps", Format.formatMbps(1.0))
         assertEquals("45s", Format.formatEta(45))
         assertEquals("2m 05s", Format.formatEta(125))
         assertEquals("1h 01m", Format.formatEta(3661))

@@ -60,7 +60,7 @@ data class DownloadItem(
     val localPath: String? = null,
     val speedBps: Long = 0,
     val averageSpeedBps: Long = 0,
-    val minProxySpeedMbps: Double = 2.0,
+    val minProxySpeedMbps: Double = ProxyGate.DEFAULT_MBPS,
     val proxiesFound: Int = 0,
     val directFallback: Boolean = true,
     val statusMessage: String? = null,
@@ -90,6 +90,7 @@ data class ProxyCandidate(
     val country: String? = null,
     val city: String? = null,
     val anonymity: String = "unknown",
+    val source: String = "Proxifly",
     val https: Boolean = false,
     val score: Int = 1,
     val speedMbps: Double = 0.0,
@@ -110,7 +111,7 @@ data class ProxyScanState(
     val target: Int = 0,
     val elapsedMs: Long = 0,
     val message: String? = null,
-    val source: String = "Proxifly",
+    val source: String = "Proxifly + IPLocate",
     val finishedAt: Long? = null
 ) {
     val bestSpeedMbps: Double
@@ -120,7 +121,7 @@ data class ProxyScanState(
 @Serializable
 data class AppSettings(
     val connections: Int = 8,
-    val minProxySpeedMbps: Double = 2.0,
+    val minProxySpeedMbps: Double = ProxyGate.DEFAULT_MBPS,
     val scanLimit: Int = 600,
     val directFallback: Boolean = true,
     val wifiOnly: Boolean = false,

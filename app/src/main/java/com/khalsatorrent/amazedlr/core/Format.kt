@@ -41,6 +41,7 @@ object Format {
 
     fun formatMbps(mbps: Double): String {
         if (mbps <= 0.0) return "0.0 Mbps"
+        if (mbps < 1.0) return String.format(Locale.US, "%.0f Kbps", mbps * 1000.0)
         return String.format(Locale.US, "%.1f Mbps", mbps)
     }
 
