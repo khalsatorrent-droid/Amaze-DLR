@@ -300,7 +300,7 @@ def words():
 def other_sites():
     """Tells how real links work. They belong to others and may be gone, so nothing here fails the check."""
     for name, link in (
-        ("MEGA", "https://mega.nz/#!OFFRlbgR!k5rWmLp3mxB0gsq07Ii67PLd9L0wq4KondFLDlfH3Uw"),
+        ("MEGA", "https://mega.co.nz/#!utYjgSTQ!OM4U3V5v_W4N5edSo0wolg1D5H0fwSrLD3oLnLuS9pc"),
         ("Drive file", "https://drive.google.com/uc?id=1l_5RK28JRL19wpT22B-DY9We3TVXnnQQ"),
         ("Drive folder", "https://drive.google.com/drive/folders/15uNXeRBIhVvZJIhL4yTw4IsStMhUaaxl"),
         ("TeraBox", "https://www.terabox.com/s/1AbCdEfGhIjKlMnOpQrStUv"),
@@ -309,9 +309,12 @@ def other_sites():
         found = wait("One file|\\d+ files|did not work|needs your login", 60)
         shot("site-" + name.replace(" ", "-"))
         print(f"   {name}: {words()}")
-        if found and name == "MEGA" and find("One file"):
-            tap("^Download ")
-            time.sleep(10)
+        if name == "Drive folder" and find("Choose none"):
+            tap("Choose none")
+            tap("^file.txt$")
+        if found and name in ("MEGA", "Drive folder") and find("One file|Download 1 file"):
+            tap("Download 1 file" if name == "Drive folder" else "^Download ")
+            time.sleep(15)
             print(f"   {name}: {words()}")
             print(adb("shell", "ls", "-l", "/sdcard/Download/AmazeDLR/"))
         else:

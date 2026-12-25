@@ -587,7 +587,7 @@ class DownloadManager private constructor(context: Context) {
                 return
             }
             when (found) {
-                is SiteSource.Video -> return runStream(item, control, found.quality)
+                is SiteSource.Video -> return runStream(item.copy(headers = site.headers), control, found.quality)
                 is SiteSource.File -> source = found
                 is SiteSource.Torrent -> return runTorrent(item, control, found)
             }

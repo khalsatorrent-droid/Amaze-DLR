@@ -2,6 +2,7 @@ package com.khalsatorrent.amazedlr.ui.browser
 
 import android.app.Activity
 import android.net.Uri
+import android.os.SystemClock
 import android.view.ViewGroup
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -52,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -207,6 +209,7 @@ private fun AddressBar(tab: BrowserTab, tabCount: Int, onOpen: (String) -> Unit,
     val keyboard = LocalSoftwareKeyboardController.current
     var editing by remember(tab.id) { mutableStateOf(false) }
     var text by remember(tab.id) { mutableStateOf(TextFieldValue("")) }
+    var focusedAt by remember { mutableLongStateOf(0L) }
     val shown = if (editing) text else TextFieldValue(if (tab.isStart) "" else WebAddress.pretty(tab.url))
 
     Row(
@@ -247,7 +250,12 @@ private fun AddressBar(tab: BrowserTab, tabCount: Int, onOpen: (String) -> Unit,
                 }
                 BasicTextField(
                     value = shown,
-                    onValueChange = { text = it },
+                    onValueChange = { value ->
+                        // The tap that opens the field also places the cursor. The address stays selected
+                        // instead, so that typing replaces it.
+                        val onlyCursor = value.text == text.text || value.text == WebAddress.pretty(tab.url)
+                        if (!(onlyCursor && SystemClock.uptimeMillis() - focusedAt < 400)) text = value
+                    },
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.textPrimary),
                     cursorBrush = SolidColor(palette.accentMint),
@@ -260,7 +268,10 @@ private fun AddressBar(tab: BrowserTab, tabCount: Int, onOpen: (String) -> Unit,
                         onOpen(typed)
                     }),
                     modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Web address" }.onFocusChanged { state ->
-                        if (state.isFocused && !editing) text = TextFieldValue(tab.url, TextRange(0, tab.url.length))
+                        if (state.isFocused && !editing) {
+                            text = TextFieldValue(tab.url, TextRange(0, tab.url.length))
+                            focusedAt = SystemClock.uptimeMillis()
+                        }
                         editing = state.isFocused
                     }
                 )

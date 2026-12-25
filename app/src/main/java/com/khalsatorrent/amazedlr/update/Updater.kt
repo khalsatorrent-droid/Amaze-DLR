@@ -44,18 +44,18 @@ class Updater(context: Context) {
     private val _state = MutableStateFlow(UpdateState(checkedAt = prefs.getLong(KEY_CHECKED, 0L)))
     val state: StateFlow<UpdateState> = _state.asStateFlow()
 
-    /** Asks at most twice a day unless [now] is set. */
-    suspend fun check(now: Boolean) {
+    /** Asks at most twice a day unless [now] is set. Returns false when GitHub could not be reached. */
+    suspend fun check(now: Boolean): Boolean {
         val state = _state.value
-        if (state.checking || state.progress != null) return
-        if (!now && System.currentTimeMillis() - state.checkedAt < CHECK_INTERVAL_MS) return
+        if (state.checking || state.progress != null) return true
+        if (!now && System.currentTimeMillis() - state.checkedAt < CHECK_INTERVAL_MS) return true
         _state.update { it.copy(checking = true, error = null) }
         val result = fromApi().recoverCatching { fromWebsite().getOrThrow() }
         val found = result.getOrNull()
         AppLog.log { "update check: ${if (result.isFailure) result.exceptionOrNull()?.let(Failures::describe) else found?.version ?: "none"}" }
         if (result.isFailure) {
-            _state.update { it.copy(checking = false, error = "Could not reach GitHub to look for updates") }
-            return
+            _state.update { it.copy(checking = false, error = if (now) "Could not reach GitHub to look for updates" else null) }
+            return false
         }
         val at = System.currentTimeMillis()
         // An update that is still waiting is asked about again at the next start.
@@ -64,6 +64,7 @@ class Updater(context: Context) {
         _state.update {
             it.copy(checking = false, checkedAt = at, available = found, postponed = !now && found != null && prefs.getString(KEY_LATER, null) == found.version)
         }
+        return true
     }
 
     private suspend fun fromApi(): Result<AppUpdate?> =

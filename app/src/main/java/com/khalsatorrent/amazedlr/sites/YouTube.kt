@@ -42,6 +42,7 @@ import java.net.URI
 object YouTube : Site {
     override val id = "youtube"
     override val label = "YouTube"
+    override val headers = mapOf("User-Agent" to AGENT)
 
     override fun handles(url: String): Boolean {
         val address = runCatching { URI(url) }.getOrNull() ?: return false
@@ -227,7 +228,7 @@ object YouTube : Site {
             val data = request.dataToSend()
             val builder = okhttp3.Request.Builder().url(request.url())
                 .method(request.httpMethod(), data?.toRequestBody(null))
-                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0")
+                .header("User-Agent", AGENT)
             request.headers().forEach { (name, values) ->
                 builder.removeHeader(name)
                 values.forEach { builder.addHeader(name, it) }
@@ -239,6 +240,7 @@ object YouTube : Site {
         }
     }
 
+    private const val AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
     private const val SOUND = "sound"
     private const val TEXT = "text:"
     private const val MAX_VIDEOS = 500
