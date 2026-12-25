@@ -440,7 +440,12 @@ class Browser(
 
     private fun onReport(tab: BrowserTab, report: PageWatcher.Report, origin: Uri, isMainFrame: Boolean) {
         val player = if (isMainFrame) null else tab.referers[report.url] ?: origin.takeIf { it.scheme == "https" || it.scheme == "http" }?.let { "$it/" }
-        MediaFinder.find(report.url, tab.title, report.mime, player, report.seconds, report.height)?.let { addMedia(tab, it) }
+        val link = if (report.mime == "x-file") {
+            MediaLink(report.url, MediaKind.FILE, Format.sanitizeFileName(report.name ?: tab.title.ifBlank { "file" }), player)
+        } else {
+            MediaFinder.find(report.url, tab.title, report.mime, player, report.seconds, report.height)
+        }
+        link?.let { addMedia(tab, it) }
     }
 
     private fun onLongPress(page: WebView): Boolean {

@@ -148,26 +148,25 @@ fun BrowserScreen(
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (tab.isStart) StartPage(browser, onOpen = browser::open) else PageView(browser, tab)
             val found = tab.offers.size
-            val site = Sites.of(tab.url)
-            if (site != null) {
-                GradientButton(
-                    text = "Download from ${site.label}",
-                    icon = Icons.Rounded.Download,
-                    onClick = { onSite(tab.url) },
-                    height = 46.dp,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(14.dp)
-                )
-            } else if (found > 0) {
-                GradientButton(
-                    text = if (found == 1) "1 file found" else "$found files found",
-                    icon = Icons.Rounded.Download,
-                    onClick = {
-                        browser.scanForMedia()
-                        panel = BrowserPanel.MEDIA
-                    },
-                    height = 46.dp,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(14.dp)
-                )
+            Column(
+                modifier = Modifier.align(Alignment.BottomEnd).padding(14.dp),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Sites.of(tab.url)?.let { site ->
+                    GradientButton("Download from ${site.label}", { onSite(tab.url) }, icon = Icons.Rounded.Download, height = 46.dp)
+                }
+                if (found > 0) {
+                    GradientButton(
+                        text = if (found == 1) "1 file found" else "$found files found",
+                        icon = Icons.Rounded.Download,
+                        onClick = {
+                            browser.scanForMedia()
+                            panel = BrowserPanel.MEDIA
+                        },
+                        height = 46.dp
+                    )
+                }
             }
         }
     }

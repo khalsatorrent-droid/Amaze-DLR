@@ -2,7 +2,7 @@ package com.khalsatorrent.amazedlr.browser
 
 import com.khalsatorrent.amazedlr.core.Format
 
-enum class MediaKind(val label: String) { VIDEO("Video"), AUDIO("Audio"), STREAM("Video stream") }
+enum class MediaKind(val label: String) { VIDEO("Video"), AUDIO("Audio"), STREAM("Video stream"), FILE("File") }
 
 /** Something on a page that can be saved. */
 data class MediaLink(

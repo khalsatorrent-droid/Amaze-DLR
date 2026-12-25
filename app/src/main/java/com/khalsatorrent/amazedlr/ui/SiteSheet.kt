@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.khalsatorrent.amazedlr.core.DownloadRequest
 import com.khalsatorrent.amazedlr.core.Format
+import com.khalsatorrent.amazedlr.sites.SiteLoginNeeded
 import com.khalsatorrent.amazedlr.sites.SiteOffer
 import com.khalsatorrent.amazedlr.ui.components.GradientButton
 import com.khalsatorrent.amazedlr.ui.components.OutlinedActionButton
@@ -49,6 +50,7 @@ internal fun SiteSheet(
     label: String,
     load: suspend () -> Result<SiteOffer>,
     onDownload: (List<DownloadRequest>) -> Unit,
+    onBrowse: (String) -> Unit,
     onClose: () -> Unit
 ) {
     val palette = LocalAmazePalette.current
@@ -75,11 +77,18 @@ internal fun SiteSheet(
                     Text("Asking $label…", color = palette.textSecondary)
                 }
                 result.isFailure -> {
-                    Text("$label did not work", style = MaterialTheme.typography.titleLarge)
+                    val problem = result.exceptionOrNull()
+                    Text(if (problem is SiteLoginNeeded) "$label needs your login" else "$label did not work", style = MaterialTheme.typography.titleLarge)
                     Spacer(Modifier.height(8.dp))
-                    Text(result.exceptionOrNull()?.message ?: "Something went wrong", style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
+                    Text(problem?.message ?: "Something went wrong", style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
                     Spacer(Modifier.height(14.dp))
-                    OutlinedActionButton("Try again", { attempt++ })
+                    Row {
+                        if (problem is SiteLoginNeeded) {
+                            GradientButton("Open in browser", { onBrowse(problem.page) }, height = 46.dp)
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        OutlinedActionButton("Try again", { attempt++ })
+                    }
                 }
                 else -> Choices(result.getOrThrow(), onDownload)
             }

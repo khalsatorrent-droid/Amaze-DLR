@@ -65,6 +65,8 @@ class DownloadEngine(
     private val finderFor: ((ProxyProber) -> ProxyFinder)?,
     private val onProgress: (ProgressSnapshot) -> Unit,
     private val onChunkCompleted: (chunkIndex: Int) -> Unit,
+    /** For files that arrive encrypted. */
+    private val transform: ((ByteBuffer, Long) -> ByteBuffer)? = null,
     private val onStorageReady: (storageUri: String?, localPath: String?) -> Unit
 ) {
     private val sourceUrl: String = item.resolvedUrl ?: item.url
@@ -147,7 +149,7 @@ class DownloadEngine(
     private suspend fun runMultipart(finderFor: (ProxyProber) -> ProxyFinder): EngineOutcome {
         val totalBytes = item.totalBytes
         val handle = try {
-            storageManager.open(item, totalBytes)
+            storageManager.open(item, totalBytes).also { it.transform = transform }
         } catch (e: Exception) {
             return EngineOutcome.Failed(e.message ?: "Could not open the destination file")
         }
@@ -254,7 +256,7 @@ class DownloadEngine(
 
     private suspend fun runSingle(): EngineOutcome {
         val handle = try {
-            storageManager.open(item, item.totalBytes)
+            storageManager.open(item, item.totalBytes).also { it.transform = transform }
         } catch (e: Exception) {
             return EngineOutcome.Failed(e.message ?: "Could not open the destination file")
         }

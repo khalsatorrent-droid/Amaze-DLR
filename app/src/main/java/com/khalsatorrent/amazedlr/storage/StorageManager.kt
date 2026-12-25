@@ -37,8 +37,17 @@ class StorageHandle internal constructor(
     private val finalized = AtomicBoolean(false)
     private val deleted = AtomicBoolean(false)
 
+    /** Changes the received bytes at a position of the file before they are stored, for encrypted files. */
+    @Volatile
+    var transform: ((ByteBuffer, Long) -> ByteBuffer)? = null
+
     /** Positional write. Returns the number of bytes written, or -1 if closed. */
-    fun writeAt(buffer: ByteBuffer, position: Long): Int = channel.write(buffer, position)
+    fun writeAt(buffer: ByteBuffer, position: Long): Int {
+        val change = transform ?: return channel.write(buffer, position)
+        val written = channel.write(change(buffer, position), position)
+        if (written > 0) buffer.position(buffer.position() + written)
+        return written
+    }
 
     fun truncate(size: Long) {
         channel.truncate(size)
