@@ -11,6 +11,7 @@ PACKAGE = "com.khalsatorrent.amazedlr"
 SITE = "http://10.0.2.2:8123"
 FILE = bytes(range(256)) * 4 * 1024 * 3  # 3 MB
 NEWER = "newer.apk"
+MEDIA = "test-media"
 failures = []
 
 
@@ -44,6 +45,18 @@ class Site(http.server.BaseHTTPRequestHandler):
             start, end = int(wanted[1]), int(wanted[2] or len(FILE) - 1)
             head["Content-Range"] = f"bytes {start}-{end}/{len(FILE)}"
             return self.reply(206, FILE[start:end + 1], head)
+        if path == "/player":
+            return self.reply(200, b"<html><head><title>Two films</title></head><body><h1>Film page</h1><iframe src='/embed' width=300 height=200></iframe></body></html>", {"Content-Type": "text/html"})
+        if path == "/embed":
+            # As many players do: the address says nothing, and only this page may load the stream.
+            return self.reply(200, b"<html><body>player<script>fetch('/media/hls/list').then(r=>r.text());"
+                              b"var x=new XMLHttpRequest();x.open('GET','/media/dash/manifest.mpd');x.send()</script></body></html>", {"Content-Type": "text/html"})
+        if path.startswith("/media/") and ".." not in path:
+            if not self.headers.get("Referer", "").startswith(SITE + "/"):
+                return self.reply(403, b"not from here", {"Content-Type": "text/plain"})
+            file = os.path.join(MEDIA, path[len("/media/"):])
+            if os.path.isfile(file):
+                return self.reply(200, open(file, "rb").read(), {"Content-Type": "text/plain"})
         if path == "/latest.json":
             size, digest = os.path.getsize(NEWER), hashlib.sha256(open(NEWER, "rb").read()).hexdigest()
             answer = {"tag_name": "v99.0.0", "body": "**Better.** Now with:\r\n\r\n- A newer version\r\n\r\n---\r\nfooter",
@@ -112,8 +125,11 @@ def see(what, seconds=20):
 
 def tap(what, seconds=20, long=False):
     node = see(what, seconds)
-    if not node:
-        return
+    if node:
+        press(node, long)
+
+
+def press(node, long=False):
     x1, y1, x2, y2 = map(int, re.findall(r"\d+", node["bounds"]))
     x, y = str((x1 + x2) // 2), str((y1 + y2) // 2)
     adb("shell", "input", "swipe", x, y, x, y, "900") if long else adb("shell", "input", "tap", x, y)
@@ -145,6 +161,75 @@ def crashed():
     if PACKAGE in log:
         failures.append("the app crashed")
         print("CRASH\n" + log[:6000])
+
+
+def streams():
+    """Saves an HLS and a DASH stream that an embedded player loads."""
+    tap("^Browser$")
+    go(SITE + "/player")
+    see("Film page", 30)
+    see("2 files found", 30)
+    for label, size in (("180p", "HLS"), ("Video stream", "DASH")):
+        tap("2 files found")
+        time.sleep(3)
+        shot("streams-" + size)
+        rows = [n for n in nodes() if re.search("Video stream · ", n.get("text", ""))]
+        print("   " + " | ".join(n["text"] for n in rows))
+        wanted = [n for n in rows if ("180p to 360p" in n["text"]) == (size == "HLS")]
+        if not wanted:
+            failures.append(size + " stream was not described")
+            adb("shell", "input", "keyevent", "BACK")
+            continue
+        press(wanted[0])
+        see("Download this file\\?")
+        if size == "HLS":
+            tap("^180p$")
+        shot("quality-" + size)
+        tap("^Download$")
+        time.sleep(2)
+    tap("^Downloads$")
+    time.sleep(12)
+    shot("streams-done")
+    adb("shell", "rm", "-rf", "/data/local/tmp/check")
+    names = [n for n in adb("shell", "ls", "/sdcard/Download/AmazeDLR/").splitlines() if n.startswith("Two films")]
+    print("   saved: " + ", ".join(names))
+    heights = []
+    for name in names:
+        adb("pull", f"/sdcard/Download/AmazeDLR/{name}", "check.mp4")
+        info = json.loads(subprocess.run(["ffprobe", "-v", "error", "-of", "json", "-show_entries", "stream=codec_type,codec_name,height,duration", "check.mp4"],
+                                         capture_output=True, text=True).stdout or "{}").get("streams", [])
+        print(f"   {name}: " + ", ".join(f"{s.get('codec_name')} {s.get('height', '')} {s.get('duration')}s" for s in info))
+        broken = subprocess.run(["ffmpeg", "-v", "error", "-i", "check.mp4", "-f", "null", "-"], capture_output=True, text=True).stderr
+        if broken:
+            print("   " + broken[:500])
+        kinds = {s["codec_type"] for s in info}
+        if kinds != {"video", "audio"} or any(abs(float(s["duration"]) - 9) > 0.5 for s in info):
+            failures.append(f"{name} is not complete")
+        heights += [s["height"] for s in info if "height" in s]
+    if sorted(heights) != [180, 270]:
+        failures.append(f"expected pictures 180 and 270 lines high, got {heights}")
+
+
+def youtube():
+    """Only tells how it went: YouTube often refuses the addresses of data centers."""
+    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity", "-a", "android.intent.action.SEND", "-t", "text/plain",
+        "--es", "android.intent.extra.TEXT", "https://www.youtube.com/watch?v=jNQXAC9IVRw")
+    if wait("Sound only|YouTube did not work", 60):
+        shot("youtube")
+        print("   YouTube: " + " | ".join(filter(None, (n.get("text") for n in nodes())))[:700])
+    else:
+        failures.append("no answer about YouTube")
+        shot("youtube")
+    if find("Sound only"):
+        tap("^\\d+p")
+        time.sleep(25)
+        shot("youtube-download")
+        print("   YouTube: " + " | ".join(filter(None, (n.get("text") for n in nodes())))[:700])
+        print(adb("shell", "ls", "-l", "/sdcard/Download/AmazeDLR/"))
+    else:
+        adb("shell", "input", "keyevent", "BACK")
+    log = adb("shell", "run-as", PACKAGE, "sh", "-c", "'cat files/log/*'")
+    print("\n".join("   " + line for line in log.splitlines() if "youtube" in line.lower() or "failed" in line)[-2000:])
 
 
 def update():
@@ -252,7 +337,7 @@ def main():
     sys.exit(1 if failures else 0)
 
 
-EXTRA = []
+EXTRA = [streams, youtube]
 
 if __name__ == "__main__":
     main()

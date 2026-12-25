@@ -26,3 +26,6 @@ Thumbs.db
 *.keystore
 keystore.properties
 .env
+newer.apk
+test-media/
+check.mp4
