@@ -1,0 +1,56 @@
+package com.khalsatorrent.amazedlr.platform
+
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import com.khalsatorrent.amazedlr.core.DownloadItem
+import com.khalsatorrent.amazedlr.storage.StorageManager
+
+object DownloadIntents {
+    fun open(context: Context, item: DownloadItem): String? {
+        val uri = StorageManager(context).contentUri(item) ?: return "The downloaded file is no longer available"
+        return try {
+            val view = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, item.mimeType)
+                clipData = ClipData.newUri(context.contentResolver, item.fileName, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val chooser = Intent.createChooser(view, "Open with").apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+            null
+        } catch (_: ActivityNotFoundException) {
+            "No app on this device can open this file"
+        } catch (_: SecurityException) {
+            "Could not get permission to open this file"
+        } catch (e: Exception) {
+            e.message ?: "Could not open the file"
+        }
+    }
+
+    fun share(context: Context, item: DownloadItem): String? {
+        val uri = StorageManager(context).contentUri(item) ?: return "The downloaded file is no longer available"
+        return try {
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = item.mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, item.fileName)
+                clipData = ClipData.newUri(context.contentResolver, item.fileName, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val chooser = Intent.createChooser(send, "Share ${item.fileName}").apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+            null
+        } catch (_: ActivityNotFoundException) {
+            "No app on this device can share this file"
+        } catch (_: SecurityException) {
+            "Could not get permission to share this file"
+        } catch (e: Exception) {
+            e.message ?: "Could not share the file"
+        }
+    }
+}

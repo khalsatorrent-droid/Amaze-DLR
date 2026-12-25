@@ -1,0 +1,262 @@
+package com.khalsatorrent.amazedlr.core
+
+import java.net.URI
+import java.net.URLDecoder
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.max
+import kotlin.math.min
+
+object Format {
+    const val MIN_MULTIPART_BYTES = 1_048_576L
+    const val MIN_CHUNK_SIZE = 65_536L
+    const val MAX_CHUNK_SIZE = 8_388_608L
+    const val CHUNK_ALIGNMENT = 65_536L
+    const val MAX_CHUNK_ATTEMPTS = 6
+
+    private val UNITS = arrayOf("B", "KB", "MB", "GB", "TB")
+
+    fun formatBytes(bytes: Long): String {
+        if (bytes <= 0L) return "0 B"
+        var value = bytes.toDouble()
+        var unit = 0
+        while (value >= 1024.0 && unit < UNITS.lastIndex) {
+            value /= 1024.0
+            unit++
+        }
+        return if (unit == 0) {
+            "${bytes} B"
+        } else {
+            String.format(Locale.US, "%.1f %s", value, UNITS[unit])
+        }
+    }
+
+    fun formatSpeed(bytesPerSecond: Long): String {
+        if (bytesPerSecond <= 0L) return "0 B/s"
+        return "${formatBytes(bytesPerSecond)}/s"
+    }
+
+    fun formatMbps(mbps: Double): String {
+        if (mbps <= 0.0) return "0.0 Mbps"
+        return String.format(Locale.US, "%.1f Mbps", mbps)
+    }
+
+    fun formatEta(seconds: Long): String {
+        if (seconds <= 0L) return "—"
+        if (seconds > 7L * 24L * 3600L) return "> 7d"
+        val days = seconds / 86_400L
+        val hours = (seconds % 86_400L) / 3_600L
+        val minutes = (seconds % 3_600L) / 60L
+        val secs = seconds % 60L
+        return when {
+            days > 0 -> "${days}d ${hours}h"
+            hours > 0 -> "${hours}h ${minutes.toString().padStart(2, '0')}m"
+            minutes > 0 -> "${minutes}m ${secs.toString().padStart(2, '0')}s"
+            else -> "${secs}s"
+        }
+    }
+
+    fun formatDuration(ms: Long): String {
+        if (ms <= 0L) return "0s"
+        val totalSeconds = ms / 1000L
+        return formatEta(totalSeconds)
+    }
+
+    fun formatDate(epochMs: Long): String {
+        val zone = ZoneId.systemDefault()
+        val dateTime = Instant.ofEpochMilli(epochMs).atZone(zone)
+        val today = LocalDate.now(zone)
+        return if (dateTime.toLocalDate() == today) {
+            "Today, " + dateTime.format(DateTimeFormatter.ofPattern("HH:mm", Locale.US))
+        } else {
+            dateTime.format(DateTimeFormatter.ofPattern("MMM d, HH:mm", Locale.US))
+        }
+    }
+
+    fun hostOf(url: String): String {
+        return try {
+            val host = URI(url).host ?: url.substringAfter("://").substringBefore("/").substringBefore(":")
+            host.removePrefix("www.")
+        } catch (_: Exception) {
+            url.substringAfter("://").substringBefore("/").substringBefore(":")
+        }
+    }
+
+    fun normalizeUrl(input: String): String? {
+        val trimmed = input.trim()
+        if (trimmed.isEmpty()) return null
+        val match = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE).find(trimmed) ?: return null
+        var candidate = match.value.trimEnd('.', ',', ';', '!', '?', ')', ']', '}')
+        while (candidate.endsWith(")") && candidate.count { it == '(' } < candidate.count { it == ')' }) {
+            candidate = candidate.dropLast(1)
+        }
+        return try {
+            val uri = URI(candidate)
+            val scheme = uri.scheme?.lowercase(Locale.US)
+            if ((scheme == "http" || scheme == "https") && !uri.host.isNullOrBlank()) candidate else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun sanitizeFileName(raw: String?): String {
+        if (raw.isNullOrBlank()) return "download.bin"
+        var name = raw.trim().trim('"', '\'')
+        name = name.substringAfterLast('/').substringAfterLast('\\')
+        name = runCatching { URLDecoder.decode(name, "UTF-8") }.getOrDefault(name)
+        name = name.replace(Regex("""[\\/:*?"<>|\u0000-\u001F\u007F]"""), "_")
+        name = name.replace(Regex("""\s+"""), " ").trim().trimEnd('.', ' ')
+        if (name.isEmpty() || name == "." || name == "..") return "download.bin"
+        if (name.length > 120) {
+            val dot = name.lastIndexOf('.')
+            name = if (dot in 1..20) {
+                val ext = name.substring(dot).take(16)
+                name.substring(0, 120 - ext.length) + ext
+            } else {
+                name.take(120)
+            }
+        }
+        return name
+    }
+
+    fun parseContentDisposition(header: String?): String? {
+        if (header.isNullOrBlank()) return null
+        val star = Regex("""filename\*\s*=\s*(?:UTF-8|utf-8)?''([^;]+)""").find(header)?.groupValues?.getOrNull(1)
+        if (!star.isNullOrBlank()) {
+            return runCatching { URLDecoder.decode(star.trim().trim('"'), "UTF-8") }.getOrDefault(star.trim().trim('"'))
+        }
+        val quoted = Regex("""filename\s*=\s*"((?:[^"\\]|\\.)*)"""").find(header)?.groupValues?.getOrNull(1)
+        if (!quoted.isNullOrBlank()) return quoted.replace("\\\"", "\"")
+        val bare = Regex("""filename\s*=\s*([^;]+)""").find(header)?.groupValues?.getOrNull(1)
+        return bare?.trim()?.trim('"')
+    }
+
+    fun parseContentRangeTotal(header: String?): Long? {
+        if (header.isNullOrBlank()) return null
+        val match = Regex("""bytes\s+\d+-\d+/(\d+|\*)""", RegexOption.IGNORE_CASE).find(header) ?: return null
+        val total = match.groupValues[1]
+        return if (total == "*") null else total.toLongOrNull()
+    }
+
+    fun parseContentRangeStart(header: String?): Long? {
+        if (header.isNullOrBlank()) return null
+        return Regex("""bytes\s+(\d+)-""", RegexOption.IGNORE_CASE).find(header)?.groupValues?.getOrNull(1)?.toLongOrNull()
+    }
+
+    fun mimeFromExtension(fileName: String): String {
+        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.US)
+        return when (ext) {
+            "mp4", "m4v" -> "video/mp4"
+            "mkv" -> "video/x-matroska"
+            "webm" -> "video/webm"
+            "avi" -> "video/x-msvideo"
+            "mov" -> "video/quicktime"
+            "mp3" -> "audio/mpeg"
+            "m4a" -> "audio/mp4"
+            "flac" -> "audio/flac"
+            "wav" -> "audio/wav"
+            "ogg" -> "audio/ogg"
+            "zip" -> "application/zip"
+            "rar" -> "application/vnd.rar"
+            "7z" -> "application/x-7z-compressed"
+            "tar" -> "application/x-tar"
+            "gz" -> "application/gzip"
+            "apk" -> "application/vnd.android.package-archive"
+            "pdf" -> "application/pdf"
+            "epub" -> "application/epub+zip"
+            "jpg", "jpeg" -> "image/jpeg"
+            "png" -> "image/png"
+            "gif" -> "image/gif"
+            "webp" -> "image/webp"
+            "svg" -> "image/svg+xml"
+            "iso" -> "application/x-iso9660-image"
+            "exe" -> "application/vnd.microsoft.portable-executable"
+            "txt" -> "text/plain"
+            "json" -> "application/json"
+            "html", "htm" -> "text/html"
+            else -> "application/octet-stream"
+        }
+    }
+
+    fun cleanMimeType(headerMime: String?): String? {
+        if (headerMime.isNullOrBlank()) return null
+        val cleaned = headerMime.substringBefore(';').trim().lowercase(Locale.US)
+        return cleaned.takeIf { it.contains('/') && it.length <= 100 }
+    }
+
+    fun ensureExtension(fileName: String, mimeType: String): String {
+        if (fileName.contains('.')) return fileName
+        val ext = when (mimeType) {
+            "video/mp4" -> "mp4"
+            "video/x-matroska" -> "mkv"
+            "video/webm" -> "webm"
+            "audio/mpeg" -> "mp3"
+            "audio/mp4" -> "m4a"
+            "application/zip" -> "zip"
+            "application/pdf" -> "pdf"
+            "application/vnd.android.package-archive" -> "apk"
+            "image/jpeg" -> "jpg"
+            "image/png" -> "png"
+            "image/webp" -> "webp"
+            "text/plain" -> "txt"
+            else -> null
+        }
+        return if (ext != null) "$fileName.$ext" else fileName
+    }
+
+    fun computeChunkSize(totalBytes: Long, connections: Int): Long {
+        if (totalBytes <= 0L) return MIN_CHUNK_SIZE
+        val lanes = connections.coerceAtLeast(1)
+        val target = totalBytes / (lanes.toLong() * 8L)
+        val clamped = target.coerceIn(MIN_CHUNK_SIZE, MAX_CHUNK_SIZE)
+        val aligned = (clamped / CHUNK_ALIGNMENT).coerceAtLeast(1L) * CHUNK_ALIGNMENT
+        return aligned.coerceAtMost(max(MIN_CHUNK_SIZE, totalBytes))
+    }
+
+    fun chunkCount(totalBytes: Long, chunkSize: Long): Int {
+        if (totalBytes <= 0L || chunkSize <= 0L) return 0
+        return ((totalBytes + chunkSize - 1L) / chunkSize).toInt()
+    }
+
+    fun chunkLength(index: Int, chunkSize: Long, totalBytes: Long): Long {
+        val start = index.toLong() * chunkSize
+        if (start >= totalBytes) return 0L
+        return min(chunkSize, totalBytes - start)
+    }
+
+    fun completedBytes(completedChunks: Collection<Int>, chunkSize: Long, totalBytes: Long): Long {
+        if (chunkSize <= 0L || totalBytes <= 0L) return 0L
+        var sum = 0L
+        for (index in completedChunks) sum += chunkLength(index, chunkSize, totalBytes)
+        return sum.coerceAtMost(totalBytes)
+    }
+
+    fun protocolLabel(protocol: String): String = when (protocol.lowercase(Locale.US)) {
+        "http" -> "HTTP"
+        "https" -> "HTTPS"
+        "socks5" -> "SOCKS5"
+        "socks4" -> "SOCKS4"
+        "direct" -> "DIRECT"
+        else -> protocol.uppercase(Locale.US)
+    }
+
+    fun countryLabel(country: String?): String = country?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.US) ?: "??"
+
+    fun fileKind(fileName: String): FileKind {
+        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.US)
+        return when (ext) {
+            "mp4", "mkv", "webm", "avi", "mov", "m4v", "flv", "ts", "3gp" -> FileKind.VIDEO
+            "mp3", "m4a", "flac", "wav", "ogg", "aac", "opus" -> FileKind.AUDIO
+            "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso" -> FileKind.ARCHIVE
+            "jpg", "jpeg", "png", "gif", "webp", "svg", "bmp", "heic" -> FileKind.IMAGE
+            "apk", "xapk", "apks", "aab" -> FileKind.APK
+            "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "epub", "txt", "md" -> FileKind.DOCUMENT
+            else -> FileKind.OTHER
+        }
+    }
+}
+
+enum class FileKind { VIDEO, AUDIO, ARCHIVE, IMAGE, APK, DOCUMENT, OTHER }
