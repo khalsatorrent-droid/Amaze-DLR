@@ -79,6 +79,54 @@ class ProxySelectionTest {
     }
 
     @Test
+    fun parsePlainFeed_parsesIpLocateLinesAndRejectsJunk() {
+        val body = """
+            # IPLocate plain-text list
+            18.230.23.72:42125
+            8.213.195.191:8443
+
+            not-a-proxy
+            1.2.3.4:0
+            1.2.3.4:70000
+            300.1.1.1:8080
+            1.2.3.4:8080:90
+            5.6.7.8:3128
+        """.trimIndent() + "\r\n\r\n"
+
+        val parsed = ProxyListClient().parsePlainFeed(body, "socks5")
+
+        assertEquals(
+            listOf("18.230.23.72:42125", "8.213.195.191:8443", "5.6.7.8:3128"),
+            parsed.map { it.displayHost }
+        )
+        assertEquals("socks5://18.230.23.72:42125", parsed.first().url)
+        assertTrue(parsed.all { it.protocol == "socks5" })
+        assertTrue(parsed.all { it.source == ProxyListClient.IPLOCATE_LABEL })
+        assertTrue(parsed.all { it.anonymity == "anonymous" })
+    }
+
+    @Test
+    fun parsePlainFeed_skipsUnsupportedTlsToProxyProtocol() {
+        val client = ProxyListClient()
+        assertTrue(client.parsePlainFeed("1.2.3.4:8080\n", "https").isEmpty())
+        assertTrue(client.parsePlainFeed("", "http").isEmpty())
+    }
+
+    @Test
+    fun buildCandidates_mergesSourcesAndDeduplicatesByHostAndPort() {
+        val client = ProxyListClient()
+        val proxifly = client.parsePlainFeed("10.0.0.1:1080\n10.0.0.2:1080\n", "socks5", ProxyListClient.PROXIFLY_LABEL)
+        val ipLocate = client.parsePlainFeed("10.0.0.1:1080\n10.0.0.2:1080\n20.0.0.3:1080\n", "socks5")
+
+        val ordered = client.buildCandidates(listOf(proxifly, ipLocate), targetIsHttps = true, seed = 11L)
+
+        assertEquals(3, ordered.size)
+        assertEquals(2, ordered.count { it.source == ProxyListClient.PROXIFLY_LABEL })
+        assertEquals(1, ordered.count { it.source == ProxyListClient.IPLOCATE_LABEL })
+        assertEquals("20.0.0.3", ordered.single { it.source == ProxyListClient.IPLOCATE_LABEL }.host)
+    }
+
+    @Test
     fun selectDiverse_prefersSpeedButSpreadsAcrossSubnets() {
         val found = listOf(
             candidate("10.0.1.1", speed = 5.0),

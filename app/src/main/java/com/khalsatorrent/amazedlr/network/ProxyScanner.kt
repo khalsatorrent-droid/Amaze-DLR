@@ -2,6 +2,7 @@ package com.khalsatorrent.amazedlr.network
 
 import com.khalsatorrent.amazedlr.core.Format
 import com.khalsatorrent.amazedlr.core.ProxyCandidate
+import com.khalsatorrent.amazedlr.core.ProxyGate
 import com.khalsatorrent.amazedlr.core.ProxyScanState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -24,9 +25,10 @@ data class ProxyTestResult(
 )
 
 /**
- * Speed-tests Proxifly candidates against the actual target URL using a small
- * HTTP Range request. A proxy only qualifies if it returns 206 Partial Content
- * and sustains at least [minSpeedMbps] effective throughput (including latency).
+ * Speed-tests Proxifly and IPLocate candidates against the actual target URL
+ * using a small HTTP Range request. A proxy only qualifies if it returns 206
+ * Partial Content and sustains at least [minSpeedMbps] effective throughput
+ * (including latency). The threshold is clamped to the [ProxyGate] floor/ceiling.
  */
 class ProxyScanner(
     private val listClient: ProxyListClient = ProxyListClient()
@@ -43,7 +45,7 @@ class ProxyScanner(
         onState: (ProxyScanState) -> Unit
     ): List<ProxyCandidate> {
         if (targetCount <= 0) return emptyList()
-        val threshold = minSpeedMbps.coerceAtLeast(0.1)
+        val threshold = ProxyGate.sanitize(minSpeedMbps)
         val testBytes = if (fileSize > 0L) min(TEST_BYTES, fileSize.coerceAtLeast(65_536L)) else TEST_BYTES
         val startedAt = System.currentTimeMillis()
         val found = ArrayList<ProxyCandidate>()
@@ -98,14 +100,14 @@ class ProxyScanner(
             }
         }
 
-        // 2) Fetch fresh Proxifly feeds and scan candidates in parallel batches.
-        publish(true, "Fetching Proxifly feeds")
+        // 2) Fetch fresh Proxifly + IPLocate feeds and scan candidates in parallel batches.
+        publish(true, "Fetching proxy feeds")
         val candidates = try {
             listClient.fetchAll(targetIsHttps = testUrl.startsWith("https://", ignoreCase = true))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            publish(false, "Feed unavailable", "Could not reach Proxifly: ${e.message ?: "network error"}")
+            publish(false, "Feed unavailable", "Could not reach the proxy feeds: ${e.message ?: "network error"}")
             return selectDiverse(found, targetCount)
         }
         val fresh = candidates.filter { it.url !in foundUrls && cachedFresh.none { c -> c.url == it.url } }

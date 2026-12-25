@@ -9,6 +9,7 @@ import com.khalsatorrent.amazedlr.core.DownloadStatus
 import com.khalsatorrent.amazedlr.core.Format
 import com.khalsatorrent.amazedlr.core.LaneInfo
 import com.khalsatorrent.amazedlr.core.ProxyCandidate
+import com.khalsatorrent.amazedlr.core.ProxyGate
 import com.khalsatorrent.amazedlr.core.ProxyScanState
 import com.khalsatorrent.amazedlr.network.DirectProbe
 import com.khalsatorrent.amazedlr.network.NetworkMonitor
@@ -192,7 +193,7 @@ class DownloadManager private constructor(context: Context) {
             id = id,
             url = url,
             connections = settings.connections.coerceIn(8, 16),
-            minProxySpeedMbps = settings.minProxySpeedMbps.coerceAtLeast(0.1),
+            minProxySpeedMbps = ProxyGate.sanitize(settings.minProxySpeedMbps),
             directFallback = settings.directFallback,
             status = DownloadStatus.PROBING
         )
@@ -441,7 +442,7 @@ class DownloadManager private constructor(context: Context) {
             return
         }
 
-        // 3) Multipart: reuse validated lanes when resuming, otherwise scan Proxifly.
+        // 3) Multipart: reuse validated lanes when resuming, otherwise scan the free-proxy feeds.
         var lanes = item.lanes
         var proxyByLane = LanePlanner.proxyMapFromLanes(lanes)
         if (lanes.isEmpty()) {
@@ -453,7 +454,7 @@ class DownloadManager private constructor(context: Context) {
                     scanTested = 0,
                     scanTotal = 0,
                     proxiesFound = 0,
-                    statusMessage = "Fetching Proxifly proxy feeds…"
+                    statusMessage = "Fetching free proxy feeds…"
                 )
             }
             notifyProgress()
@@ -475,7 +476,7 @@ class DownloadManager private constructor(context: Context) {
                             scanTested = state.tested,
                             scanTotal = state.totalCandidates,
                             proxiesFound = state.found.size,
-                            statusMessage = scanMessage(state)
+                            statusMessage = scanMessage(state, item.minProxySpeedMbps)
                         )
                     }
                     notifyProgress()
@@ -509,7 +510,7 @@ class DownloadManager private constructor(context: Context) {
         val launchMessage = buildString {
             append("Downloading with ${lanes.size} parallel lane${if (lanes.size == 1) "" else "s"}")
             val proxyCount = lanes.count { !it.isDirect && !it.isFallback }
-            if (proxyCount > 0) append(" · $proxyCount via Proxifly ≥ ${Format.formatMbps(item.minProxySpeedMbps)}")
+            if (proxyCount > 0) append(" · $proxyCount via free proxies ≥ ${Format.formatMbps(item.minProxySpeedMbps)}")
         }
         item = updateItem(id, forcePersist = true) { current ->
             current.copy(
@@ -530,11 +531,11 @@ class DownloadManager private constructor(context: Context) {
         runEngine(item, proxyByLane, control)
     }
 
-    private fun scanMessage(state: ProxyScanState): String = when {
-        state.phase.contains("Fetching", ignoreCase = true) -> "Fetching Proxifly proxy feeds…"
+    private fun scanMessage(state: ProxyScanState, gateMbps: Double): String = when {
+        state.phase.contains("Fetching", ignoreCase = true) -> "Fetching free proxy feeds…"
         state.phase.contains("warm", ignoreCase = true) -> "Re-testing ${state.totalCandidates} warm proxies (${state.tested}/${state.totalCandidates})…"
         state.tested > 0 || state.totalCandidates > 0 ->
-            "Speed-testing proxies ≥ ${Format.formatMbps(_settings.value.minProxySpeedMbps)} · tested ${state.tested}/${state.totalCandidates.ifZero(state.tested)} · found ${state.found.size}"
+            "Speed-testing proxies ≥ ${Format.formatMbps(gateMbps)} · tested ${state.tested}/${state.totalCandidates.ifZero(state.tested)} · found ${state.found.size}"
         else -> state.phase
     }
 

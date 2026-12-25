@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import com.khalsatorrent.amazedlr.core.AppSettings
 import com.khalsatorrent.amazedlr.core.Format
 import com.khalsatorrent.amazedlr.core.Links
+import com.khalsatorrent.amazedlr.core.ProxyGate
 import com.khalsatorrent.amazedlr.ui.components.BrandMark
 import com.khalsatorrent.amazedlr.ui.components.GlassCard
 import com.khalsatorrent.amazedlr.ui.components.InfoRow
@@ -110,7 +111,7 @@ fun SettingsScreen(
                             )
                             Spacer(Modifier.height(3.dp))
                             Text(
-                                text = "Lane 1 is always direct from your device. The rest use speed-tested Proxifly proxies — or labelled direct fallbacks when needed.",
+                                text = "Lane 1 is always direct from your device. The rest use speed-tested Proxifly and IPLocate proxies — or labelled direct fallbacks when needed.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.textSecondary
                             )
@@ -164,17 +165,17 @@ fun SettingsScreen(
                     Slider(
                         value = settings.minProxySpeedMbps.toFloat(),
                         onValueChange = { raw ->
-                            val value = ((raw * 2f).roundToInt() / 2.0).coerceIn(1.0, 10.0)
+                            val value = ProxyGate.sanitize(raw.toDouble())
                             if (value != settings.minProxySpeedMbps) onSettingsChange(settings.copy(minProxySpeedMbps = value))
                         },
-                        valueRange = 1f..10f,
-                        steps = 17,
+                        valueRange = ProxyGate.MIN_MBPS.toFloat()..ProxyGate.MAX_MBPS.toFloat(),
+                        steps = 18,
                         colors = sliderColors(palette)
                     )
-                    ScaleLabels("1 Mbps", "5.5", "10 Mbps", palette)
+                    ScaleLabels("500 Kbps", "5.0", "10 Mbps", palette)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "The gate is enforced strictly. If Proxifly has no proxies at or above ${Format.formatMbps(settings.minProxySpeedMbps)}, Amaze DLR will not quietly use slower ones.",
+                        text = "Default is 1.0 Mbps. The 500 Kbps floor is an explicit opt-in if 1 Mbps yields too few free proxies — the app never lowers the gate on its own, and proxies below ${Format.formatMbps(settings.minProxySpeedMbps)} are never used.",
                         style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.1.sp, lineHeight = 16.sp),
                         color = palette.textTertiary
                     )
@@ -192,7 +193,7 @@ fun SettingsScreen(
                             )
                             Spacer(Modifier.height(3.dp))
                             Text(
-                                text = "Up to ${settings.scanLimit} Proxifly entries are shuffled and speed-tested in parallel batches of 48. Scanning stops early once enough fast proxies fill the proxy lanes.",
+                                text = "Up to ${settings.scanLimit} entries from Proxifly and IPLocate are shuffled and speed-tested in parallel batches of 48. Scanning stops early once enough fast proxies fill the proxy lanes.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.textSecondary
                             )
@@ -214,7 +215,7 @@ fun SettingsScreen(
                     ScaleLabels("100", "800", "1,500", palette)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "Deeper scans find more qualifying proxies when Proxifly is healthy, at the cost of a longer scan before a download starts.",
+                        text = "Deeper scans find more qualifying proxies when the free lists are healthy, at the cost of a longer scan before a download starts.",
                         style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.1.sp, lineHeight = 16.sp),
                         color = palette.textTertiary
                     )
@@ -225,7 +226,7 @@ fun SettingsScreen(
                 SettingsCard(kicker = "LANE BEHAVIOR", tint = palette.accentViolet) {
                     ToggleRow(
                         title = "Direct fallback lanes",
-                        subtitle = "Fill unused lanes with direct connections when Proxifly has fewer qualifying proxies than proxy lanes. Fallback lanes are always labelled amber in the download card — nothing is disguised.",
+                        subtitle = "Fill unused lanes with direct connections when the free lists have fewer qualifying proxies than proxy lanes. Fallback lanes are always labelled amber in the download card — nothing is disguised.",
                         checked = settings.directFallback,
                         onChange = { onSettingsChange(settings.copy(directFallback = it)) },
                         palette = palette
@@ -309,7 +310,7 @@ fun SettingsScreen(
                                 color = palette.textPrimary
                             )
                             Text(
-                                text = "Version 1.0.0 · MIT License",
+                                text = "Version 1.0.1 · MIT License",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.textSecondary
                             )
@@ -338,8 +339,8 @@ fun SettingsScreen(
                     Spacer(Modifier.height(12.dp))
                     InfoRow(
                         icon = Icons.Rounded.CloudQueue,
-                        title = "Free proxies by Proxifly",
-                        subtitle = "HTTP, SOCKS5 and SOCKS4 feeds come live from proxifly/free-proxy-list and are never bundled with the app.",
+                        title = "Free proxies by Proxifly + IPLocate",
+                        subtitle = "HTTP, SOCKS5 and SOCKS4 feeds come live from proxifly/free-proxy-list and iplocate/free-proxy-list; nothing is bundled with the app.",
                         tint = palette.accentCyan
                     )
                     Spacer(Modifier.height(12.dp))
@@ -359,13 +360,21 @@ fun SettingsScreen(
                             height = 46.dp
                         )
                         OutlinedActionButton(
-                            text = "Project repo",
-                            onClick = { openUrl(Links.PROJECT_REPO) },
-                            icon = Icons.Rounded.Code,
+                            text = "IPLocate list",
+                            onClick = { openUrl(Links.IPLOCATE_SOURCE) },
+                            icon = Icons.AutoMirrored.Rounded.OpenInNew,
                             modifier = Modifier.weight(1f),
                             height = 46.dp
                         )
                     }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedActionButton(
+                        text = "Project repo",
+                        onClick = { openUrl(Links.PROJECT_REPO) },
+                        icon = Icons.Rounded.Code,
+                        modifier = Modifier.fillMaxWidth(),
+                        height = 46.dp
+                    )
                     Spacer(Modifier.height(10.dp))
                     Row(
                         modifier = Modifier

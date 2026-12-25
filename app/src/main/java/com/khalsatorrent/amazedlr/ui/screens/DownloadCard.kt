@@ -305,7 +305,7 @@ private fun ProgressSection(
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = item.statusMessage ?: "Hunting fast Proxifly proxies…",
+                        text = item.statusMessage ?: "Hunting fast free proxies…",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textSecondary,
                         maxLines = 2,

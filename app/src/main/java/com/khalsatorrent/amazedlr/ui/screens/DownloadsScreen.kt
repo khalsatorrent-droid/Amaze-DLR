@@ -480,7 +480,7 @@ private fun EmptyDownloadsState(
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "Paste a direct link and Amaze DLR pulls it through up to ${settings.connections} parallel lanes — lane 1 direct, the rest via Proxifly proxies speed-tested at ${Format.formatMbps(settings.minProxySpeedMbps)} or faster.",
+            text = "Paste a direct link and Amaze DLR pulls it through up to ${settings.connections} parallel lanes — lane 1 direct, the rest via free Proxifly and IPLocate proxies speed-tested at ${Format.formatMbps(settings.minProxySpeedMbps)} or faster.",
             style = MaterialTheme.typography.bodyMedium,
             color = palette.textSecondary,
             textAlign = TextAlign.Center,
@@ -526,7 +526,7 @@ private fun EmptyDownloadsState(
             InfoRow(
                 icon = Icons.Rounded.CloudQueue,
                 title = "Proxies must earn their lane",
-                subtitle = "Live Proxifly feeds are speed-tested against this exact file. Only proxies sustaining the speed gate join.",
+                subtitle = "Live Proxifly and IPLocate feeds are speed-tested against this exact file. Only proxies sustaining the speed gate join.",
                 tint = palette.accentCyan
             )
             Spacer(Modifier.height(13.dp))
@@ -534,7 +534,7 @@ private fun EmptyDownloadsState(
                 icon = Icons.Rounded.CheckCircle,
                 title = "No spare lanes stay idle",
                 subtitle = if (settings.directFallback) {
-                    "If Proxifly is short on fast proxies, remaining lanes switch to clearly-labelled direct fallbacks."
+                    "If the free lists are short on fast proxies, remaining lanes switch to clearly-labelled direct fallbacks."
                 } else {
                     "With direct fallback off, the download runs on lane 1 plus only the proxies that qualify."
                 },
