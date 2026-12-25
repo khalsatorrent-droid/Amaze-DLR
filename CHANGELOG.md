@@ -4,6 +4,16 @@ Write what is new under "Unreleased". The Release workflow turns it into the not
 
 ## Unreleased
 
+**Links to cloud storage.** Paste or share a link, or open it in the browser, and choose what to download.
+
+- **MEGA:** files and folders. They are decrypted on your phone while they arrive. The app tells you when MEGA's free limit is used up; it does not get around it.
+- **Google Drive:** files and folders that are shared with everyone who has the link. Documents, tables and slides come as Word, Excel and PowerPoint files.
+- **TeraBox:** with your own login. Open the link in the app's browser and log in there once. The login stays on your phone.
+
+Folders show all their files, also those in folders inside, and you choose which ones you want. Every start asks the site again, so interrupted downloads continue even when the old address has expired.
+
+## 1.5.0
+
 **Finds videos the way 1DM does.** The browser now watches everything a page and the players inside it load, not only addresses that look like a video. Each video is listed with its quality, length and size.
 
 - **Saves streams.** HLS (.m3u8) and DASH (.mpd) streams become one MP4 or WebM file, in the quality you choose. Separate picture and sound are joined. An interrupted stream continues where it stopped.
