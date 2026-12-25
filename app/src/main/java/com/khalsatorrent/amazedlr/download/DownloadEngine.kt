@@ -196,7 +196,8 @@ class DownloadEngine(
             gateMbps = item.minProxySpeedMbps,
             shouldStop = { control.shouldStop },
             listener = lanes,
-            maxLanes = lanes.count
+            maxLanes = lanes.count,
+            limited = { SpeedLimiter.bytesPerSecond > 0L }
         )
         val startedAt = System.nanoTime()
         AppLog.log {

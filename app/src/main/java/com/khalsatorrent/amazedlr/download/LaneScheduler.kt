@@ -133,9 +133,10 @@ class LaneScheduler(
     private val tuning: LaneTuning = LaneTuning(),
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
     /** Lanes from [laneCount] on are always direct and only open while they add speed. */
-    private val maxLanes: Int = laneCount
+    private val maxLanes: Int = laneCount,
+    /** True while the user limits the speed. Then slowness says nothing about a connection. */
+    private val limited: () -> Boolean = { false }
 ) {
-    
     /** True once it is known what a direct lane is worth; until then no lane takes a proxy. */
     @Volatile
     private var decided = !directFallback && supply.wanted
@@ -211,23 +212,27 @@ class LaneScheduler(
         var low = 0
         delay(tuning.warmUpMs)
         var before = pace(tuning.paceMs)
+        var waited = 0
+        while (before.mbps <= 0.0) { // a server that takes its time to answer
+            if (++waited == 2) decide(gateMbps, before, before, 0.0)
+            before = pace(tuning.paceMs)
+        }
         while (true) {
             val more = min(step, maxLanes - laneCount - extra)
-            if (more > 0 && mayGoDirect && before.refusals == 0 && before.each > 0.0 && worthwhile(before)) {
+            if (more > 0 && mayGoDirect && !limited() && before.refusals == 0 && before.each > 0.0 && worthwhile(before)) {
                 openLanes = laneCount + extra + more
                 for (lane in laneCount until openLanes) {
                     if (jobs[lane]?.isActive != true) jobs[lane] = launch { runLane(lane) }
                 }
                 delay(tuning.warmUpMs)
-                val after = pace(tuning.paceMs)
-                val added = after.lanes - before.lanes
-                // Proxies may have taken over some lanes meanwhile; then the speed of each tells.
-                val brings = (if (added >= 1.0) (after.mbps - before.mbps) / added else after.each).coerceIn(0.0, before.each)
-                if (!decided) {
-                    supply.minSpeedMbps = if (after.refusals > 0) gateMbps else worth(before)
-                    listener.onDirectMeasured(brings, before.each, after.mbps)
-                    decided = true
+                var after = pace(tuning.paceMs)
+                var brings = brings(before, after)
+                if (after.refusals == 0 && brings < before.each * tuning.worthOpening) {
+                    // New connections may need longer to get going.
+                    after = pace(tuning.paceMs)
+                    brings = brings(before, after)
                 }
+                decide(if (after.refusals > 0) gateMbps else worth(before), before, after, brings)
                 if (after.refusals == 0 && brings >= before.each * tuning.worthOpening) {
                     extra += more
                     step = laneCount * 2
@@ -238,10 +243,8 @@ class LaneScheduler(
                 }
                 openLanes = laneCount + extra
                 listener.onExtraLanes(extra, if (after.refusals > 0) "the server refuses more" else "more do not help: ${mbps(before)}, then ${mbps(after)}")
-            } else if (!decided) {
-                supply.minSpeedMbps = worth(before)
-                listener.onDirectMeasured(0.0, before.each, before.mbps)
-                decided = true
+            } else {
+                decide(worth(before), before, before, 0.0)
             }
             // Watch what is there until the next attempt.
             val next = nowMs() + hold
@@ -258,6 +261,21 @@ class LaneScheduler(
                 }
             }
         }
+    }
+
+    /** What each lane opened between [before] and [after] added. */
+    private fun brings(before: Pace, after: Pace): Double {
+        val added = after.lanes - before.lanes
+        // Proxies may have taken over some lanes meanwhile; then the speed of each tells.
+        return (if (added >= 1.0) (after.mbps - before.mbps) / added else after.each).coerceIn(0.0, before.each)
+    }
+
+    /** From now on lanes take proxies, if they bring [needed]. Only the first call counts. */
+    private fun decide(needed: Double, before: Pace, after: Pace, brings: Double) {
+        if (decided) return
+        supply.minSpeedMbps = needed
+        listener.onDirectMeasured(brings, before.each, after.mbps)
+        decided = true
     }
 
     /**
@@ -279,7 +297,9 @@ class LaneScheduler(
         while (true) {
             delay(tuning.idleMs * 3)
             val now = nowMs()
-            for (transfer in transfers.values) if (now - transfer.movedAt > transfer.patienceMs(now)) transfer.piece.abort?.invoke()
+            for ((lane, transfer) in transfers) {
+                if (lane >= openLanes || now - transfer.movedAt > transfer.patienceMs(now)) transfer.piece.abort?.invoke()
+            }
         }
     }
 
@@ -353,7 +373,7 @@ class LaneScheduler(
                 announced = false
                 continue
             }
-            if (problem == null || !running) continue
+            if (problem == null || !running || lane >= openLanes) continue
 
             listener.onProblem(lane, proxy, problem.reason, transfer.bytes, millis)
             if (proxy != null) {
@@ -514,6 +534,7 @@ class LaneScheduler(
                 return
             }
             val mbps = gauge.add(count, now, tuning.speedWindowMs) ?: return
+            if (limited()) return
             if (mbps < maxOf(gateMbps, supply.minSpeedMbps) * tuning.minGateShare) tooSlow = true
             else if (mbps < gauge.peak * tuning.fadingShare) fading = true
             supply.measured(proxy, mbps)
@@ -522,9 +543,9 @@ class LaneScheduler(
 
         /** How long this connection may be silent. */
         fun patienceMs(now: Long): Long = when {
-            proxy != null -> if (bytes > 0L) tuning.proxySilenceMs else tuning.proxyAnswerMs
             // Only when others receive something: without a network, waiting is all one can do.
-            now - lastByteAt > 1_000L -> Long.MAX_VALUE
+            now - lastByteAt > 1_000L || limited() -> Long.MAX_VALUE
+            proxy != null -> if (bytes > 0L) tuning.proxySilenceMs else tuning.proxyAnswerMs
             else -> tuning.directSilenceMs shl silences.coerceAtMost(2)
         }
     }
