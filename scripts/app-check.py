@@ -643,12 +643,16 @@ def update():
 def main():
     part = os.environ.get("PART", "1")
     server = http.server.ThreadingHTTPServer(("0.0.0.0", 8123), Site)
+    # The app often closes connections early, and that is fine.
+    server.handle_error = lambda *_: None
     threading.Thread(target=server.serve_forever, daemon=True).start()
     adb("shell", "pm", "grant", PACKAGE, "android.permission.POST_NOTIFICATIONS")
     adb("logcat", "-c")
     adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
     if part in globals():
         # Only one thing, to look into it.
+        if wait("^Later$", 30):
+            tap("^Later$")
         globals()[part]()
         crashed()
         print("\n".join(applog()[-60:]))
