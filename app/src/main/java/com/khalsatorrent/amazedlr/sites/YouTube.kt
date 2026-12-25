@@ -55,6 +55,17 @@ object YouTube : Site {
         }
     }
 
+    /**
+     * The plain link of the one video. Links that YouTube makes while playing a mix or a list
+     * name both, and the library then takes them for the list and refuses them.
+     */
+    internal fun videoLink(url: String): String {
+        val address = runCatching { URI(url) }.getOrNull() ?: return url
+        val named = address.rawQuery.orEmpty().split('&').firstOrNull { it.startsWith("v=") }?.removePrefix("v=")
+        val id = named ?: address.path.orEmpty().trimEnd('/').substringAfterLast('/')
+        return if (ID.matches(id)) "https://www.youtube.com/watch?v=$id" else url
+    }
+
     override fun offer(url: String): SiteOffer {
         val info = read(url)
         val name = Format.fileNameFromTitle(info.name.take(100))
@@ -149,7 +160,7 @@ object YouTube : Site {
     private fun read(url: String): StreamInfo {
         start()
         val info = try {
-            StreamInfo.getInfo(ServiceList.YouTube, url)
+            StreamInfo.getInfo(ServiceList.YouTube, videoLink(url))
         } catch (_: AgeRestrictedContentException) {
             throw StreamRefused("YouTube only shows this video to adults who are logged in")
         } catch (_: SignInConfirmNotBotException) {
@@ -203,6 +214,7 @@ object YouTube : Site {
     }
 
     private const val AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
+    private val ID = Regex("[\\w-]{11}")
     private const val SOUND = "sound"
     private const val DEFAULT_HEIGHT = 1080
 }
