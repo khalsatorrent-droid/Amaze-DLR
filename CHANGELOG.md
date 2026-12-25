@@ -4,6 +4,8 @@ Write what is new under "Unreleased". The Release workflow turns it into the not
 
 ## Unreleased
 
+## 1.8.0
+
 **Video streams use all lanes.** HLS (.m3u8) and DASH streams used to load six parts at a time, in order, so one slow part held up the rest.
 
 - **Proxies for streams,** with the same reserve, tests and automatic replacement as for files. If a link only works from your own address, the app notices and stays direct. Logins never go through a proxy without encryption.
