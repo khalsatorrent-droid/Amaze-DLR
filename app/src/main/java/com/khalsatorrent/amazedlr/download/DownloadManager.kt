@@ -526,15 +526,10 @@ class DownloadManager private constructor(context: Context) {
                 }
                 return
             }
-<<<<<<< HEAD
             when (found) {
-                is SiteSource.Video -> return runStream(item, control, found.quality)
+                is SiteSource.Video -> return runStream(item.copy(headers = site.headers), control, found.quality)
                 is SiteSource.File -> source = found
             }
-=======
-            runStream(item.copy(headers = site.headers), control, quality)
-            return
->>>>>>> download-tools
         }
 
         // 1) Probe the origin directly for name, size and Range support.
