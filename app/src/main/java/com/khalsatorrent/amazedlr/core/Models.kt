@@ -144,5 +144,7 @@ data class AppSettings(
     val logging: Boolean = true,
     val searchEngine: String = "google",
     val blockAds: Boolean = true,
-    val blockPopups: Boolean = true
+    val blockPopups: Boolean = true,
+    /** Look for new versions of the app when it starts. */
+    val checkUpdates: Boolean = true
 )

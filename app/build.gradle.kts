@@ -26,6 +26,7 @@ android {
         targetSdk = 37
         versionCode = appVersion.getProperty("versionCode").trim().toInt()
         versionName = appVersion.getProperty("versionName").trim()
+        buildConfigField("String", "UPDATE_FEED", "\"https://api.github.com/repos/khalsatorrent-droid/Amaze-DLR/releases/latest\"")
         vectorDrawables {
             useSupportLibrary = true
         }
@@ -52,6 +53,11 @@ android {
                 "proguard-rules.pro"
             )
         }
+    }
+
+    // For the app check on an emulator, which updates a test build from a local server.
+    providers.gradleProperty("testUpdateFeed").orNull?.let { feed ->
+        buildTypes.getByName("debug").buildConfigField("String", "UPDATE_FEED", "\"$feed\"")
     }
 
     compileOptions {

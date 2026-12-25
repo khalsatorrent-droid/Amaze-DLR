@@ -47,6 +47,18 @@ object DownloadIntents {
         "No app on this device can share the log"
     }
 
+    /** Hands a downloaded version of this app to Android's installer, which asks the user. */
+    fun install(context: Context, uri: Uri): String? = try {
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        null
+    } catch (_: ActivityNotFoundException) {
+        "This phone has no installer for apps"
+    }
+
     fun share(context: Context, item: DownloadItem): String? {
         val uri = StorageManager(context).contentUri(item) ?: return "The downloaded file is no longer available"
         return try {

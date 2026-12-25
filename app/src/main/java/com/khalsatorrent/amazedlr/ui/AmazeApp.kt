@@ -82,6 +82,7 @@ fun AmazeApp(viewModel: AmazeViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val proxyScan by viewModel.proxyScan.collectAsStateWithLifecycle()
     val logSize by viewModel.logSize.collectAsStateWithLifecycle()
+    val update by viewModel.update.collectAsStateWithLifecycle()
 
     var tabKey by rememberSaveable { mutableStateOf(AmazeTab.DOWNLOADS.key) }
     var showSheet by rememberSaveable { mutableStateOf(false) }
@@ -141,7 +142,8 @@ fun AmazeApp(viewModel: AmazeViewModel) {
                     selected = activeTab,
                     onSelect = { tabKey = it.key },
                     activeCount = activeCount,
-                    proxyCount = proxyScan.found.size
+                    proxyCount = proxyScan.found.size,
+                    updateReady = update.available != null
                 )
             }
         ) { innerPadding ->
@@ -183,11 +185,18 @@ fun AmazeApp(viewModel: AmazeViewModel) {
                         onSettingsChange = viewModel::updateSettings,
                         logSize = logSize,
                         onShareLog = viewModel::shareLog,
-                        onClearLog = viewModel::clearLog
+                        onClearLog = viewModel::clearLog,
+                        update = update,
+                        onCheckUpdate = viewModel::checkForUpdate,
+                        onShowUpdate = viewModel::showUpdate
                     )
                 }
             }
         }
+    }
+
+    if (update.available != null && !update.postponed) {
+        UpdateDialog(update, activeCount > 0, viewModel::installUpdate, viewModel::postponeUpdate)
     }
 
     if (showSheet) {
@@ -209,7 +218,8 @@ private fun AmazeBottomBar(
     selected: AmazeTab,
     onSelect: (AmazeTab) -> Unit,
     activeCount: Int,
-    proxyCount: Int
+    proxyCount: Int,
+    updateReady: Boolean
 ) {
     val palette = LocalAmazePalette.current
     val shape = RoundedCornerShape(26.dp)
@@ -286,7 +296,7 @@ private fun AmazeBottomBar(
                                     maxLines = 1
                                 )
                             }
-                        } else if (tab == AmazeTab.PROXIES && proxyCount > 0) {
+                        } else if ((tab == AmazeTab.PROXIES && proxyCount > 0) || (tab == AmazeTab.SETTINGS && updateReady)) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)

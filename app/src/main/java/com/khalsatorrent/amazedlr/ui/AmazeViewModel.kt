@@ -14,6 +14,7 @@ import com.khalsatorrent.amazedlr.core.Format
 import com.khalsatorrent.amazedlr.download.DownloadManager
 import com.khalsatorrent.amazedlr.network.BlockListClient
 import com.khalsatorrent.amazedlr.platform.DownloadIntents
+import com.khalsatorrent.amazedlr.update.Updater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -29,6 +30,28 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _messages = Channel<String>(Channel.BUFFERED)
     val messages = _messages.receiveAsFlow()
+
+    private val updater = Updater(application)
+    val update = updater.state
+
+    init {
+        if (settings.value.checkUpdates) viewModelScope.launch { updater.check(now = false) }
+    }
+
+    fun checkForUpdate() {
+        viewModelScope.launch { updater.check(now = true) }
+    }
+
+    fun showUpdate() = updater.show()
+
+    fun postponeUpdate() = updater.later()
+
+    fun installUpdate() {
+        viewModelScope.launch {
+            val file = updater.download() ?: return@launch
+            DownloadIntents.install(getApplication(), file)?.let(::message)
+        }
+    }
 
     val browser by lazy {
         Browser(application, BrowserStore(application), { settings.value }, { _messages.trySend(it) }).also(::loadBlockList)

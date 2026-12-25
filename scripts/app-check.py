@@ -4,12 +4,13 @@
 Needs a booted emulator with the debug APK installed. A small web server on this machine
 stands in for a website; the emulator reaches it at 10.0.2.2.
 """
-import base64, functools, http.server, io, os, re, subprocess, sys, threading, time
+import base64, hashlib, http.server, io, json, os, re, subprocess, sys, threading, time
 import xml.etree.ElementTree as ET
 
 PACKAGE = "com.khalsatorrent.amazedlr"
 SITE = "http://10.0.2.2:8123"
 FILE = bytes(range(256)) * 4 * 1024 * 3  # 3 MB
+NEWER = "newer.apk"
 failures = []
 
 
@@ -43,7 +44,17 @@ class Site(http.server.BaseHTTPRequestHandler):
             start, end = int(wanted[1]), int(wanted[2] or len(FILE) - 1)
             head["Content-Range"] = f"bytes {start}-{end}/{len(FILE)}"
             return self.reply(206, FILE[start:end + 1], head)
+        if path == "/latest.json":
+            size, digest = os.path.getsize(NEWER), hashlib.sha256(open(NEWER, "rb").read()).hexdigest()
+            answer = {"tag_name": "v99.0.0", "body": "**Better.** Now with:\r\n\r\n- A newer version\r\n\r\n---\r\nfooter",
+                      "assets": [{"name": "app.apk", "browser_download_url": f"{SITE}/app.apk", "size": size, "digest": f"sha256:{digest}"}]}
+            return self.reply(200, json.dumps(answer).encode(), {"Content-Type": "application/json"})
+        if path == "/app.apk":
+            return self.reply(200, open(NEWER, "rb").read(), {"Content-Type": "application/octet-stream"})
         self.reply(404, b"", {})
+
+    def do_HEAD(self):
+        self.do_GET()
 
     def reply(self, code, body, head):
         try:
@@ -52,7 +63,8 @@ class Site(http.server.BaseHTTPRequestHandler):
                 self.send_header(name, value)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            if self.command != "HEAD":
+                self.wfile.write(body)
         except OSError:
             pass
 
@@ -135,13 +147,45 @@ def crashed():
         print("CRASH\n" + log[:6000])
 
 
+def update():
+    """Updates to the newer version that the test server offers. Android asks for permission first."""
+    def version():
+        return "".join(re.findall(r"versionName=(\S+)", adb("shell", "dumpsys", "package", PACKAGE))[:1])
+
+    print("before the update: " + version())
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+    see("Version 99.0.0 is here", 30)
+    see("A newer version")
+    shot("update")
+    adb("shell", "appops", "set", PACKAGE, "REQUEST_INSTALL_PACKAGES", "allow")
+    tap("^Update$")
+    # From here on it is Android's own installer.
+    tap("^(Update|Install)$", 40)
+    shot("installer")
+    for _ in range(30):
+        if version() == "99.0.0":
+            break
+        time.sleep(2)
+    print("after the update: " + version())
+    if version() != "99.0.0":
+        failures.append("the update was not installed")
+        shot("not-updated")
+        return
+    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+    see("report-2026.bin", 30)
+    shot("updated")
+
+
 def main():
     server = http.server.ThreadingHTTPServer(("0.0.0.0", 8123), Site)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     adb("shell", "pm", "grant", PACKAGE, "android.permission.POST_NOTIFICATIONS")
     adb("logcat", "-c")
     adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
-    see("Amaze", 40)
+    # The offer to update comes first; it is taken up at the end.
+    tap("^Later$", 40)
+    see("Amaze")
     shot("start")
 
     tap("^Browser$")
@@ -189,6 +233,7 @@ def main():
     see("Settings")
     for extra in EXTRA:
         extra()
+    update()
     crashed()
     stored = adb("shell", "ls", "-l", "/sdcard/Download/AmazeDLR/")
     print(stored)
