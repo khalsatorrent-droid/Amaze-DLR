@@ -21,6 +21,15 @@ on:
       notes:
         description: "What's new (optional, added to the release notes)"
         required: false
+  # Used by publish.yml, where bump is the version itself.
+  workflow_call:
+    inputs:
+      bump:
+        type: string
+        required: true
+      notes:
+        type: string
+        required: false
 
 permissions:
   contents: write

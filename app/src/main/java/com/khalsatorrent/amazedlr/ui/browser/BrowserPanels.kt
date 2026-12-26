@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.OndemandVideo
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -126,6 +127,7 @@ internal fun BrowserPanels(
     panel: BrowserPanel?,
     show: (BrowserPanel?) -> Unit,
     onFiles: (List<DownloadRequest>) -> Unit,
+    onSite: (String) -> Unit,
     onFind: () -> Unit
 ) {
     val context = LocalContext.current
@@ -165,6 +167,7 @@ internal fun BrowserPanels(
                 MenuRow(Icons.Rounded.History, "History") { show(BrowserPanel.HISTORY) }
                 if (!tab.isStart) {
                     MenuRow(Icons.Rounded.Movie, "Videos and music on this page") { browser.scanForMedia(); show(BrowserPanel.MEDIA) }
+                    MenuRow(Icons.Rounded.OndemandVideo, "Look for the video with yt-dlp", detail = "Works on many sites where no file shows up") { close(); onSite(tab.url) }
                     MenuRow(Icons.Rounded.Download, "All files on this page") { show(BrowserPanel.FILES) }
                     MenuRow(Icons.Rounded.Search, "Find in page") { close(); onFind() }
                     MenuRow(Icons.Rounded.DesktopWindows, "Desktop site", checked = tab.desktop) { browser.toggleDesktop(); close() }

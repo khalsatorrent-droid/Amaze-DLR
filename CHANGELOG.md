@@ -4,6 +4,21 @@ Write what is new under "Unreleased". The Release workflow turns it into the not
 
 ## Unreleased
 
+**Videos from Instagram, TikTok, X, Facebook and more.** Share a post with Amaze DLR, paste its link, or tap the green button in the browser, and choose the quality.
+
+- **Also:** Reddit, Vimeo, Dailymotion, Twitch clips and videos, Pinterest, LinkedIn, Bluesky, SoundCloud, TED, Internet Archive and others.
+- **Any other page:** "Look for the video with yt-dlp" in the browser menu tries the page that is open.
+- **It keeps itself up to date.** The pages are read on your phone by [yt-dlp](https://github.com/yt-dlp/yt-dlp), which gets its newest version from GitHub by itself, so a change on a site no longer needs a new version of this app.
+- **Posts for logged-in people:** log in once in the app's browser. The login is used only when a site asks for it, and only for that site.
+- **Several videos in one post** can be saved together.
+- Files from these sites use the same lanes as other downloads.
+
+**YouTube** has a second way: when the usual one fails, yt-dlp is asked.
+
+The app is about 30 MB larger. The first video of such a site takes up to a minute longer, because the reader is set up and gets its newest version.
+
+Thanks to yt-dlp, [youtubedl-android](https://github.com/yausername/youtubedl-android) and [Maglev](https://github.com/Kaos599/Maglev).
+
 **Boost: Wi-Fi and mobile data together.** Downloads of files get the speed of both. It is off at first; switch it on under Settings → Boost.
 
 - **You set the limit,** per day or per month (1 GB per day at first). The app stops using mobile data before it is reached and shows how much is used.

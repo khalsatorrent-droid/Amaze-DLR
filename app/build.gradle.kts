@@ -48,11 +48,17 @@ android {
             // Without a key (a plain local build) the release APK stays unsigned.
             signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = false
+            // Android phones have one of these two.
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
         }
+    }
+
+    buildTypes.getByName("debug") {
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 
     // For the app check on an emulator, which updates a test build from a local server.
@@ -110,6 +116,8 @@ dependencies {
     implementation(libs.libtorrent)
     implementation(libs.libtorrent.arm64)
     implementation(libs.libtorrent.arm)
+    // Runs yt-dlp, which finds the videos on the pages of many sites.
+    implementation(libs.youtubedl)
     // Only the emulator of the app check needs this one.
     debugImplementation(libs.libtorrent.x8664)
     coreLibraryDesugaring(libs.android.desugar)

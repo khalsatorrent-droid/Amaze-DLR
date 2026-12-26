@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: scripts/prepare-release.sh patch|minor|major [notes]
+# Usage: scripts/prepare-release.sh patch|minor|major|1.2.3 [notes]
 # Raises version.properties, moves the "Unreleased" notes in CHANGELOG.md under the
 # new version, and prints the new version. Changes files only; commits nothing.
 set -euo pipefail
@@ -16,6 +16,10 @@ case "$bump" in
   major) major=$((major + 1)); minor=0; patch=0 ;;
   minor) minor=$((minor + 1)); patch=0 ;;
   patch) patch=$((patch + 1)) ;;
+  [0-9]*)
+    [[ "$bump" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Not a version: $bump" >&2; exit 1; }
+    [[ "$bump" != "$name" && "$(printf '%s\n' "$name" "$bump" | sort -V | tail -1)" == "$bump" ]] || { echo "$bump is not higher than $name" >&2; exit 1; }
+    IFS=. read -r major minor patch <<< "$bump" ;;
   *) echo "Unknown increase: $bump" >&2; exit 1 ;;
 esac
 new="$major.$minor.$patch"

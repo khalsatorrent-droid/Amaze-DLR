@@ -175,7 +175,7 @@ fun BrowserScreen(
         }
     }
 
-    BrowserPanels(browser, tab, settings, onSettingsChange, panel, show = { panel = it }, onFiles = onFiles, onFind = { finding = true })
+    BrowserPanels(browser, tab, settings, onSettingsChange, panel, show = { panel = it }, onFiles = onFiles, onSite = onSite, onFind = { finding = true })
     BrowserPrompts(browser, onDownload)
     browser.fullScreen?.let { FullScreen(it, activity) }
 }

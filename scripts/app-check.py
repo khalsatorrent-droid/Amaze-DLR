@@ -103,7 +103,7 @@ class Site(http.server.BaseHTTPRequestHandler):
             file = os.path.join(MEDIA, path[len("/media/"):])
             if os.path.isfile(file):
                 return self.reply(200, open(file, "rb").read(), {"Content-Type": "text/plain"})
-        if path in ("/slow/big.bin", "/slow/boosted.bin", "/slow/patient.bin"):
+        if path in ("/slow/big.bin", "/slow/boosted.bin", "/slow/patient.bin", "/slow/nightly.bin"):
             return Slow.serve(self)
         if path == "/files":
             return self.reply(200, b"<html><head><title>Files</title><meta name=viewport content='width=device-width'></head><body style='font-size:22px'><p><a href='/small.torrent'>Small torrent</a></p>"
@@ -574,10 +574,89 @@ def other_sites():
         print("\n".join("   " + line for line in log.splitlines() if "dl " in line)[-2500:])
 
 
+def hours():
+    """Download hours: a download waits for them, and goes on when the rule is switched off."""
+    saved = lambda: "nightly.bin" in adb("shell", "ls", "/sdcard/Download/AmazeDLR/")
+    tap("^Settings$")
+    scroll_to("^Download hours$")
+    tap("^Download hours$")
+    rule = see("^Downloads run from")
+    print("   " + rule["text"] if rule else "")
+    # It must not be a time that the rule allows, which is the case while it is day in Tokyo.
+    now = int(adb("shell", "date", "+%H"))
+    if now >= 23 or now < 7:
+        adb("shell", "cmd", "alarm", "set-timezone", "Asia/Tokyo")
+        print("   the clock says " + adb("shell", "date").strip())
+    send(SITE + "/slow/nightly.bin")
+    time.sleep(3)
+    tap("^Downloads$")
+    see("Starts in your download hours")
+    shot("waits-for-its-hours")
+    if saved() or Slow.now > 0:
+        failures.append("the download did not wait for its hours")
+    tap("^Settings$")
+    scroll_to("^Download hours$")
+    tap("^Download hours$")
+    end = time.time() + 120
+    while time.time() < end and not saved():
+        time.sleep(1)
+    print(f"   after switching the rule off: {'saved' if saved() else 'not saved'}")
+    if not saved():
+        failures.append("the download did not start when the rule was switched off")
+
+
+def video_sites():
+    """Saves videos of sites that yt-dlp reads. Single ones may be gone, but not all of them."""
+    folder = "/sdcard/Download/AmazeDLR/"
+    worked = []
+    for name, link in (
+        ("X", "https://twitter.com/captainamerica/status/719944021058060289"),
+        ("TikTok", "https://www.tiktok.com/@barudakhb_/video/6984138651336838402"),
+        ("Instagram", "https://www.instagram.com/p/BQ0eAlwhDrw/"),
+        ("Facebook", "https://www.facebook.com/reel/1195289147628387"),
+        ("Dailymotion", "https://www.dailymotion.com/video/x5kesuj"),
+        ("Bluesky", "https://bsky.app/profile/bsky.app/post/3l3vgf77uco2g"),
+    ):
+        old = set(adb("shell", "ls", folder).splitlines())
+        began = time.time()
+        send(link)
+        # The first one also sets up the reader and gets its newest version.
+        found = wait("^\\d+p$|^HD$|^Original$|^Video 1|did not work|needs your login", 240)
+        shot("video-" + name)
+        print(f"   {name} after {time.time() - began:.0f} s: {words()}")
+        button = find("^Download \\d+ files") or find("^Download (\\d+p|HD|Original)")
+        if not button:
+            adb("shell", "input", "keyevent", "BACK")
+            time.sleep(1)
+            continue
+        press(button)
+        end = time.time() + 120
+        new = []
+        while time.time() < end and not new:
+            time.sleep(3)
+            new = [n for n in adb("shell", "ls", folder).splitlines() if n not in old and n.endswith((".mp4", ".webm")) and not n.startswith(".pending")]
+        time.sleep(5)
+        for file in new[:1]:
+            subprocess.run(["adb", "pull", folder + file, "video.bin"], capture_output=True, timeout=300)
+            out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,height:format=duration,size", "-of", "compact", "video.bin"], capture_output=True, text=True)
+            print(f"   {name}: {file}: " + (out.stdout + out.stderr).replace("\n", " ")[:300])
+            if "codec_name" in out.stdout and not out.stderr:
+                worked.append(name)
+        if not new:
+            print(f"   {name}: nothing was saved. {words()}")
+        tap("^Downloads$", 5)
+    shot("videos-saved")
+    print("   saved from: " + ", ".join(worked))
+    print("\n".join("   " + line[:230] for line in applog() if "video reader" in line or "failed" in line)[-4000:])
+    if len(worked) < 2:
+        failures.append("videos of other sites could not be saved")
+
+
 def youtube():
     """Only tells how it went: YouTube often refuses the addresses of data centers."""
     send("https://www.youtube.com/watch?v=jNQXAC9IVRw")
-    if wait("Sound only|YouTube did not work", 60):
+    # When the usual way fails, yt-dlp gets its turn, which takes longer.
+    if wait("Sound only|YouTube did not work", 240):
         shot("youtube")
         print("   YouTube: " + " | ".join(filter(None, (n.get("text") for n in nodes())))[:700])
     else:
@@ -722,8 +801,10 @@ def main():
     sys.exit(1 if failures else 0)
 
 
-# Two halves, which run side by side on two emulators.
-EXTRA = {"1": [lanes, boost, streams, files], "2": [charging, private_things, youtube, other_sites]}
+# Three parts, which run side by side on emulators of their own.
+EXTRA = {"1": [lanes, boost, streams, files], "2": [charging, hours, private_things, other_sites], "3": [video_sites, youtube],
+         # Before a release: what is new, on one emulator.
+         "release": [lanes, boost, charging, hours, video_sites]}
 
 if __name__ == "__main__":
     main()

@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.OndemandVideo
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tune
@@ -46,6 +47,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,11 +59,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.khalsatorrent.amazedlr.BuildConfig
 import com.khalsatorrent.amazedlr.core.AppSettings
 import com.khalsatorrent.amazedlr.core.Format
 import com.khalsatorrent.amazedlr.core.Links
 import com.khalsatorrent.amazedlr.core.ProxyGate
+import com.khalsatorrent.amazedlr.sites.YtDlp
 import com.khalsatorrent.amazedlr.ui.components.BrandMark
 import com.khalsatorrent.amazedlr.ui.components.GlassCard
 import com.khalsatorrent.amazedlr.ui.components.FilterPill
@@ -564,6 +568,14 @@ fun SettingsScreen(
                         title = "Parts written straight to the final file",
                         subtitle = "On Android 10+ files land in Downloads/AmazeDLR through MediaStore while pending. On Android 8–9 they use app-specific Downloads. No temp copies, no merge step.",
                         tint = palette.accentMint
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    val reader by YtDlp.version.collectAsStateWithLifecycle()
+                    InfoRow(
+                        icon = Icons.Rounded.OndemandVideo,
+                        title = "Video reader: yt-dlp" + reader?.let { " $it" }.orEmpty(),
+                        subtitle = "Finds the videos on Instagram, X, TikTok, Facebook and many other sites. While you use it, it gets its newest version from GitHub once a day (3 MB).",
+                        tint = palette.accentAmber
                     )
                     Spacer(Modifier.height(12.dp))
                     InfoRow(
