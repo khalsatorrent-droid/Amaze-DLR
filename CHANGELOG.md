@@ -4,6 +4,8 @@ Write what is new under "Unreleased". The Release workflow turns it into the not
 
 ## Unreleased
 
+## 1.8.1
+
 **Videos from Instagram, TikTok, X, Facebook and more.** Share a post with Amaze DLR, paste its link, or tap the green button in the browser, and choose the quality.
 
 - **Also:** Reddit, Vimeo, Dailymotion, Twitch clips and videos, Pinterest, LinkedIn, Bluesky, SoundCloud, TED, Internet Archive and others.

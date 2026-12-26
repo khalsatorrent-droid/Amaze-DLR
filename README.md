@@ -398,7 +398,7 @@ Settings → **Log** keeps a record of every search and lane: which proxies pass
 - **Video sites change often.** yt-dlp usually follows within days and the app fetches it by itself. YouTube videos for logged-in users only cannot be saved.
 - **Pictures** in posts are not saved, only videos and sound.
 - **Some sites refuse programs** (Bandcamp, for example). Play the video in the app's browser then; it usually shows up under "files found".
-- **Phones with an Intel processor** cannot use the released app since 2.0.0.
+- **Phones with an Intel processor** cannot use the released app since 1.8.1.
 - **Google logins** are often refused inside other apps, so files on Google Drive that are only shared with you may not work.
 - **TeraBox** changes its site often and sometimes asks to prove that a person is there. Then open the link in the app's browser and use the buttons there.
 - **No proxy authentication.** The Proxifly and IPLocate free feeds are unauthenticated; authenticated proxies are not supported.
