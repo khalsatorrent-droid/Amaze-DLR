@@ -345,7 +345,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ### Releasing a new version
 
-**Actions → Release → Run workflow**, choose patch, minor or major, done. See [`docs/RELEASING.md`](docs/RELEASING.md), including the one-time signing key setup.
+**Actions → Publish → Run workflow** tries the app on a test phone and publishes it. **Actions → Release** publishes without the test phone. See [`docs/RELEASING.md`](docs/RELEASING.md), including the one-time signing key setup.
 
 The repository does not contain a signing key. A local `./gradlew :app:assembleRelease` produces an unsigned APK unless `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` are set. Minification is disabled by default; see `app/proguard-rules.pro` for the keep rules if you enable it.
 

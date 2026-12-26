@@ -1,0 +1,64 @@
+name: Publish
+
+# Does everything for a new version with one tap:
+#   Actions tab -> Publish -> Run workflow -> Run workflow
+#
+# 1. Installs the app on a test phone (an emulator) and uses it.
+# 2. Only if that worked: raises the version, runs the tests, builds and signs the APK,
+#    and publishes the release with the notes under "Unreleased" in CHANGELOG.md.
+#
+# When a step fails nothing is published. It never runs by itself.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The new version. It must be higher than the last one.
+        default: "2.0.0"
+        required: true
+      test:
+        description: Try the app on a test phone first (about 25 minutes)
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  look:
+    name: Is this version new?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Write the version like 2.0.0"; exit 1; }
+          if gh release view "v$VERSION" > /dev/null 2>&1; then
+            echo "::error::v$VERSION is already published. There is nothing to do."; exit 1
+          fi
+
+  check:
+    name: Try the app
+    needs: look
+    if: ${{ inputs.test }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/app-check.yml
+    with:
+      only: release
+
+  release:
+    name: Publish
+    needs: [look, check]
+    if: ${{ !cancelled() && needs.look.result == 'success' && (needs.check.result == 'success' || needs.check.result == 'skipped') }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      bump: ${{ inputs.version }}
+    secrets: inherit

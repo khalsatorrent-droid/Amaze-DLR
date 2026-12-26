@@ -4,13 +4,18 @@ name: App check
 # file behind a login, switches tabs, and looks for crashes. Screenshots are in the log.
 #
 # An emulator is a lot of work for GitHub's free machines, so this runs only when someone
-# starts it: once before a release, not for every change.
+# starts it: once before a release (see publish.yml), not for every change.
 
 on:
   workflow_dispatch:
     inputs:
       only:
         description: Try only one part of the app, by the name of its function in scripts/app-check.py
+        required: false
+  workflow_call:
+    inputs:
+      only:
+        type: string
         required: false
 
 permissions:
@@ -23,7 +28,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:

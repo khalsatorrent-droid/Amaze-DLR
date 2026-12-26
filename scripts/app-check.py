@@ -802,7 +802,9 @@ def main():
 
 
 # Three parts, which run side by side on emulators of their own.
-EXTRA = {"1": [lanes, boost, streams, files], "2": [charging, hours, private_things, other_sites], "3": [video_sites, youtube]}
+EXTRA = {"1": [lanes, boost, streams, files], "2": [charging, hours, private_things, other_sites], "3": [video_sites, youtube],
+         # Before a release: what is new, on one emulator.
+         "release": [lanes, boost, charging, hours, video_sites]}
 
 if __name__ == "__main__":
     main()

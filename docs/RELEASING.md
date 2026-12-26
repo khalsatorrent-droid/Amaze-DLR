@@ -1,5 +1,13 @@
 # Releasing a new version
 
+## With one tap
+
+Open **Actions → Publish → Run workflow**, check the version, and tap **Run workflow**. It tries the app on a test phone and publishes the release if everything worked. That takes about 35 minutes.
+
+If the test fails because of something outside the app, such as a video site that is down, switch the test off and run it again.
+
+## Without the test phone
+
 1. Optional: write what is new under "Unreleased" in [`CHANGELOG.md`](../CHANGELOG.md).
 2. Open **Actions → Release → Run workflow**.
 3. Choose **patch**, **minor** or **major** and tap **Run workflow**.
