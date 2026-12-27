@@ -4,6 +4,15 @@ Write what is new under "Unreleased". The Release workflow turns it into the not
 
 ## Unreleased
 
+**Redesigned UI, inspired by [Maglev](https://github.com/Kaos599/Maglev).** Flat surfaces with hairline borders, short ease-out motion, text status labels, 44dp touch targets and a calmer palette in dark and light themes.
+
+- **Searchable settings** with grouped cards, a clearer Boost card and a confirmation before resetting all settings. Search understands section names such as "privacy" and "network".
+- **Downloads:** a live speed card with a graph, filterable list, clearer lane strip and expandable lane details.
+- **Proxy pool:** status card, scan progress and validated proxies sorted by measured speed.
+- **Browser, sheets and dialogs:** flat address bar, styled tabs and consistent flat dialogs, sheets and text fields.
+- **Bottom navigation** uses text badges ("New", counts) instead of unexplained dots.
+- **Unlimited mobile data in Boost:** Boost now offers **Unlimited** as the first limit choice, so mobile data can be used without a cap while Boost is on. The app still pauses Boost while roaming, on a VPN, and with Data Saver or battery saver on.
+
 ## 1.8.1
 
 **Videos from Instagram, TikTok, X, Facebook and more.** Share a post with Amaze DLR, paste its link, or tap the green button in the browser, and choose the quality.

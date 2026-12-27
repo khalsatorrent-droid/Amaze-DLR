@@ -16,13 +16,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudQueue
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Icon
@@ -32,10 +31,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,16 +43,18 @@ import com.khalsatorrent.amazedlr.core.Format
 import com.khalsatorrent.amazedlr.core.Links
 import com.khalsatorrent.amazedlr.core.ProxyCandidate
 import com.khalsatorrent.amazedlr.core.ProxyScanState
+import com.khalsatorrent.amazedlr.ui.components.AmazeCard
 import com.khalsatorrent.amazedlr.ui.components.AmazeProgressBar
-import com.khalsatorrent.amazedlr.ui.components.GlassCard
-import com.khalsatorrent.amazedlr.ui.components.GradientButton
 import com.khalsatorrent.amazedlr.ui.components.InfoRow
-import com.khalsatorrent.amazedlr.ui.components.OutlinedActionButton
+import com.khalsatorrent.amazedlr.ui.components.PrimaryButton
 import com.khalsatorrent.amazedlr.ui.components.ProxyRadar
+import com.khalsatorrent.amazedlr.ui.components.SecondaryButton
 import com.khalsatorrent.amazedlr.ui.components.SectionTitle
 import com.khalsatorrent.amazedlr.ui.components.StatusPill
 import com.khalsatorrent.amazedlr.ui.theme.AmazePalette
 import com.khalsatorrent.amazedlr.ui.theme.LocalAmazePalette
+import com.khalsatorrent.amazedlr.ui.theme.Radius
+import com.khalsatorrent.amazedlr.ui.theme.Spacing
 import com.khalsatorrent.amazedlr.ui.theme.TnumStyle
 import kotlin.math.max
 
@@ -83,12 +82,12 @@ fun ProxiesScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 18.dp)
+            .padding(horizontal = Spacing.lg)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 12.dp, bottom = 14.dp),
+                .padding(top = Spacing.md, bottom = Spacing.md),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
@@ -98,19 +97,20 @@ fun ProxiesScreen(
                     color = palette.textPrimary
                 )
                 Text(
-                    text = "Proxifly + IPLocate live feeds · speed-tested before every use",
+                    text = "Proxifly + IPLocate live feeds, speed-tested before every use",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            StatusPill("≥ ${Format.formatMbps(gate)}", palette.accentAmber)
+            Spacer(Modifier.width(Spacing.sm))
+            StatusPill("≥ ${Format.formatMbps(gate)} gate", palette.warning)
         }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(Spacing.md),
             contentPadding = PaddingValues(bottom = 28.dp)
         ) {
             item(key = "scanner") {
@@ -137,9 +137,9 @@ fun ProxiesScreen(
                     subtitle = if (found.isEmpty()) {
                         "Proxies appear here only after they pass the speed gate"
                     } else {
-                        "Sorted by measured throughput · cached up to 20 minutes, always re-tested"
+                        "Sorted by measured speed · cached up to 20 minutes, always re-tested"
                     },
-                    modifier = Modifier.padding(top = 2.dp)
+                    modifier = Modifier.padding(top = Spacing.xs)
                 )
             }
 
@@ -164,53 +164,55 @@ fun ProxiesScreen(
             }
 
             item(key = "how") {
-                GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(18.dp)) {
+                AmazeCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Spacing.lg)) {
                     Text(
-                        text = "HOW THE GATE WORKS",
-                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp),
-                        color = palette.accentCyan
+                        text = "How the gate works",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = palette.textPrimary
                     )
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(Spacing.md))
                     InfoRow(
                         icon = Icons.Rounded.CloudQueue,
                         title = "1 · Live Proxifly + IPLocate feeds",
                         subtitle = "Proxifly contributes HTTP, HTTPS, SOCKS5 and SOCKS4 entries with anonymity ratings; IPLocate adds a larger HTTP, SOCKS5 and SOCKS4 pool refreshed every 30 minutes. Each scan tries every kind of proxy and quickly shifts towards the lists that are working best right now.",
-                        tint = palette.accentMint
+                        tint = palette.accent
                     )
-                    Spacer(Modifier.height(13.dp))
+                    Spacer(Modifier.height(Spacing.md))
                     InfoRow(
                         icon = Icons.Rounded.Bolt,
                         title = "2 · Real Range speed test",
                         subtitle = "The app knocks at 100 addresses at a time. Those that answer must then deliver a real part of your file at ${Format.formatMbps(gate)} or more. Test and download are one, so nothing is wasted.",
-                        tint = palette.accentCyan
+                        tint = palette.download
                     )
-                    Spacer(Modifier.height(13.dp))
+                    Spacer(Modifier.height(Spacing.md))
                     InfoRow(
                         icon = Icons.Rounded.Shield,
                         title = "3 · Freshness and diversity",
                         subtitle = "Proxies are remembered for a day with the speed they really delivered, and tried first. Slow ones make room for faster ones during a download. Lanes are spread across different /16 subnets so one flaky host cannot take down several lanes at once.",
-                        tint = palette.accentViolet
+                        tint = palette.violet
                     )
-                    Spacer(Modifier.height(13.dp))
+                    Spacer(Modifier.height(Spacing.md))
                     InfoRow(
                         icon = Icons.Rounded.CheckCircle,
                         title = "4 · Honest fallback",
                         subtitle = "Free proxies are volatile. When fewer than ${(settings.connections - 1)} qualify, unused lanes become amber direct-fallback lanes instead of pretending a slow proxy is fast.",
-                        tint = palette.accentAmber
+                        tint = palette.warning
                     )
-                    Spacer(Modifier.height(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedActionButton(
+                    Spacer(Modifier.height(Spacing.md))
+                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                        SecondaryButton(
                             text = "Proxifly list",
                             onClick = { openUrl(Links.PROXIFLY_SOURCE) },
                             icon = Icons.AutoMirrored.Rounded.OpenInNew,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            horizontalPadding = Spacing.sm
                         )
-                        OutlinedActionButton(
+                        SecondaryButton(
                             text = "IPLocate list",
                             onClick = { openUrl(Links.IPLOCATE_SOURCE) },
                             icon = Icons.AutoMirrored.Rounded.OpenInNew,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            horizontalPadding = Spacing.sm
                         )
                     }
                 }
@@ -245,34 +247,29 @@ private fun ScannerHeroCard(
     } else {
         "Pull free proxies from Proxifly and IPLocate and keep only the ones that sustain ${Format.formatMbps(gate)} on a real file."
     }
-    val shape = RoundedCornerShape(28.dp)
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(Brush.linearGradient(listOf(palette.heroTop, palette.heroBottom)))
-            .border(
-                1.dp,
-                Brush.linearGradient(listOf(palette.cardBorderTop, palette.cardBorderBottom)),
-                shape
-            )
-            .padding(18.dp)
-    ) {
+    AmazeCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Spacing.lg)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(
-                    text = "PROXY SCANNER",
-                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.25.sp),
-                    color = if (scan.active) palette.accentAmber else palette.accentCyan
-                )
-                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "Proxy scanner",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.textSecondary
+                    )
+                    Spacer(Modifier.width(Spacing.sm))
+                    StatusPill(
+                        text = if (scan.active) "Scanning" else if (foundCount > 0) "Ready" else "Idle",
+                        color = if (scan.active) palette.warning else if (foundCount > 0) palette.accent else palette.textSecondary
+                    )
+                }
+                Spacer(Modifier.height(Spacing.xs))
                 Text(
                     text = title,
                     style = MaterialTheme.typography.headlineSmall,
                     color = palette.textPrimary
                 )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(Spacing.xs))
                 Text(
                     text = message,
                     style = MaterialTheme.typography.bodySmall,
@@ -281,16 +278,16 @@ private fun ScannerHeroCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(Spacing.sm))
             ProxyRadar(
-                modifier = Modifier.size(118.dp),
+                modifier = Modifier.size(112.dp),
                 active = scan.active,
                 foundCount = max(foundCount, if (scan.active) 1 else 0)
             )
         }
 
         if (scan.active || scan.totalCandidates > 0 || scan.tested > 0) {
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(Spacing.md))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = "Tested ${scan.tested}/${if (scan.totalCandidates > 0) scan.totalCandidates.toString() else "…"}",
@@ -301,27 +298,27 @@ private fun ScannerHeroCard(
                 Text(
                     text = "found $foundCount${if (scan.target > 0) "/${scan.target}" else ""} · ${Format.formatDuration(scan.elapsedMs)}",
                     style = MaterialTheme.typography.labelSmall.merge(TnumStyle),
-                    color = if (foundCount > 0) palette.accentMint else palette.accentAmber,
+                    color = if (foundCount > 0) palette.accent else palette.warning,
                     maxLines = 1
                 )
             }
-            Spacer(Modifier.height(7.dp))
+            Spacer(Modifier.height(Spacing.sm))
             AmazeProgressBar(
                 progress = if (scan.totalCandidates > 0) scan.tested.toFloat() / scan.totalCandidates.toFloat() else 0f,
                 modifier = Modifier.fillMaxWidth(),
-                height = 7.dp,
-                colors = if (scan.active) palette.gradientWarm else palette.gradientPrimary,
+                height = 6.dp,
+                color = if (scan.active) palette.warning else palette.download,
                 indeterminate = scan.active && scan.totalCandidates <= 0
             )
         }
 
-        Spacer(Modifier.height(14.dp))
-        GradientButton(
+        Spacer(Modifier.height(Spacing.md))
+        PrimaryButton(
             text = if (scan.active) "Scanning…" else "Scan now",
             onClick = onScan,
             icon = Icons.Rounded.Refresh,
             enabled = !scan.active,
-            height = 46.dp,
+            height = 48.dp,
             modifier = Modifier.fillMaxWidth()
         )
     }
@@ -334,26 +331,26 @@ private fun ScanStatsCard(
     gate: Double,
     palette: AmazePalette
 ) {
-    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+    AmazeCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Spacing.md)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             ProxyStat(
                 value = foundCount.toString(),
                 label = "QUALIFYING",
-                color = palette.accentMint,
+                color = palette.accent,
                 modifier = Modifier.weight(1f)
             )
             StatDivider(palette)
             ProxyStat(
                 value = if (bestSpeed > 0.0) Format.formatMbps(bestSpeed) else "—",
                 label = "BEST MEASURED",
-                color = palette.accentCyan,
+                color = palette.download,
                 modifier = Modifier.weight(1.2f)
             )
             StatDivider(palette)
             ProxyStat(
                 value = "≥ ${Format.formatMbps(gate)}",
                 label = "SPEED GATE",
-                color = palette.accentAmber,
+                color = palette.warning,
                 modifier = Modifier.weight(1f)
             )
         }
@@ -378,7 +375,7 @@ private fun ProxyStat(
         Spacer(Modifier.height(2.dp))
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, letterSpacing = 0.7.sp),
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, letterSpacing = 0.6.sp),
             color = palette.textTertiary,
             maxLines = 1,
             textAlign = TextAlign.Center
@@ -391,8 +388,8 @@ private fun StatDivider(palette: AmazePalette) {
     Box(
         modifier = Modifier
             .width(1.dp)
-            .height(30.dp)
-            .background(palette.cardBorderTop)
+            .height(28.dp)
+            .background(palette.border)
     )
 }
 
@@ -403,38 +400,37 @@ private fun EmptyProxyCard(
     onScan: () -> Unit,
     palette: AmazePalette
 ) {
-    GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(18.dp)) {
+    AmazeCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Spacing.lg)) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             ProxyRadar(
-                modifier = Modifier.size(136.dp),
+                modifier = Modifier.size(124.dp),
                 active = scan.active,
                 foundCount = 0
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(Spacing.sm))
             Text(
                 text = if (scan.active) "Listening for fast proxies…" else "No qualifying proxies yet",
                 style = MaterialTheme.typography.titleMedium,
                 color = palette.textPrimary,
                 textAlign = TextAlign.Center
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(Spacing.xs))
             Text(
                 text = scan.message ?: "Free proxies churn constantly and most cannot hold ${Format.formatMbps(gate)}. Amaze DLR never lowers the bar — amber direct-fallback lanes keep downloads moving when the free lists come up short.",
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.textSecondary,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 4.dp)
+                textAlign = TextAlign.Center
             )
             if (!scan.active) {
-                Spacer(Modifier.height(14.dp))
-                GradientButton(
+                Spacer(Modifier.height(Spacing.md))
+                PrimaryButton(
                     text = "Run a fresh scan",
                     onClick = onScan,
                     icon = Icons.Rounded.Refresh,
-                    height = 46.dp
+                    height = 48.dp
                 )
             }
         }
@@ -449,42 +445,34 @@ private fun ProxyCard(
     palette: AmazePalette
 ) {
     val protocolColor = when (proxy.protocol.lowercase()) {
-        "socks5" -> palette.accentCyan
-        "http" -> palette.accentMint
-        "socks4" -> palette.accentAmber
+        "socks5" -> palette.download
+        "http" -> palette.accent
+        "socks4" -> palette.warning
         else -> palette.textSecondary
     }
     val quality = (proxy.speedMbps / maxSpeed).toFloat().coerceIn(0.07f, 1f)
-    GlassCard(
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(14.dp),
-        shape = RoundedCornerShape(20.dp)
-    ) {
+    AmazeCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Spacing.md)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(11.dp))
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(Radius.sm))
                     .background(protocolColor.copy(alpha = 0.14f))
-                    .border(1.dp, protocolColor.copy(alpha = 0.30f), RoundedCornerShape(11.dp)),
+                    .border(1.dp, protocolColor.copy(alpha = 0.34f), RoundedCornerShape(Radius.sm)),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = Format.protocolLabel(proxy.protocol),
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, letterSpacing = 0.2.sp, fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold).merge(TnumStyle),
                     color = protocolColor,
                     maxLines = 1
                 )
             }
-            Spacer(Modifier.width(11.dp))
+            Spacer(Modifier.width(Spacing.md))
             Column(Modifier.weight(1f)) {
                 Text(
                     text = proxy.displayHost,
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
-                    ),
+                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold).merge(TnumStyle),
                     color = palette.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -503,12 +491,12 @@ private fun ProxyCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(Spacing.sm))
             Column(horizontalAlignment = Alignment.End) {
                 Text(
                     text = Format.formatMbps(proxy.speedMbps),
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold).merge(TnumStyle),
-                    color = palette.accentMint,
+                    color = palette.accent,
                     maxLines = 1
                 )
                 Text(
@@ -519,22 +507,19 @@ private fun ProxyCard(
                 )
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(Spacing.sm))
         AmazeProgressBar(
             progress = quality,
             modifier = Modifier.fillMaxWidth(),
             height = 4.dp,
-            colors = listOf(protocolColor.copy(alpha = 0.70f), protocolColor),
+            color = protocolColor,
             trackColor = palette.track
         )
-        Spacer(Modifier.height(6.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "clears the ${Format.formatMbps(gate)} gate",
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 0.2.sp),
-                color = palette.textTertiary,
-                modifier = Modifier.weight(1f)
-            )
-        }
+        Spacer(Modifier.height(Spacing.sm))
+        Text(
+            text = "Clears the ${Format.formatMbps(gate)} gate",
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+            color = palette.textTertiary
+        )
     }
 }

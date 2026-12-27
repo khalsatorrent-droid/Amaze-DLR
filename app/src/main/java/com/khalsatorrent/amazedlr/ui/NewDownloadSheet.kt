@@ -2,9 +2,9 @@ package com.khalsatorrent.amazedlr.ui
 
 import android.content.ClipboardManager
 import android.content.Context
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.activity.compose.rememberLauncherForActivityResult
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -32,7 +32,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -44,8 +43,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -54,19 +51,22 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.CircleShape
 import com.khalsatorrent.amazedlr.core.AppSettings
 import com.khalsatorrent.amazedlr.core.Batch
 import com.khalsatorrent.amazedlr.core.Format
+import com.khalsatorrent.amazedlr.ui.components.AmazeCard
 import com.khalsatorrent.amazedlr.ui.components.CircleIconButton
 import com.khalsatorrent.amazedlr.ui.components.FilterPill
-import com.khalsatorrent.amazedlr.ui.components.GlassCard
-import com.khalsatorrent.amazedlr.ui.components.GradientButton
-import com.khalsatorrent.amazedlr.ui.components.OutlinedActionButton
+import com.khalsatorrent.amazedlr.ui.components.PrimaryButton
+import com.khalsatorrent.amazedlr.ui.components.SecondaryButton
+import com.khalsatorrent.amazedlr.ui.components.SheetHandle
+import com.khalsatorrent.amazedlr.ui.components.SheetShape
 import com.khalsatorrent.amazedlr.ui.components.StatusPill
+import com.khalsatorrent.amazedlr.ui.components.amazeTextFieldColors
 import com.khalsatorrent.amazedlr.ui.screens.pickTime
 import com.khalsatorrent.amazedlr.ui.theme.LocalAmazePalette
+import com.khalsatorrent.amazedlr.ui.theme.Radius
+import com.khalsatorrent.amazedlr.ui.theme.Spacing
 import kotlinx.coroutines.launch
 
 private data class QuickLink(val label: String, val url: String)
@@ -128,35 +128,20 @@ fun NewDownloadSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = palette.cardBottom,
+        containerColor = palette.surface,
         contentColor = palette.textPrimary,
         tonalElevation = 0.dp,
-        scrimColor = palette.scrim.copy(alpha = 0.72f),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        dragHandle = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp, bottom = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Spacer(
-                    modifier = Modifier
-                        .width(42.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(palette.textTertiary.copy(alpha = 0.55f))
-                )
-            }
-        }
+        scrimColor = palette.scrim.copy(alpha = 0.68f),
+        shape = SheetShape,
+        dragHandle = { SheetHandle() }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .imePadding()
-                .padding(horizontal = 22.dp)
-                .padding(top = 6.dp, bottom = 22.dp)
+                .padding(horizontal = Spacing.xl)
+                .padding(top = Spacing.xs, bottom = Spacing.xl)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -172,6 +157,7 @@ fun NewDownloadSheet(
                         color = palette.textSecondary
                     )
                 }
+                Spacer(Modifier.width(Spacing.sm))
                 CircleIconButton(
                     icon = Icons.Rounded.Close,
                     contentDescription = "Close",
@@ -180,7 +166,7 @@ fun NewDownloadSheet(
                 )
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(Spacing.lg))
             OutlinedTextField(
                 value = url,
                 onValueChange = {
@@ -215,56 +201,33 @@ fun NewDownloadSheet(
                     {
                         Text(
                             text = error ?: "",
-                            color = palette.accentRed
+                            color = palette.danger
                         )
                     }
                 } else null,
                 minLines = 1,
                 maxLines = 5,
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(Radius.md),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Uri,
                     imeAction = ImeAction.Go
                 ),
                 keyboardActions = KeyboardActions(onGo = { submit() }),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = palette.textPrimary,
-                    unfocusedTextColor = palette.textPrimary,
-                    focusedContainerColor = palette.inputBackground,
-                    unfocusedContainerColor = palette.inputBackground,
-                    errorContainerColor = palette.inputBackground,
-                    cursorColor = palette.accentMint,
-                    focusedBorderColor = palette.accentMint,
-                    unfocusedBorderColor = palette.cardBorderTop,
-                    errorBorderColor = palette.accentRed,
-                    focusedLabelColor = palette.accentMint,
-                    unfocusedLabelColor = palette.textSecondary,
-                    errorLabelColor = palette.accentRed,
-                    focusedLeadingIconColor = palette.accentMint,
-                    unfocusedLeadingIconColor = palette.textSecondary,
-                    focusedTrailingIconColor = palette.accentMint,
-                    unfocusedTrailingIconColor = palette.textSecondary,
-                    focusedPlaceholderColor = palette.textTertiary,
-                    unfocusedPlaceholderColor = palette.textTertiary,
-                    errorCursorColor = palette.accentRed,
-                    errorSupportingTextColor = palette.accentRed,
-                    focusedSupportingTextColor = palette.textSecondary,
-                    unfocusedSupportingTextColor = palette.textSecondary
-                )
+                colors = amazeTextFieldColors()
             )
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(Spacing.md))
             Text(
-                text = "QUICK TEST LINKS",
-                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.1.sp),
-                color = palette.textTertiary
+                text = "Quick test links",
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.textSecondary
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(Spacing.xs))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
             ) {
                 QUICK_LINKS.forEach { link ->
                     FilterPill(
@@ -278,30 +241,30 @@ fun NewDownloadSheet(
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
-            GlassCard(
+            Spacer(Modifier.height(Spacing.md))
+            AmazeCard(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                contentPadding = PaddingValues(15.dp)
+                contentPadding = PaddingValues(Spacing.md)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = "THIS DOWNLOAD WILL USE",
-                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.1.sp),
-                        color = palette.accentMint,
+                        text = "This download will use",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = palette.textPrimary,
                         modifier = Modifier.weight(1f)
                     )
+                    Spacer(Modifier.width(Spacing.sm))
                     StatusPill(
                         text = if (settings.wifiOnly) "Wi-Fi only" else "Any network",
-                        color = if (settings.wifiOnly) palette.accentAmber else palette.accentCyan
+                        color = if (settings.wifiOnly) palette.warning else palette.download
                     )
                 }
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Spacer(Modifier.height(Spacing.sm))
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                     FilterPill(text = "With proxies", selected = useProxies, onClick = { useProxies = true })
                     FilterPill(text = "Without proxies", selected = !useProxies, onClick = { useProxies = false })
                 }
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(Spacing.sm))
                 Text(
                     text = buildString {
                         if (!useProxies) {
@@ -320,33 +283,35 @@ fun NewDownloadSheet(
                 )
             }
 
-            Spacer(Modifier.height(16.dp))
-            GradientButton(
+            Spacer(Modifier.height(Spacing.lg))
+            PrimaryButton(
                 text = if (links.size > 1) "Download ${links.size} files" else "Start download",
                 onClick = { submit() },
                 icon = Icons.Rounded.Bolt,
                 enabled = url.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
-                height = 56.dp
+                height = 52.dp
             )
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedActionButton(
+            Spacer(Modifier.height(Spacing.sm))
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                SecondaryButton(
                     text = "Start later…",
                     onClick = { if (links.isEmpty()) submit() else pickTime(context) { submit(it) } },
                     enabled = url.isNotBlank(),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    horizontalPadding = Spacing.sm
                 )
-                OutlinedActionButton(
+                SecondaryButton(
                     text = "Links from a file",
                     onClick = { picker.launch(arrayOf("text/*", "application/octet-stream")) },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    horizontalPadding = Spacing.sm
                 )
             }
-            Spacer(Modifier.height(9.dp))
+            Spacer(Modifier.height(Spacing.sm))
             Text(
-                text = "Parts are written straight into the final file in Downloads/AmazeDLR — no merge step.",
-                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.15.sp, fontWeight = FontWeight.Normal, lineHeight = 15.sp, fontSize = 10.5.sp),
+                text = "Parts are written straight into the final file in Downloads/AmazeDLR. No merge step.",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Normal, lineHeight = 15.sp),
                 color = palette.textTertiary,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth()

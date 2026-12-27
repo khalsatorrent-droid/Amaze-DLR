@@ -17,10 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -30,12 +28,17 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.khalsatorrent.amazedlr.ui.theme.AmazePalette
 import com.khalsatorrent.amazedlr.ui.theme.LocalAmazePalette
+import com.khalsatorrent.amazedlr.ui.theme.Motion
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 
+/**
+ * Flat screen background: one solid fill plus a faint pixel dot grid.
+ * No glows, no gradients, nothing that competes with the content.
+ */
 @Composable
-fun AuroraBackground(
+fun AmazeBackground(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
@@ -43,56 +46,19 @@ fun AuroraBackground(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(palette.background, palette.backgroundAlt, palette.background)
-                )
-            )
+            .background(palette.background)
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val mintCenter = Offset(w * 0.05f, h * 0.02f)
-            val blueCenter = Offset(w * 1.02f, h * 0.26f)
-            val violetCenter = Offset(w * 0.32f, h * 1.02f)
-
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(palette.glowMint, palette.glowMint.copy(alpha = 0f)),
-                    center = mintCenter,
-                    radius = w * 0.95f
-                ),
-                radius = w * 0.95f,
-                center = mintCenter
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(palette.glowBlue, palette.glowBlue.copy(alpha = 0f)),
-                    center = blueCenter,
-                    radius = w * 0.85f
-                ),
-                radius = w * 0.85f,
-                center = blueCenter
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(palette.glowViolet, palette.glowViolet.copy(alpha = 0f)),
-                    center = violetCenter,
-                    radius = w * 1.0f
-                ),
-                radius = w * 1.0f,
-                center = violetCenter
-            )
-
-            val step = 34.dp.toPx()
-            var y = step
-            while (y < h) {
-                drawLine(
-                    color = palette.grid,
-                    start = Offset(0f, y),
-                    end = Offset(w, y),
-                    strokeWidth = 1f
-                )
+            val step = 28.dp.toPx()
+            val dot = 1.5.dp.toPx()
+            val color = palette.textPrimary.copy(alpha = if (palette.isDark) 0.05f else 0.045f)
+            var y = step / 2f
+            while (y < size.height) {
+                var x = step / 2f
+                while (x < size.width) {
+                    drawRect(color = color, topLeft = Offset(x - dot / 2f, y - dot / 2f), size = Size(dot, dot))
+                    x += step
+                }
                 y += step
             }
         }
@@ -100,6 +66,7 @@ fun AuroraBackground(
     }
 }
 
+/** Flat tile mark with a download arrow and a small plus. [glow] draws an active outline ring. */
 @Composable
 fun BrandMark(
     modifier: Modifier = Modifier,
@@ -112,37 +79,24 @@ fun BrandMark(
         val canvasH = this.size.height
         val s = min(canvasW, canvasH)
         val topLeft = Offset((canvasW - s) / 2f, (canvasH - s) / 2f)
-        val corner = CornerRadius(s * 0.30f, s * 0.30f)
+        val corner = CornerRadius(s * 0.26f, s * 0.26f)
         if (glow) {
             drawRoundRect(
-                color = palette.accentMint.copy(alpha = 0.22f),
-                topLeft = Offset(topLeft.x - s * 0.10f, topLeft.y - s * 0.06f),
-                size = Size(s * 1.20f, s * 1.20f),
-                cornerRadius = CornerRadius(s * 0.40f, s * 0.40f)
+                color = palette.accent.copy(alpha = 0.55f),
+                topLeft = Offset(topLeft.x - s * 0.07f, topLeft.y - s * 0.07f),
+                size = Size(s * 1.14f, s * 1.14f),
+                cornerRadius = CornerRadius(s * 0.32f, s * 0.32f),
+                style = Stroke(width = s * 0.055f)
             )
         }
         drawRoundRect(
-            brush = Brush.linearGradient(
-                colors = palette.gradientPrimary,
-                start = topLeft,
-                end = Offset(topLeft.x + s, topLeft.y + s)
-            ),
-            topLeft = topLeft,
-            size = Size(s, s),
-            cornerRadius = corner
-        )
-        drawRoundRect(
-            brush = Brush.linearGradient(
-                colors = listOf(Color.White.copy(alpha = 0.30f), Color.Transparent),
-                start = topLeft,
-                end = Offset(topLeft.x + s * 0.7f, topLeft.y + s * 0.6f)
-            ),
+            color = palette.accent,
             topLeft = topLeft,
             size = Size(s, s),
             cornerRadius = corner
         )
 
-        val ink = Color(0xFF06101D)
+        val ink = palette.onAccent
         val stroke = s * 0.085f
         val cx = topLeft.x + s * 0.5f
         val arrow = Path().apply {
@@ -170,26 +124,23 @@ fun BrandMark(
         }
         drawPath(
             path = spark,
-            color = Color.White.copy(alpha = 0.95f),
-            style = Stroke(width = s * 0.038f, cap = StrokeCap.Round)
+            color = ink,
+            style = Stroke(width = s * 0.036f, cap = StrokeCap.Round)
         )
     }
 }
 
+/**
+ * Empty-state drawing: a pixel download arrow in a flat tile, a few spare pixels and a row of
+ * lane blocks. It is a still picture, so nothing waits on an animation.
+ */
 @Composable
 fun EmptyDownloadsArt(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalAmazePalette.current
-    val transition = rememberInfiniteTransition(label = "empty_art")
-    val orbit by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(22000, easing = LinearEasing), RepeatMode.Restart),
-        label = "orbit"
-    )
     Canvas(modifier = modifier) {
-        drawAuroraDownloadMotif(palette = palette, orbitDegrees = orbit, active = false)
+        drawEmptyMotif(palette)
     }
 }
 
@@ -204,7 +155,10 @@ fun ProxyRadar(
     val spin by transition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(2800, easing = LinearEasing), RepeatMode.Restart),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = Motion.LOOP, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
         label = "spin"
     )
     Canvas(modifier = modifier) {
@@ -212,119 +166,83 @@ fun ProxyRadar(
     }
 }
 
-private fun DrawScope.drawAuroraDownloadMotif(
-    palette: AmazePalette,
-    orbitDegrees: Float,
-    active: Boolean
-) {
+private fun DrawScope.drawEmptyMotif(palette: AmazePalette) {
     val w = size.width
     val h = size.height
+    val unit = min(w / 16f, h / 13f)
     val cx = w / 2f
-    val cy = h * 0.50f
-    val unit = min(w, h)
-    val bigR = unit * 0.36f
+    val cy = h * 0.47f
+    val pixel = unit * 0.72f
+    val gap = unit * 0.10f
 
-    // Outer orbit ring with gradient stroke.
-    drawCircle(
-        brush = Brush.sweepGradient(
-            colors = palette.gradientAurora + palette.gradientAurora.first(),
-            center = Offset(cx, cy)
-        ),
-        radius = bigR,
-        center = Offset(cx, cy),
-        alpha = 0.45f,
-        style = Stroke(width = unit * 0.012f)
-    )
-    drawCircle(
-        brush = Brush.sweepGradient(
-            colors = palette.gradientAurora + palette.gradientAurora.first(),
-            center = Offset(cx, cy)
-        ),
-        radius = bigR * 0.70f,
-        center = Offset(cx, cy),
-        alpha = 0.32f,
-        style = Stroke(
-            width = unit * 0.008f,
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(unit * 0.025f, unit * 0.03f))
-        )
-    )
-
-    // Orbiting proxy nodes.
-    val nodeColors = listOf(palette.accentMint, palette.accentAmber, palette.accentCyan, palette.accentViolet)
-    for (i in 0 until 4) {
-        val angle = Math.toRadians((orbitDegrees + i * 97f + 20f).toDouble())
-        val radius = if (i % 2 == 0) bigR else bigR * 0.70f
-        val px = cx + cos(angle).toFloat() * radius
-        val py = cy + sin(angle).toFloat() * radius
-        val color = nodeColors[i]
-        drawCircle(color = color.copy(alpha = 0.18f), radius = unit * 0.042f, center = Offset(px, py))
-        drawCircle(color = color, radius = unit * 0.018f, center = Offset(px, py))
-    }
-
-    // Central gradient tile.
-    val tile = unit * 0.325f
-    val tileTopLeft = Offset(cx - tile / 2f, cy - tile / 2f)
+    // Main download tile.
+    val tileSide = unit * 6.8f
+    val tileTop = Offset(cx - tileSide / 2f, cy - tileSide / 2f)
     drawRoundRect(
-        color = palette.accentMint.copy(alpha = 0.14f),
-        topLeft = Offset(tileTopLeft.x - tile * 0.12f, tileTopLeft.y - tile * 0.06f),
-        size = Size(tile * 1.24f, tile * 1.24f),
-        cornerRadius = CornerRadius(tile * 0.42f, tile * 0.42f)
+        color = palette.accent,
+        topLeft = tileTop,
+        size = Size(tileSide, tileSide),
+        cornerRadius = CornerRadius(unit * 1.2f, unit * 1.2f)
     )
-    rotate(degrees = -6f, pivot = Offset(cx, cy)) {
-        drawRoundRect(
-            brush = Brush.linearGradient(
-                colors = palette.gradientPrimary,
-                start = tileTopLeft,
-                end = Offset(tileTopLeft.x + tile, tileTopLeft.y + tile)
-            ),
-            topLeft = tileTopLeft,
-            size = Size(tile, tile),
-            cornerRadius = CornerRadius(tile * 0.28f, tile * 0.28f)
-        )
-        drawRoundRect(
-            brush = Brush.linearGradient(
-                colors = listOf(Color.White.copy(alpha = 0.32f), Color.Transparent),
-                start = tileTopLeft,
-                end = Offset(tileTopLeft.x + tile * 0.7f, tileTopLeft.y + tile * 0.6f)
-            ),
-            topLeft = tileTopLeft,
-            size = Size(tile, tile),
-            cornerRadius = CornerRadius(tile * 0.28f, tile * 0.28f)
-        )
-        val ink = Color(0xFF06101D)
-        val diagonal = tile * 0.48f
-        val arrow = Path().apply {
-            moveTo(cx, tileTopLeft.y + tile * 0.22f)
-            lineTo(cx, tileTopLeft.y + tile * 0.60f)
-            moveTo(tileTopLeft.x + tile * 0.31f, tileTopLeft.y + tile * 0.45f)
-            lineTo(cx, tileTopLeft.y + tile * 0.64f)
-            lineTo(tileTopLeft.x + tile * 0.69f, tileTopLeft.y + tile * 0.45f)
-            moveTo(tileTopLeft.x + tile * 0.31f, tileTopLeft.y + tile * 0.76f)
-            lineTo(tileTopLeft.x + tile * 0.69f, tileTopLeft.y + tile * 0.76f)
+
+    // Pixel arrow: a 5 by 5 grid, drawn as whole squares.
+    val arrow = arrayOf(
+        "..X..",
+        "..X..",
+        "XXXXX",
+        ".XXX.",
+        "..X.."
+    )
+    val gridSide = 5 * pixel + 4 * gap
+    val gridLeft = cx - gridSide / 2f
+    val gridTop = cy - gridSide / 2f
+    for (row in arrow.indices) {
+        for (col in arrow[row].indices) {
+            if (arrow[row][col] == 'X') {
+                drawRect(
+                    color = palette.onAccent,
+                    topLeft = Offset(gridLeft + col * (pixel + gap), gridTop + row * (pixel + gap)),
+                    size = Size(pixel, pixel)
+                )
+            }
         }
-        drawPath(
-            path = arrow,
-            color = ink,
-            style = Stroke(width = diagonal * 0.14f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
-        val sx = tileTopLeft.x + tile * 0.76f
-        val sy = tileTopLeft.y + tile * 0.22f
-        drawLine(Color.White, Offset(sx - tile * 0.055f, sy), Offset(sx + tile * 0.055f, sy), strokeWidth = tile * 0.035f, cap = StrokeCap.Round)
-        drawLine(Color.White, Offset(sx, sy - tile * 0.055f), Offset(sx, sy + tile * 0.055f), strokeWidth = tile * 0.035f, cap = StrokeCap.Round)
     }
 
-    // Parallel lane bars beneath the motif.
-    val barCount = 7
-    val barGap = unit * 0.026f
-    val barWidth = unit * 0.044f
-    val totalBarsWidth = barCount * barWidth + (barCount - 1) * barGap
-    val startX = cx - totalBarsWidth / 2f
-    val baseY = h - unit * 0.035f
-    val heights = floatArrayOf(0.12f, 0.24f, 0.17f, 0.34f, 0.22f, 0.29f, 0.14f)
-    for (i in 0 until barCount) {
+    // Spare pixels around the tile in role colours.
+    val spare = pixel * 0.78f
+    drawRect(
+        color = palette.download,
+        topLeft = Offset(cx + tileSide / 2f + unit * 0.9f, cy - tileSide / 2f + unit * 0.3f),
+        size = Size(spare, spare)
+    )
+    drawRect(
+        color = palette.violet,
+        topLeft = Offset(cx - tileSide / 2f - unit * 1.7f, cy - tileSide / 2f + unit * 1.3f),
+        size = Size(spare, spare)
+    )
+    drawRect(
+        color = palette.warning,
+        topLeft = Offset(cx - tileSide / 2f - unit * 1.1f, cy + tileSide / 2f - unit * 1.6f),
+        size = Size(spare, spare)
+    )
+    drawRect(
+        color = palette.controlBorder,
+        topLeft = Offset(cx + tileSide / 2f + unit * 0.6f, cy + tileSide / 2f - unit * 1.1f),
+        size = Size(spare, spare)
+    )
+
+    // Lane blocks under the tile.
+    val heights = floatArrayOf(0.5f, 0.85f, 1.2f, 0.7f, 1.0f)
+    val colors = listOf(palette.accent, palette.download, palette.violet, palette.download, palette.accent)
+    val barWidth = unit * 0.56f
+    val barGap = unit * 0.36f
+    val totalWidth = heights.size * barWidth + (heights.size - 1) * barGap
+    val startX = cx - totalWidth / 2f
+    val baseY = cy + tileSide / 2f + unit * 1.15f
+    for (i in heights.indices) {
         val barHeight = unit * heights[i]
         drawRoundRect(
-            color = palette.gradientAurora[i % palette.gradientAurora.size].copy(alpha = if (i == 3) 0.95f else 0.55f),
+            color = colors[i],
             topLeft = Offset(startX + i * (barWidth + barGap), baseY - barHeight),
             size = Size(barWidth, barHeight),
             cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
@@ -341,63 +259,34 @@ private fun DrawScope.drawRadar(
     val s = min(size.width, size.height)
     val center = Offset(size.width / 2f, size.height / 2f)
     val maxR = s * 0.44f
+    val ringColor = palette.controlBorder.copy(alpha = if (palette.isDark) 0.55f else 0.6f)
 
-    // Soft dish backdrop.
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(palette.accentCyan.copy(alpha = 0.16f), Color.Transparent),
-            center = center,
-            radius = maxR
-        ),
-        radius = maxR,
-        center = center
-    )
-
-    val ringAlpha = if (palette.isDark) 0.32f else 0.40f
+    // Rings and crosshair.
     for (i in 1..3) {
         drawCircle(
-            color = palette.accentCyan.copy(alpha = ringAlpha * (0.55f + i * 0.12f)),
+            color = ringColor,
             radius = maxR * i / 3f,
             center = center,
-            style = Stroke(width = s * 0.012f)
+            style = Stroke(width = 1.dp.toPx())
         )
     }
-    drawLine(
-        color = palette.accentCyan.copy(alpha = ringAlpha * 0.6f),
-        start = Offset(center.x - maxR, center.y),
-        end = Offset(center.x + maxR, center.y),
-        strokeWidth = s * 0.009f
-    )
-    drawLine(
-        color = palette.accentCyan.copy(alpha = ringAlpha * 0.6f),
-        start = Offset(center.x, center.y - maxR),
-        end = Offset(center.x, center.y + maxR),
-        strokeWidth = s * 0.009f
-    )
+    drawLine(color = ringColor, start = Offset(center.x - maxR, center.y), end = Offset(center.x + maxR, center.y), strokeWidth = 1.dp.toPx())
+    drawLine(color = ringColor, start = Offset(center.x, center.y - maxR), end = Offset(center.x, center.y + maxR), strokeWidth = 1.dp.toPx())
 
     if (active) {
         rotate(degrees = rotation, pivot = center) {
-            drawCircle(
-                brush = Brush.sweepGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        palette.accentMint.copy(alpha = 0.05f),
-                        palette.accentMint.copy(alpha = 0.42f)
-                    ),
-                    center = center
-                ),
-                radius = maxR,
-                center = center
-            )
             drawLine(
-                brush = Brush.linearGradient(
-                    colors = listOf(palette.accentMint.copy(alpha = 0.0f), palette.accentMint),
-                    start = center,
-                    end = Offset(center.x + maxR, center.y)
-                ),
+                color = palette.accent.copy(alpha = 0.30f),
                 start = center,
                 end = Offset(center.x + maxR, center.y),
-                strokeWidth = s * 0.018f,
+                strokeWidth = maxR * 0.22f,
+                cap = StrokeCap.Butt
+            )
+            drawLine(
+                color = palette.accent,
+                start = center,
+                end = Offset(center.x + maxR, center.y),
+                strokeWidth = 2.dp.toPx(),
                 cap = StrokeCap.Round
             )
         }
@@ -405,21 +294,16 @@ private fun DrawScope.drawRadar(
 
     val blipAngles = floatArrayOf(32f, 148f, 238f, 312f, 78f)
     val blipRadii = floatArrayOf(0.82f, 0.56f, 0.74f, 0.42f, 0.90f)
-    val colors = listOf(palette.accentMint, palette.accentAmber, palette.accentCyan, palette.accentViolet, palette.accentMint)
-    val blips = if (active) {
-        maxOf(1, foundCount.coerceAtMost(5))
-    } else {
-        foundCount.coerceIn(0, 5)
-    }
+    val colors = listOf(palette.accent, palette.warning, palette.download, palette.violet, palette.accent)
+    val blips = if (active) maxOf(1, foundCount.coerceAtMost(5)) else foundCount.coerceIn(0, 5)
     for (i in 0 until blips) {
         val angle = Math.toRadians(blipAngles[i].toDouble())
         val r = maxR * blipRadii[i]
         val p = Offset(center.x + cos(angle).toFloat() * r, center.y + sin(angle).toFloat() * r)
-        val color = colors[i]
-        drawCircle(color = color.copy(alpha = 0.24f), radius = s * 0.055f, center = p)
-        drawCircle(color = color, radius = s * 0.022f, center = p)
+        val side = s * 0.055f
+        drawRect(color = colors[i], topLeft = Offset(p.x - side / 2f, p.y - side / 2f), size = Size(side, side))
     }
 
-    drawCircle(color = palette.accentMint.copy(alpha = 0.30f), radius = s * 0.07f, center = center)
-    drawCircle(color = palette.accentMint, radius = s * 0.03f, center = center)
+    val core = s * 0.07f
+    drawRect(color = palette.accent, topLeft = Offset(center.x - core / 2f, center.y - core / 2f), size = Size(core, core))
 }

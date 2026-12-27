@@ -1,21 +1,31 @@
+@file:OptIn(ExperimentalLayoutApi::class)
+
 package com.khalsatorrent.amazedlr.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,8 +54,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,19 +65,23 @@ import com.khalsatorrent.amazedlr.core.DownloadStatus
 import com.khalsatorrent.amazedlr.core.Format
 import com.khalsatorrent.amazedlr.core.LaneInfo
 import com.khalsatorrent.amazedlr.core.WaitReason
+import com.khalsatorrent.amazedlr.ui.components.AmazeCard
 import com.khalsatorrent.amazedlr.ui.components.AmazeProgressBar
 import com.khalsatorrent.amazedlr.ui.components.CircleIconButton
 import com.khalsatorrent.amazedlr.ui.components.FileKindBadge
-import com.khalsatorrent.amazedlr.ui.components.GlassCard
-import com.khalsatorrent.amazedlr.ui.components.GradientButton
-import com.khalsatorrent.amazedlr.ui.components.OutlinedActionButton
+import com.khalsatorrent.amazedlr.ui.components.PrimaryButton
+import com.khalsatorrent.amazedlr.ui.components.SecondaryButton
 import com.khalsatorrent.amazedlr.ui.components.StatusPill
 import com.khalsatorrent.amazedlr.ui.theme.AmazePalette
 import com.khalsatorrent.amazedlr.ui.theme.LocalAmazePalette
+import com.khalsatorrent.amazedlr.ui.theme.Motion
+import com.khalsatorrent.amazedlr.ui.theme.Radius
+import com.khalsatorrent.amazedlr.ui.theme.Spacing
 import com.khalsatorrent.amazedlr.ui.theme.TnumStyle
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DownloadCard(
     item: DownloadItem,
@@ -86,16 +100,14 @@ fun DownloadCard(
     val statusLabel = statusLabel(item)
     val kind = remember(item.fileName) { Format.fileKind(item.fileName) }
 
-    GlassCard(
-        modifier = modifier
-            .fillMaxWidth()
-            .animateContentSize(),
-        contentPadding = PaddingValues(16.dp),
+    AmazeCard(
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(Spacing.lg),
         onClick = { expanded = !expanded }
     ) {
         Row(verticalAlignment = Alignment.Top) {
-            FileKindBadge(kind = kind, size = 48.dp)
-            Spacer(Modifier.width(12.dp))
+            FileKindBadge(kind = kind, size = 44.dp)
+            Spacer(Modifier.width(Spacing.md))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.Top) {
                     Text(
@@ -106,13 +118,13 @@ fun DownloadCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(Spacing.sm))
                     StatusPill(text = statusLabel, color = accent)
                 }
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(3.dp))
                 Text(
                     text = "${Format.hostOf(item.url)} · ${statusDetail(item)}",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.merge(TnumStyle),
                     color = palette.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -120,155 +132,181 @@ fun DownloadCard(
             }
         }
 
-        Spacer(Modifier.height(13.dp))
+        Spacer(Modifier.height(Spacing.md))
         ProgressSection(item = item, accent = accent, palette = palette)
 
         if (item.lanes.size > 1) {
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(Spacing.md))
             LaneStrip(item = item, palette = palette)
         }
 
         if (item.status == DownloadStatus.FAILED && !item.error.isNullOrBlank()) {
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(Spacing.sm))
             ErrorBanner(message = item.error, palette = palette)
         } else if (item.status == DownloadStatus.WAITING) {
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(Spacing.sm))
             Text(
                 text = waitText(item),
                 style = MaterialTheme.typography.bodySmall,
-                color = palette.accentAmber
+                color = palette.warning
             )
         } else if (item.status == DownloadStatus.PAUSED && !item.statusMessage.isNullOrBlank()) {
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(Spacing.sm))
             Text(
                 text = item.statusMessage,
                 style = MaterialTheme.typography.bodySmall,
-                color = palette.accentAmber
+                color = palette.warning
             )
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(Spacing.md))
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val pausing = item.statusMessage == "Pausing…"
-            when (item.status) {
-                DownloadStatus.PROBING,
-                DownloadStatus.SCANNING,
-                DownloadStatus.QUEUED,
-                DownloadStatus.DOWNLOADING -> {
-                    OutlinedActionButton(
-                        text = if (pausing) "Pausing…" else "Pause",
-                        onClick = onPause,
-                        icon = Icons.Rounded.Pause,
-                        enabled = !pausing,
-                        height = 42.dp
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    CircleIconButton(
-                        icon = Icons.Rounded.Close,
-                        contentDescription = "Cancel download",
-                        onClick = onCancel,
-                        size = 42.dp,
-                        tint = palette.accentRed,
-                        background = palette.accentRed.copy(alpha = 0.12f),
-                        borderColor = palette.accentRed.copy(alpha = 0.28f)
-                    )
-                }
-                DownloadStatus.PAUSED, DownloadStatus.WAITING -> {
-                    GradientButton(
-                        text = if (item.status == DownloadStatus.WAITING) "Start now" else "Resume",
-                        onClick = onResume,
-                        icon = Icons.Rounded.PlayArrow,
-                        height = 42.dp
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    CircleIconButton(
-                        icon = Icons.Rounded.DeleteOutline,
-                        contentDescription = "Remove download",
-                        onClick = onCancel,
-                        size = 42.dp,
-                        tint = palette.accentRed,
-                        background = palette.accentRed.copy(alpha = 0.12f),
-                        borderColor = palette.accentRed.copy(alpha = 0.28f)
-                    )
-                }
-                DownloadStatus.FAILED -> {
-                    GradientButton(
-                        text = "Retry",
-                        onClick = onResume,
-                        icon = Icons.Rounded.Refresh,
-                        height = 42.dp,
-                        colors = palette.gradientWarm
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    CircleIconButton(
-                        icon = Icons.Rounded.DeleteOutline,
-                        contentDescription = "Remove download",
-                        onClick = onCancel,
-                        size = 42.dp,
-                        tint = palette.accentRed,
-                        background = palette.accentRed.copy(alpha = 0.12f),
-                        borderColor = palette.accentRed.copy(alpha = 0.28f)
-                    )
-                }
-                DownloadStatus.COMPLETED -> {
-                    OutlinedActionButton(
-                        text = "Open",
-                        onClick = onOpen,
-                        icon = Icons.Rounded.FolderOpen,
-                        contentColor = palette.accentMint,
-                        height = 42.dp
-                    )
-                    Spacer(Modifier.width(7.dp))
-                    CircleIconButton(
-                        icon = Icons.Rounded.Share,
-                        contentDescription = "Share file",
-                        onClick = onShare,
-                        size = 42.dp,
-                        tint = palette.accentCyan,
-                        background = palette.accentCyan.copy(alpha = 0.10f),
-                        borderColor = palette.accentCyan.copy(alpha = 0.26f)
-                    )
-                    Spacer(Modifier.width(7.dp))
-                    CircleIconButton(
-                        icon = Icons.Rounded.DeleteOutline,
-                        contentDescription = "Remove from list",
-                        onClick = onRemove,
-                        size = 42.dp,
-                        tint = palette.textSecondary
-                    )
-                }
-            }
-            Spacer(Modifier.width(7.dp))
-            DownloadMenu(item, actions)
-            Spacer(Modifier.weight(1f))
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .clickable { expanded = !expanded }
-                    .padding(horizontal = 6.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
+            FlowRow(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                verticalArrangement = Arrangement.spacedBy(Spacing.xs)
             ) {
-                Text(
-                    text = if (expanded) "Hide" else if (item.lanes.size > 1) "Lanes" else "Details",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = palette.textSecondary,
-                    maxLines = 1
-                )
-                Icon(
-                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = if (expanded) "Hide details" else "Show details",
-                    tint = palette.textSecondary,
-                    modifier = Modifier.size(18.dp)
-                )
+                val pausing = item.statusMessage == "Pausing…"
+                when (item.status) {
+                    DownloadStatus.PROBING,
+                    DownloadStatus.SCANNING,
+                    DownloadStatus.QUEUED,
+                    DownloadStatus.DOWNLOADING -> {
+                        SecondaryButton(
+                            text = if (pausing) "Pausing…" else "Pause",
+                            onClick = onPause,
+                            icon = Icons.Rounded.Pause,
+                            enabled = !pausing,
+                            height = 44.dp,
+                            horizontalPadding = Spacing.md
+                        )
+                        CircleIconButton(
+                            icon = Icons.Rounded.Close,
+                            contentDescription = "Cancel download",
+                            onClick = onCancel,
+                            size = 38.dp,
+                            tint = palette.danger,
+                            background = palette.danger.copy(alpha = 0.12f),
+                            borderColor = palette.danger.copy(alpha = 0.34f)
+                        )
+                    }
+                    DownloadStatus.PAUSED, DownloadStatus.WAITING -> {
+                        PrimaryButton(
+                            text = if (item.status == DownloadStatus.WAITING) "Start now" else "Resume",
+                            onClick = onResume,
+                            icon = Icons.Rounded.PlayArrow,
+                            height = 44.dp,
+                            horizontalPadding = Spacing.md
+                        )
+                        CircleIconButton(
+                            icon = Icons.Rounded.DeleteOutline,
+                            contentDescription = "Remove download",
+                            onClick = onCancel,
+                            size = 38.dp,
+                            tint = palette.danger,
+                            background = palette.danger.copy(alpha = 0.12f),
+                            borderColor = palette.danger.copy(alpha = 0.34f)
+                        )
+                    }
+                    DownloadStatus.FAILED -> {
+                        PrimaryButton(
+                            text = "Retry",
+                            onClick = onResume,
+                            icon = Icons.Rounded.Refresh,
+                            height = 44.dp,
+                            horizontalPadding = Spacing.md
+                        )
+                        CircleIconButton(
+                            icon = Icons.Rounded.DeleteOutline,
+                            contentDescription = "Remove download",
+                            onClick = onCancel,
+                            size = 38.dp,
+                            tint = palette.danger,
+                            background = palette.danger.copy(alpha = 0.12f),
+                            borderColor = palette.danger.copy(alpha = 0.34f)
+                        )
+                    }
+                    DownloadStatus.COMPLETED -> {
+                        SecondaryButton(
+                            text = "Open",
+                            onClick = onOpen,
+                            icon = Icons.Rounded.FolderOpen,
+                            contentColor = palette.accent,
+                            height = 44.dp,
+                            horizontalPadding = Spacing.md
+                        )
+                        CircleIconButton(
+                            icon = Icons.Rounded.Share,
+                            contentDescription = "Share file",
+                            onClick = onShare,
+                            size = 38.dp,
+                            tint = palette.download,
+                            background = palette.download.copy(alpha = 0.12f),
+                            borderColor = palette.download.copy(alpha = 0.34f)
+                        )
+                        CircleIconButton(
+                            icon = Icons.Rounded.DeleteOutline,
+                            contentDescription = "Remove from list",
+                            onClick = onRemove,
+                            size = 38.dp,
+                            tint = palette.textSecondary
+                        )
+                    }
+                }
+                DownloadMenu(item, actions)
             }
+            Spacer(Modifier.width(Spacing.xs))
+            DetailsToggle(
+                expanded = expanded,
+                label = if (expanded) "Hide" else if (item.lanes.size > 1) "Lanes" else "Details",
+                onClick = { expanded = !expanded }
+            )
         }
 
-        AnimatedVisibility(visible = expanded) {
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically(animationSpec = tween(Motion.BASE, easing = Motion.EaseOut)) +
+                fadeIn(animationSpec = tween(Motion.FAST, easing = Motion.EaseOut)),
+            exit = shrinkVertically(animationSpec = tween(Motion.FAST, easing = Motion.EaseOut)) +
+                fadeOut(animationSpec = tween(Motion.EXIT))
+        ) {
             ExpandedDetails(item = item, palette = palette)
         }
+    }
+}
+
+@Composable
+private fun DetailsToggle(expanded: Boolean, label: String, onClick: () -> Unit) {
+    val palette = LocalAmazePalette.current
+    val source = remember { MutableInteractionSource() }
+    Row(
+        modifier = Modifier
+            .heightIn(min = Spacing.touch)
+            .clip(RoundedCornerShape(Radius.sm))
+            .clickable(
+                interactionSource = source,
+                indication = LocalIndication.current,
+                role = Role.Button,
+                onClick = onClick
+            )
+            .padding(horizontal = Spacing.xs),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = palette.textSecondary,
+            maxLines = 1
+        )
+        Icon(
+            imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+            contentDescription = if (expanded) "Hide details" else "Show details",
+            tint = palette.textSecondary,
+            modifier = Modifier.size(18.dp)
+        )
     }
 }
 
@@ -284,11 +322,11 @@ private fun ProgressSection(
                 AmazeProgressBar(
                     progress = 0f,
                     modifier = Modifier.fillMaxWidth(),
-                    height = 8.dp,
-                    colors = palette.gradientPrimary,
+                    height = 6.dp,
+                    color = palette.download,
                     indeterminate = true
                 )
-                Spacer(Modifier.height(7.dp))
+                Spacer(Modifier.height(Spacing.sm))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = item.statusMessage ?: "Preparing download…",
@@ -299,7 +337,7 @@ private fun ProgressSection(
                         modifier = Modifier.weight(1f)
                     )
                     if (item.totalBytes > 0L) {
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(Spacing.sm))
                         Text(
                             text = Format.formatBytes(item.totalBytes),
                             style = MaterialTheme.typography.labelSmall.merge(TnumStyle),
@@ -323,28 +361,31 @@ private fun ProgressSection(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(Spacing.sm))
                     Text(
                         text = if (total > 0) "${item.scanTested}/$total" else "${item.scanTested} tested",
                         style = MaterialTheme.typography.labelSmall.merge(TnumStyle),
-                        color = palette.accentAmber
+                        color = palette.warning
                     )
                 }
-                Spacer(Modifier.height(7.dp))
+                Spacer(Modifier.height(Spacing.sm))
                 AmazeProgressBar(
                     progress = fraction,
                     modifier = Modifier.fillMaxWidth(),
-                    height = 8.dp,
-                    colors = palette.gradientWarm,
+                    height = 6.dp,
+                    color = palette.warning,
                     indeterminate = total <= 0
                 )
-                Spacer(Modifier.height(9.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Spacer(Modifier.height(Spacing.sm))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.xs)
+                ) {
                     if (!item.useProxies) {
-                        StatusPill("Without proxies", palette.accentMint)
+                        StatusPill("Without proxies", palette.accent)
                     } else {
-                        StatusPill("≥ ${Format.formatMbps(item.minProxySpeedMbps)} gate", palette.accentAmber)
-                        StatusPill("${item.proxiesFound} found", palette.accentMint)
+                        StatusPill("≥ ${Format.formatMbps(item.minProxySpeedMbps)} gate", palette.warning)
+                        StatusPill("${item.proxiesFound} found", palette.accent)
                     }
                     if (item.directFallback && item.useProxies) {
                         StatusPill("Direct fallback", palette.textSecondary)
@@ -359,11 +400,11 @@ private fun ProgressSection(
                 AmazeProgressBar(
                     progress = fraction,
                     modifier = Modifier.fillMaxWidth(),
-                    height = 9.dp,
-                    colors = palette.gradientAurora,
+                    height = 7.dp,
+                    color = palette.download,
                     indeterminate = item.totalBytes <= 0L
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(Spacing.sm))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = if (item.totalBytes > 0L) {
@@ -378,18 +419,18 @@ private fun ProgressSection(
                         modifier = Modifier.weight(1f)
                     )
                     if (item.speedBps > 0L) {
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(Spacing.sm))
                         Box(
                             modifier = Modifier
                                 .size(7.dp)
                                 .clip(CircleShape)
-                                .background(palette.accentMint)
+                                .background(palette.accent)
                         )
                         Spacer(Modifier.width(5.dp))
                         Text(
                             text = Format.formatSpeed(item.speedBps),
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold).merge(TnumStyle),
-                            color = palette.accentMint,
+                            color = palette.accent,
                             maxLines = 1
                         )
                     }
@@ -397,10 +438,10 @@ private fun ProgressSection(
                 if (item.totalBytes > 0L && item.speedBps > 0L) {
                     val remaining = (item.totalBytes - item.downloadedBytes).coerceAtLeast(0L)
                     val eta = remaining / item.speedBps
-                    Spacer(Modifier.height(3.dp))
+                    Spacer(Modifier.height(2.dp))
                     Text(
                         text = "ETA ${Format.formatEta(eta)} · ${Format.formatBytes(remaining)} left",
-                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.2.sp),
+                        style = MaterialTheme.typography.labelSmall.merge(TnumStyle),
                         color = palette.textTertiary,
                         maxLines = 1
                     )
@@ -409,8 +450,8 @@ private fun ProgressSection(
                     Spacer(Modifier.height(3.dp))
                     Text(
                         text = item.statusMessage,
-                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.2.sp),
-                        color = palette.accentCyan,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.download,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -419,20 +460,20 @@ private fun ProgressSection(
         }
 
         DownloadStatus.PAUSED, DownloadStatus.WAITING, DownloadStatus.FAILED, DownloadStatus.COMPLETED -> {
-            val colors = when (item.status) {
-                DownloadStatus.COMPLETED -> palette.gradientPrimary
-                DownloadStatus.PAUSED, DownloadStatus.WAITING -> palette.gradientWarm
-                else -> listOf(palette.accentRed, palette.accentRed.copy(alpha = 0.72f))
+            val barColor = when (item.status) {
+                DownloadStatus.COMPLETED -> palette.accent
+                DownloadStatus.PAUSED, DownloadStatus.WAITING -> palette.warning
+                else -> palette.danger
             }
             Column {
                 if (item.totalBytes > 0L) {
                     AmazeProgressBar(
                         progress = item.progressFraction,
                         modifier = Modifier.fillMaxWidth(),
-                        height = 8.dp,
-                        colors = colors
+                        height = 6.dp,
+                        color = barColor
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(Spacing.sm))
                 }
                 val summary = when {
                     item.status == DownloadStatus.COMPLETED ->
@@ -460,7 +501,7 @@ private fun ProgressSection(
                         else -> null
                     }
                     if (pills != null) {
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(Spacing.sm))
                         Text(
                             text = pills,
                             style = MaterialTheme.typography.labelSmall,
@@ -483,22 +524,22 @@ private fun LaneStrip(item: DownloadItem, palette: AmazePalette) {
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = "LANES · ${lanes.size}",
-                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.0.sp),
+                text = "Lanes · ${lanes.size}",
+                style = MaterialTheme.typography.labelSmall,
                 color = palette.textTertiary
             )
             Spacer(Modifier.weight(1f))
-            if (hasDirect) LegendDot("Direct", palette.accentMint)
+            if (hasDirect) LegendDot("Direct", palette.accent)
             if (hasProxy) {
-                if (hasDirect) Spacer(Modifier.width(8.dp))
-                LegendDot("Proxy", palette.accentCyan)
+                if (hasDirect) Spacer(Modifier.width(Spacing.sm))
+                LegendDot("Proxy", palette.download)
             }
             if (hasFallback) {
-                if (hasDirect || hasProxy) Spacer(Modifier.width(8.dp))
-                LegendDot("Fallback", palette.accentAmber)
+                if (hasDirect || hasProxy) Spacer(Modifier.width(Spacing.sm))
+                LegendDot("Fallback", palette.warning)
             }
         }
-        Spacer(Modifier.height(7.dp))
+        Spacer(Modifier.height(6.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(if (lanes.size > 10) 2.dp else 3.dp)
@@ -508,13 +549,13 @@ private fun LaneStrip(item: DownloadItem, palette: AmazePalette) {
                 val target = laneFraction(lane, item)
                 val fraction by animateFloatAsState(
                     targetValue = target,
-                    animationSpec = tween(420),
+                    animationSpec = tween(durationMillis = Motion.BASE, easing = Motion.EaseOut),
                     label = "lane_fill_${lane.index}"
                 )
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(7.dp)
+                        .height(6.dp)
                         .clip(CircleShape)
                         .background(palette.track)
                 ) {
@@ -524,7 +565,7 @@ private fun LaneStrip(item: DownloadItem, palette: AmazePalette) {
                                 .fillMaxHeight()
                                 .fillMaxWidth(fraction.coerceIn(0f, 1f))
                                 .clip(CircleShape)
-                                .background(Brush.horizontalGradient(listOf(color.copy(alpha = 0.70f), color)))
+                                .background(color)
                         )
                     }
                 }
@@ -543,10 +584,10 @@ private fun LegendDot(label: String, color: Color) {
                 .clip(CircleShape)
                 .background(color)
         )
-        Spacer(Modifier.width(4.dp))
+        Spacer(Modifier.width(Spacing.xs))
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 0.2.sp),
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
             color = palette.textSecondary
         )
     }
@@ -554,26 +595,27 @@ private fun LegendDot(label: String, color: Color) {
 
 @Composable
 private fun ErrorBanner(message: String, palette: AmazePalette) {
+    val shape = RoundedCornerShape(Radius.md)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(palette.accentRed.copy(alpha = 0.10f))
-            .border(1.dp, palette.accentRed.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
-            .padding(horizontal = 11.dp, vertical = 9.dp),
+            .clip(shape)
+            .background(palette.danger.copy(alpha = 0.10f))
+            .border(1.dp, palette.danger.copy(alpha = 0.32f), shape)
+            .padding(horizontal = Spacing.md, vertical = Spacing.sm),
         verticalAlignment = Alignment.Top
     ) {
         Icon(
             imageVector = Icons.Rounded.ErrorOutline,
             contentDescription = null,
-            tint = palette.accentRed,
+            tint = palette.danger,
             modifier = Modifier.size(16.dp)
         )
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(Spacing.sm))
         Text(
             text = message,
             style = MaterialTheme.typography.bodySmall,
-            color = palette.accentRed,
+            color = palette.danger,
             modifier = Modifier.weight(1f)
         )
     }
@@ -582,20 +624,20 @@ private fun ErrorBanner(message: String, palette: AmazePalette) {
 @Composable
 private fun ExpandedDetails(item: DownloadItem, palette: AmazePalette) {
     Column(Modifier.fillMaxWidth()) {
-        Spacer(Modifier.height(13.dp))
+        Spacer(Modifier.height(Spacing.md))
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(1.dp)
-                .background(palette.cardBorderTop)
+                .background(palette.border)
         )
-        Spacer(Modifier.height(13.dp))
+        Spacer(Modifier.height(Spacing.md))
         Text(
-            text = "LANE BREAKDOWN",
-            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.1.sp),
+            text = "Lane breakdown",
+            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.6.sp),
             color = palette.textTertiary
         )
-        Spacer(Modifier.height(9.dp))
+        Spacer(Modifier.height(Spacing.sm))
         if (item.lanes.isEmpty()) {
             Text(
                 text = "Lane details appear as soon as parts start moving.",
@@ -605,11 +647,11 @@ private fun ExpandedDetails(item: DownloadItem, palette: AmazePalette) {
         } else {
             item.lanes.forEachIndexed { index, lane ->
                 LaneDetailRow(item = item, lane = lane, palette = palette)
-                if (index < item.lanes.lastIndex) Spacer(Modifier.height(9.dp))
+                if (index < item.lanes.lastIndex) Spacer(Modifier.height(Spacing.sm))
             }
         }
         if (item.multipart && !item.stream) {
-            Spacer(Modifier.height(11.dp))
+            Spacer(Modifier.height(Spacing.sm))
             Text(
                 text = "Chunk ${Format.formatBytes(item.chunkSize)} · ${item.completedChunks.size}/${item.totalChunks} parts written directly to the final file · speed gate ≥ ${Format.formatMbps(item.minProxySpeedMbps)}",
                 style = MaterialTheme.typography.bodySmall.merge(TnumStyle),
@@ -617,21 +659,21 @@ private fun ExpandedDetails(item: DownloadItem, palette: AmazePalette) {
             )
         }
         if (item.status == DownloadStatus.COMPLETED) {
-            Spacer(Modifier.height(5.dp))
+            Spacer(Modifier.height(Spacing.xs))
             Text(
                 text = "Saved in Downloads/AmazeDLR",
                 style = MaterialTheme.typography.bodySmall,
-                color = palette.accentMint
+                color = palette.success
             )
         }
-        Spacer(Modifier.height(9.dp))
+        Spacer(Modifier.height(Spacing.sm))
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(palette.chip.copy(alpha = 0.55f))
-                .border(1.dp, palette.cardBorderTop, RoundedCornerShape(12.dp))
-                .padding(horizontal = 11.dp, vertical = 9.dp)
+                .clip(RoundedCornerShape(Radius.md))
+                .background(palette.inputBackground)
+                .border(1.dp, palette.border, RoundedCornerShape(Radius.md))
+                .padding(horizontal = Spacing.md, vertical = Spacing.sm)
         ) {
             Text(
                 text = item.resolvedUrl ?: item.url,
@@ -682,7 +724,7 @@ private fun LaneDetailRow(item: DownloadItem, lane: LaneInfo, palette: AmazePale
                 .size(26.dp)
                 .clip(CircleShape)
                 .background(color.copy(alpha = 0.14f))
-                .border(1.dp, color.copy(alpha = 0.32f), CircleShape),
+                .border(1.dp, color.copy(alpha = 0.34f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -691,29 +733,29 @@ private fun LaneDetailRow(item: DownloadItem, lane: LaneInfo, palette: AmazePale
                 color = color
             )
         }
-        Spacer(Modifier.width(9.dp))
+        Spacer(Modifier.width(Spacing.sm))
         Column(Modifier.weight(1f)) {
             Text(
                 text = lane.label,
-                style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp),
+                style = MaterialTheme.typography.titleSmall,
                 color = palette.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 0.2.sp),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                 color = palette.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(Spacing.sm))
         Column(horizontalAlignment = Alignment.End) {
             Text(
                 text = primaryMetric,
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold).merge(TnumStyle),
-                color = if (lane.alive) color else palette.accentRed,
+                color = if (lane.alive) color else palette.danger,
                 maxLines = 1
             )
             Text(
@@ -735,11 +777,11 @@ private fun laneFraction(lane: LaneInfo, item: DownloadItem): Float {
 }
 
 private fun laneColor(lane: LaneInfo, palette: AmazePalette): Color = when {
-    !lane.alive -> palette.accentRed
+    !lane.alive -> palette.danger
     lane.waiting -> palette.textTertiary
-    lane.isFallback -> palette.accentAmber
-    lane.isDirect -> palette.accentMint
-    else -> palette.accentCyan
+    lane.isFallback -> palette.warning
+    lane.isDirect -> palette.accent
+    else -> palette.download
 }
 
 private fun waitText(item: DownloadItem): String = when (item.wait) {
@@ -763,12 +805,12 @@ private fun statusLabel(item: DownloadItem): String = when (item.status) {
 }
 
 private fun statusColor(item: DownloadItem, palette: AmazePalette): Color = when (item.status) {
-    DownloadStatus.PROBING, DownloadStatus.QUEUED -> palette.accentCyan
-    DownloadStatus.SCANNING -> palette.accentAmber
-    DownloadStatus.DOWNLOADING -> palette.accentMint
-    DownloadStatus.PAUSED, DownloadStatus.WAITING -> palette.accentAmber
-    DownloadStatus.COMPLETED -> palette.accentGreen
-    DownloadStatus.FAILED -> palette.accentRed
+    DownloadStatus.PROBING, DownloadStatus.QUEUED -> palette.accent
+    DownloadStatus.SCANNING -> palette.warning
+    DownloadStatus.DOWNLOADING -> palette.download
+    DownloadStatus.PAUSED, DownloadStatus.WAITING -> palette.warning
+    DownloadStatus.COMPLETED -> palette.success
+    DownloadStatus.FAILED -> palette.danger
 }
 
 private fun statusDetail(item: DownloadItem): String = when (item.status) {

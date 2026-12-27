@@ -24,6 +24,7 @@ Thumbs.db
 # Signing / secrets
 *.jks
 *.keystore
+*.p12
 keystore.properties
 .env
 newer.apk

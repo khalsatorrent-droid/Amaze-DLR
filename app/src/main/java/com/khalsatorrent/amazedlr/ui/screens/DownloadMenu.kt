@@ -11,10 +11,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -28,13 +29,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.khalsatorrent.amazedlr.core.DownloadItem
 import com.khalsatorrent.amazedlr.core.DownloadStatus
 import com.khalsatorrent.amazedlr.core.Format
+import com.khalsatorrent.amazedlr.ui.components.AmazeDialog
 import com.khalsatorrent.amazedlr.ui.components.CircleIconButton
+import com.khalsatorrent.amazedlr.ui.components.amazeTextFieldColors
 import com.khalsatorrent.amazedlr.ui.theme.LocalAmazePalette
+import com.khalsatorrent.amazedlr.ui.theme.Radius
+import com.khalsatorrent.amazedlr.ui.theme.Spacing
+import com.khalsatorrent.amazedlr.ui.theme.TnumStyle
 import java.util.Calendar
 
 /** What can be done with one download beyond its main buttons. */
@@ -61,13 +70,27 @@ internal fun DownloadMenu(item: DownloadItem, actions: DownloadActions) {
     val done = item.status == DownloadStatus.COMPLETED
 
     Box {
-        CircleIconButton(Icons.Rounded.MoreVert, "More for ${item.fileName}", { open = true }, size = 42.dp, tint = palette.textSecondary)
-        DropdownMenu(open, { open = false }, containerColor = palette.cardTop) {
+        CircleIconButton(
+            icon = Icons.Rounded.MoreVert,
+            contentDescription = "More for ${item.fileName}",
+            onClick = { open = true },
+            size = 38.dp,
+            tint = palette.textSecondary
+        )
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            containerColor = palette.surface,
+            tonalElevation = 0.dp
+        ) {
             @Composable
-            fun entry(text: String, action: () -> Unit) = DropdownMenuItem({ Text(text, color = palette.textPrimary) }, {
-                open = false
-                action()
-            })
+            fun entry(text: String, action: () -> Unit) = DropdownMenuItem(
+                text = { Text(text, color = palette.textPrimary, style = MaterialTheme.typography.bodyMedium) },
+                onClick = {
+                    open = false
+                    action()
+                }
+            )
             if (!done && item.site == null) entry(if (item.useProxies) "Continue without proxies" else "Use proxies") { actions.setUseProxies(item.id, !item.useProxies) }
             if (idle) entry("Rename") { question = Question.RENAME }
             if (idle && !done) {
@@ -90,13 +113,19 @@ internal fun DownloadMenu(item: DownloadItem, actions: DownloadActions) {
             "Use a new link", "New link to the same file", "", "Continue", close,
             hint = "For links that have expired. If the new link leads to the same file, the download continues where it stopped."
         ) { text -> Format.normalizeUrl(text)?.let { actions.replaceLink(item.id, it) } }
-        Question.DELETE -> AlertDialog(
+        Question.DELETE -> AmazeDialog(
             onDismissRequest = close,
             title = { Text("Delete ${item.fileName}?") },
             text = { Text("The file is deleted from this phone. This cannot be undone.") },
-            confirmButton = { TextButton({ close(); actions.deleteWithFile(item.id) }) { Text("Delete", color = palette.accentRed) } },
-            dismissButton = { TextButton(close) { Text("Keep") } },
-            containerColor = palette.cardBottom
+            confirmButton = {
+                TextButton({
+                    close()
+                    actions.deleteWithFile(item.id)
+                }) { Text("Delete", color = palette.danger, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(close) { Text("Keep", color = palette.textSecondary) }
+            }
         )
         Question.CHECKSUM -> Checksums(item, actions, close)
     }
@@ -104,22 +133,44 @@ internal fun DownloadMenu(item: DownloadItem, actions: DownloadActions) {
 
 @Composable
 private fun Ask(title: String, label: String, start: String, confirm: String, onClose: () -> Unit, hint: String? = null, onDone: (String) -> Unit) {
-    var text by remember { mutableStateOf(start) }
-    AlertDialog(
+    val palette = LocalAmazePalette.current
+    var text by remember(start) { mutableStateOf(start) }
+    AmazeDialog(
         onDismissRequest = onClose,
         title = { Text(title) },
         text = {
             Column {
                 if (hint != null) {
-                    Text(hint, style = MaterialTheme.typography.bodySmall)
-                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = hint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary
+                    )
+                    Spacer(Modifier.height(Spacing.sm))
                 }
-                OutlinedTextField(text, { text = it }, label = { Text(label) }, maxLines = 4, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text(label) },
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(Radius.md),
+                    colors = amazeTextFieldColors()
+                )
             }
         },
-        confirmButton = { TextButton({ onClose(); onDone(text.trim()) }, enabled = text.isNotBlank()) { Text(confirm) } },
-        dismissButton = { TextButton(onClose) { Text("Cancel") } },
-        containerColor = LocalAmazePalette.current.cardBottom
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onClose()
+                    onDone(text.trim())
+                },
+                enabled = text.isNotBlank()
+            ) { Text(confirm, color = if (text.isNotBlank()) palette.accent else palette.textTertiary, fontWeight = FontWeight.Bold) }
+        },
+        dismissButton = {
+            TextButton(onClose) { Text("Cancel", color = palette.textSecondary) }
+        }
     )
 }
 
@@ -134,34 +185,62 @@ private fun Checksums(item: DownloadItem, actions: DownloadActions, onClose: () 
         sums = actions.checksums(item.id)
         ready = true
     }
-    AlertDialog(
+    AmazeDialog(
         onDismissRequest = onClose,
         title = { Text("Checksums") },
         text = {
             Column {
                 val values = sums
                 when {
-                    !ready -> Text("Reading the file…")
-                    values == null -> Text("The file could not be read")
+                    !ready -> Text("Reading the file…", color = palette.textSecondary)
+                    values == null -> Text("The file could not be read", color = palette.textSecondary)
                     else -> {
+                        Text(
+                            text = "Tap a value to copy it.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.textTertiary
+                        )
+                        Spacer(Modifier.height(Spacing.xs))
                         values.forEach { (name, value) ->
-                            Column(Modifier.fillMaxWidth().clickable(onClickLabel = "Copy $name") { copyText(context, value) }.padding(vertical = 5.dp)) {
-                                Text(name, style = MaterialTheme.typography.labelMedium, color = palette.accentCyan)
-                                Text(value, style = MaterialTheme.typography.bodySmall, color = palette.textPrimary)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 44.dp)
+                                    .clip(RoundedCornerShape(Radius.sm))
+                                    .clickable(role = Role.Button, onClickLabel = "Copy $name") { copyText(context, value) }
+                                    .padding(vertical = Spacing.xs)
+                            ) {
+                                Text(name, style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
+                                Text(value, style = MaterialTheme.typography.bodySmall.merge(TnumStyle), color = palette.textPrimary)
                             }
                         }
-                        OutlinedTextField(expected, { expected = it }, label = { Text("Compare with") }, maxLines = 3, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(Spacing.sm))
+                        OutlinedTextField(
+                            value = expected,
+                            onValueChange = { expected = it },
+                            label = { Text("Compare with") },
+                            maxLines = 3,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(Radius.md),
+                            colors = amazeTextFieldColors()
+                        )
                         val wanted = expected.filterNot(Char::isWhitespace).lowercase()
                         if (wanted.isNotEmpty()) {
                             val same = wanted in values.values
-                            Text(if (same) "It matches. The file is complete and unchanged." else "No match", color = if (same) palette.accentMint else palette.accentRed)
+                            Spacer(Modifier.height(Spacing.xs))
+                            Text(
+                                text = if (same) "It matches. The file is complete and unchanged." else "No match",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (same) palette.success else palette.danger
+                            )
                         }
                     }
                 }
             }
         },
-        confirmButton = { TextButton(onClose) { Text("Close") } },
-        containerColor = palette.cardBottom
+        confirmButton = {
+            TextButton(onClose) { Text("Close", color = palette.accent, fontWeight = FontWeight.Bold) }
+        }
     )
 }
 

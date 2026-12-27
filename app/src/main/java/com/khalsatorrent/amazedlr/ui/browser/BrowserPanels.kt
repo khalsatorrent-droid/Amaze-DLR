@@ -8,12 +8,16 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,8 +32,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -55,11 +60,10 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -82,6 +86,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -111,10 +117,19 @@ import com.khalsatorrent.amazedlr.download.DownloadControl
 import com.khalsatorrent.amazedlr.network.DirectProbe
 import com.khalsatorrent.amazedlr.stream.StreamFetcher
 import com.khalsatorrent.amazedlr.stream.StreamQuality
+import com.khalsatorrent.amazedlr.ui.components.AmazeDialog
+import com.khalsatorrent.amazedlr.ui.components.CircleIconButton
 import com.khalsatorrent.amazedlr.ui.components.FilterPill
-import com.khalsatorrent.amazedlr.ui.components.GradientButton
-import com.khalsatorrent.amazedlr.ui.components.OutlinedActionButton
+import com.khalsatorrent.amazedlr.ui.components.PrimaryButton
+import com.khalsatorrent.amazedlr.ui.components.SecondaryButton
+import com.khalsatorrent.amazedlr.ui.components.SheetHandle
+import com.khalsatorrent.amazedlr.ui.components.SheetShape
+import com.khalsatorrent.amazedlr.ui.components.amazeSwitchColors
+import com.khalsatorrent.amazedlr.ui.components.amazeTextFieldColors
+import com.khalsatorrent.amazedlr.ui.theme.AmazePalette
 import com.khalsatorrent.amazedlr.ui.theme.LocalAmazePalette
+import com.khalsatorrent.amazedlr.ui.theme.Radius
+import com.khalsatorrent.amazedlr.ui.theme.Spacing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -131,6 +146,7 @@ internal fun BrowserPanels(
     onFind: () -> Unit
 ) {
     val context = LocalContext.current
+    val palette = LocalAmazePalette.current
     val data by browser.store.data.collectAsStateWithLifecycle()
     val close = { show(null) }
     when (panel) {
@@ -141,11 +157,40 @@ internal fun BrowserPanels(
                     TabRow(item, item === tab, onClick = { browser.select(index); close() }, onClose = { browser.close(item) })
                 }
             }
-            Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GradientButton("New tab", { browser.newTab(); close() }, icon = Icons.Rounded.Add, height = 46.dp)
-                OutlinedActionButton("Private", { if (browser.newTab(private = true) != null) close() }, icon = Icons.Rounded.VisibilityOff)
-                OutlinedActionButton("Close all", { browser.closeAll(); close() })
+            Spacer(Modifier.height(Spacing.md))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+            ) {
+                PrimaryButton(
+                    text = "New tab",
+                    onClick = { browser.newTab(); close() },
+                    icon = Icons.Rounded.Add,
+                    modifier = Modifier.weight(1f),
+                    height = 44.dp,
+                    horizontalPadding = Spacing.sm
+                )
+                SecondaryButton(
+                    text = "Private",
+                    onClick = { if (browser.newTab(private = true) != null) close() },
+                    icon = Icons.Rounded.VisibilityOff,
+                    modifier = Modifier.weight(1f),
+                    height = 44.dp,
+                    horizontalPadding = Spacing.sm
+                )
+                TextButton(
+                    onClick = { browser.closeAll(); close() },
+                    modifier = Modifier.heightIn(min = 44.dp),
+                    contentPadding = PaddingValues(horizontal = Spacing.sm, vertical = 0.dp)
+                ) {
+                    Text(
+                        text = "Close all",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.textSecondary,
+                        maxLines = 1
+                    )
+                }
             }
         }
         BrowserPanel.MENU -> Sheet(null, close) {
@@ -159,7 +204,7 @@ internal fun BrowserPanels(
                         QuickAction(Icons.Rounded.Share, "Share") { share(context, tab.url); close() }
                         QuickAction(Icons.Rounded.Home, "Start") { browser.goToStart(); close() }
                     }
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(Spacing.sm))
                 }
                 MenuRow(Icons.Rounded.Add, "New tab") { browser.newTab(); close() }
                 MenuRow(Icons.Rounded.VisibilityOff, "New private tab") { if (browser.newTab(private = true) != null) close() }
@@ -195,16 +240,30 @@ internal fun BrowserPanels(
             if (data.history.isEmpty()) {
                 Hint("Pages you visit appear here. Private tabs are never listed.")
             } else {
-                OutlinedTextField(words, { words = it }, singleLine = true, placeholder = { Text("Search history") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = words,
+                    onValueChange = { words = it },
+                    singleLine = true,
+                    placeholder = { Text("Search history") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(Radius.md),
+                    colors = amazeTextFieldColors()
+                )
+                Spacer(Modifier.height(Spacing.xs))
                 val matches = data.history.filter { it.title.contains(words, true) || it.url.contains(words, true) }
-                LazyColumn(Modifier.heightIn(max = 440.dp)) {
-                    items(matches, key = { it.url }) { page ->
-                        PageRow(page, Icons.Rounded.History, onClick = { browser.open(page.url); close() }, onRemove = {
-                            browser.store.change { all -> all.copy(history = all.history.filterNot { it.url == page.url }) }
-                        })
+                if (matches.isEmpty()) {
+                    Hint("No history matches \"$words\".")
+                } else {
+                    LazyColumn(Modifier.heightIn(max = 440.dp)) {
+                        items(matches, key = { it.url }) { page ->
+                            PageRow(page, Icons.Rounded.History, onClick = { browser.open(page.url); close() }, onRemove = {
+                                browser.store.change { all -> all.copy(history = all.history.filterNot { it.url == page.url }) }
+                            })
+                        }
                     }
                 }
-                OutlinedActionButton("Clear history", { browser.clearData(history = true, siteData = false) })
+                Spacer(Modifier.height(Spacing.xs))
+                SecondaryButton("Clear history", { browser.clearData(history = true, siteData = false) })
             }
         }
         BrowserPanel.MEDIA -> Sheet("Found on this page", close) {
@@ -234,22 +293,30 @@ internal fun BrowserPanels(
         }
         BrowserPanel.SETTINGS -> Sheet("Browser settings", close) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Hint("Search with")
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Search with",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.textSecondary
+                )
+                Spacer(Modifier.height(Spacing.xs))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+                ) {
                     SearchEngine.entries.forEach { engine ->
                         FilterPill(engine.label, settings.searchEngine == engine.key, { onSettingsChange(settings.copy(searchEngine = engine.key)) })
                     }
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(Spacing.sm))
                 MenuRow(Icons.Rounded.Shield, "Block ads and trackers", detail = "${"%,d".format(browser.blocker.size)} known hosts, updated weekly", checked = settings.blockAds) {
                     onSettingsChange(settings.copy(blockAds = !settings.blockAds))
                 }
                 MenuRow(Icons.AutoMirrored.Rounded.OpenInNew, "Block pop-ups", checked = settings.blockPopups) { onSettingsChange(settings.copy(blockPopups = !settings.blockPopups)) }
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedActionButton("Clear history", { browser.clearData(history = true, siteData = false) })
-                    OutlinedActionButton("Clear cookies and cache", { browser.clearData(history = false, siteData = true) })
-                }
+                Spacer(Modifier.height(Spacing.md))
+                SecondaryButton("Clear history", { browser.clearData(history = true, siteData = false) }, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(Spacing.sm))
+                SecondaryButton("Clear cookies and cache", { browser.clearData(history = false, siteData = true) }, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(Spacing.xs))
                 Hint("Clearing cookies signs you out of websites.")
             }
         }
@@ -280,24 +347,46 @@ internal fun BrowserPrompts(browser: Browser, onDownload: (DownloadRequest) -> U
                     }
                 }
             }
-            OutlinedTextField(name, { name = it }, label = { Text("File name") }, maxLines = 2, modifier = Modifier.fillMaxWidth())
-            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("File name") },
+                maxLines = 2,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(Radius.md),
+                colors = amazeTextFieldColors()
+            )
+            Spacer(Modifier.height(Spacing.sm))
             Hint("${WebAddress.hostOf(prompt.request.url)} · ${if (stream) "video stream, saved as a video file" else if (bytes > 0L) Format.formatBytes(bytes) else "size not known"}")
             if (qualities.size > 1) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                    modifier = Modifier.horizontalScroll(rememberScrollState())
+                ) {
                     qualities.forEachIndexed { index, quality -> FilterPill(quality.label, chosen == index, { chosen = index }) }
                 }
             }
-            Spacer(Modifier.height(14.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GradientButton("Download", {
-                    // An unchanged name is only a guess from the link; the server may know better.
-                    val height = qualities.getOrNull(chosen)?.height ?: 0
-                    val typed = name.trim().takeIf { it.isNotEmpty() && (it != prompt.name || prompt.request.fileName != null) }
-                    onDownload(prompt.request.copy(fileName = typed, stream = stream, streamHeight = height))
-                    close()
-                }, icon = Icons.Rounded.Download, height = 48.dp)
-                OutlinedActionButton("Copy link", { copy(context, prompt.request.url); close() }, height = 48.dp)
+            Spacer(Modifier.height(Spacing.md))
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                PrimaryButton(
+                    text = "Download",
+                    onClick = {
+                        // An unchanged name is only a guess from the link; the server may know better.
+                        val height = qualities.getOrNull(chosen)?.height ?: 0
+                        val typed = name.trim().takeIf { it.isNotEmpty() && (it != prompt.name || prompt.request.fileName != null) }
+                        onDownload(prompt.request.copy(fileName = typed, stream = stream, streamHeight = height))
+                        close()
+                    },
+                    icon = Icons.Rounded.Download,
+                    height = 48.dp,
+                    horizontalPadding = Spacing.md
+                )
+                SecondaryButton(
+                    text = "Copy link",
+                    onClick = { copy(context, prompt.request.url); close() },
+                    height = 48.dp,
+                    horizontalPadding = Spacing.md
+                )
             }
         }
         is BrowserPrompt.Link -> Sheet(null, close) {
@@ -313,7 +402,7 @@ internal fun BrowserPrompts(browser: Browser, onDownload: (DownloadRequest) -> U
             prompt.image?.let { image -> MenuRow(Icons.Rounded.Image, "Download picture") { browser.offer(browser.current, image) } }
             if (link == null && prompt.image == null) Hint("Nothing to do with this link")
         }
-        is BrowserPrompt.OpenApp -> AlertDialog(
+        is BrowserPrompt.OpenApp -> AmazeDialog(
             onDismissRequest = close,
             title = { Text("Open another app?") },
             text = { Text("${browser.current.host} wants to open a ${prompt.label} link in another app.") },
@@ -321,26 +410,52 @@ internal fun BrowserPrompts(browser: Browser, onDownload: (DownloadRequest) -> U
                 TextButton({
                     runCatching { context.startActivity(prompt.intent) }
                     close()
-                }) { Text("Open") }
+                }) { Text("Open", color = palette.accent, fontWeight = FontWeight.Bold) }
             },
-            dismissButton = { TextButton(close) { Text("Stay here") } },
-            containerColor = palette.cardBottom
+            dismissButton = {
+                TextButton(close) { Text("Stay here", color = palette.textSecondary) }
+            }
         )
         is BrowserPrompt.Login -> {
             var user by remember(prompt) { mutableStateOf("") }
             var password by remember(prompt) { mutableStateOf("") }
-            AlertDialog(
+            AmazeDialog(
                 onDismissRequest = { prompt.cancel(); close() },
                 title = { Text("Sign in to ${prompt.host}") },
                 text = {
                     Column {
-                        OutlinedTextField(user, { user = it }, singleLine = true, label = { Text("User name") })
-                        OutlinedTextField(password, { password = it }, singleLine = true, label = { Text("Password") }, visualTransformation = PasswordVisualTransformation())
+                        OutlinedTextField(
+                            value = user,
+                            onValueChange = { user = it },
+                            singleLine = true,
+                            label = { Text("User name") },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(Radius.md),
+                            colors = amazeTextFieldColors()
+                        )
+                        Spacer(Modifier.height(Spacing.sm))
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = { password = it },
+                            singleLine = true,
+                            label = { Text("Password") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(Radius.md),
+                            colors = amazeTextFieldColors()
+                        )
                     }
                 },
-                confirmButton = { TextButton({ prompt.answer(user, password); close() }) { Text("Sign in") } },
-                dismissButton = { TextButton({ prompt.cancel(); close() }) { Text("Cancel") } },
-                containerColor = palette.cardBottom
+                confirmButton = {
+                    TextButton({ prompt.answer(user, password); close() }) {
+                        Text("Sign in", color = palette.accent, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton({ prompt.cancel(); close() }) {
+                        Text("Cancel", color = palette.textSecondary)
+                    }
+                }
             )
         }
     }
@@ -364,20 +479,50 @@ private fun PageFiles(browser: Browser, tab: BrowserTab, onDownload: (List<Media
         return
     }
     val kinds = remember(all) { all.groupingBy { Format.fileKind(it.name) }.eachCount() }
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+        modifier = Modifier.horizontalScroll(rememberScrollState())
+    ) {
         FilterPill("All ${all.size}", kind == null, { kind = null })
         kinds.forEach { (value, count) -> FilterPill("${kindName(value)} $count", kind == value, { kind = value }) }
     }
     val shown = all.filter { kind == null || Format.fileKind(it.name) == kind }
     val allChosen = shown.all { it.url in chosen }
-    TextButton({ chosen = if (allChosen) chosen - shown.map { it.url }.toSet() else chosen + shown.map { it.url } }) {
-        Text(if (allChosen) "Choose none" else "Choose all")
+    TextButton(
+        onClick = { chosen = if (allChosen) chosen - shown.map { it.url }.toSet() else chosen + shown.map { it.url } },
+        modifier = Modifier.heightIn(min = 44.dp),
+        contentPadding = PaddingValues(horizontal = Spacing.xs, vertical = 0.dp)
+    ) {
+        Text(
+            text = if (allChosen) "Choose none" else "Choose all",
+            style = MaterialTheme.typography.labelLarge,
+            color = palette.accent
+        )
     }
     LazyColumn(Modifier.heightIn(max = 400.dp)) {
         items(shown, key = { it.url }) { file ->
             val pick = { chosen = if (file.url in chosen) chosen - file.url else chosen + file.url }
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = pick), verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(file.url in chosen, { pick() })
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .clip(RoundedCornerShape(Radius.md))
+                    .toggleable(value = file.url in chosen, role = Role.Checkbox, onValueChange = { pick() })
+                    .padding(horizontal = Spacing.xs),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Checkbox(
+                    checked = file.url in chosen,
+                    onCheckedChange = null,
+                    colors = CheckboxDefaults.colors(
+                        checkedBoxColor = palette.accent,
+                        checkedCheckmarkColor = palette.onAccent,
+                        checkedBorderColor = palette.accent,
+                        uncheckedBoxColor = palette.inputBackground,
+                        uncheckedBorderColor = palette.controlBorder
+                    )
+                )
+                Spacer(Modifier.width(Spacing.xs))
                 Column(Modifier.weight(1f)) {
                     Text(file.name, style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(WebAddress.hostOf(file.url), style = MaterialTheme.typography.labelSmall, color = palette.textTertiary, maxLines = 1)
@@ -385,13 +530,14 @@ private fun PageFiles(browser: Browser, tab: BrowserTab, onDownload: (List<Media
             }
         }
     }
-    Spacer(Modifier.height(10.dp))
-    GradientButton(
+    Spacer(Modifier.height(Spacing.md))
+    PrimaryButton(
         text = "Download ${chosen.size} ${if (chosen.size == 1) "file" else "files"}",
         onClick = { onDownload(all.filter { it.url in chosen }) },
         enabled = chosen.isNotEmpty(),
         icon = Icons.Rounded.Download,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth(),
+        height = 48.dp
     )
 }
 
@@ -462,15 +608,37 @@ private fun Sheet(title: String?, onClose: () -> Unit, content: @Composable Colu
     ModalBottomSheet(
         onDismissRequest = onClose,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = palette.cardBottom,
+        containerColor = palette.surface,
         contentColor = palette.textPrimary,
-        scrimColor = palette.scrim.copy(alpha = 0.6f),
-        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+        tonalElevation = 0.dp,
+        scrimColor = palette.scrim.copy(alpha = 0.65f),
+        shape = SheetShape,
+        dragHandle = { SheetHandle() }
     ) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(start = 18.dp, end = 18.dp, bottom = 18.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(start = Spacing.lg, end = Spacing.lg, bottom = Spacing.xl)
+        ) {
             if (title != null) {
-                Text(title, style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
-                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = palette.textPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(Spacing.sm))
+                    CircleIconButton(
+                        icon = Icons.Rounded.Close,
+                        contentDescription = "Close",
+                        onClick = onClose,
+                        size = 36.dp
+                    )
+                }
+                Spacer(Modifier.height(Spacing.sm))
             }
             content()
         }
@@ -479,35 +647,98 @@ private fun Sheet(title: String?, onClose: () -> Unit, content: @Composable Colu
 
 @Composable
 private fun Hint(text: String) {
-    Text(text, style = MaterialTheme.typography.bodySmall, color = LocalAmazePalette.current.textSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(vertical = 6.dp))
+    val palette = LocalAmazePalette.current
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        color = palette.textSecondary,
+        maxLines = 4,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(vertical = Spacing.xs)
+    )
 }
 
 @Composable
 private fun MenuRow(icon: ImageVector, text: String, detail: String? = null, checked: Boolean? = null, onClick: () -> Unit) {
     val palette = LocalAmazePalette.current
+    val shape = RoundedCornerShape(Radius.md)
+    val base = Modifier
+        .fillMaxWidth()
+        .heightIn(min = 52.dp)
+        .clip(shape)
+    val interactive = if (checked != null) {
+        base.toggleable(value = checked, role = Role.Switch, onValueChange = { onClick() })
+    } else {
+        base.clickable(role = Role.Button, onClick = onClick)
+    }
     Row(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 6.dp, vertical = 12.dp),
+        modifier = interactive.padding(horizontal = Spacing.sm, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, null, tint = palette.textSecondary, modifier = Modifier.size(21.dp))
-        Spacer(Modifier.width(14.dp))
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (checked == true) palette.accent else palette.textSecondary,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(Modifier.width(Spacing.md))
         Column(Modifier.weight(1f)) {
-            Text(text, style = MaterialTheme.typography.bodyLarge, color = palette.textPrimary)
-            if (detail != null) Text(detail, style = MaterialTheme.typography.labelSmall, color = palette.textTertiary)
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyLarge,
+                color = palette.textPrimary
+            )
+            if (detail != null) {
+                Text(
+                    text = detail,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textTertiary
+                )
+            }
         }
-        if (checked != null) Switch(checked, onCheckedChange = { onClick() }, modifier = Modifier.height(28.dp))
+        if (checked != null) {
+            Spacer(Modifier.width(Spacing.sm))
+            Switch(
+                checked = checked,
+                onCheckedChange = null,
+                colors = amazeSwitchColors()
+            )
+        }
     }
 }
 
 @Composable
 private fun QuickAction(icon: ImageVector, text: String, enabled: Boolean = true, onClick: () -> Unit) {
     val palette = LocalAmazePalette.current
+    val source = remember { MutableInteractionSource() }
     Column(
-        modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 10.dp, vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        modifier = Modifier
+            .heightIn(min = 56.dp)
+            .clip(RoundedCornerShape(Radius.md))
+            .clickable(
+                interactionSource = source,
+                indication = LocalIndication.current,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick
+            )
+            .padding(horizontal = Spacing.sm, vertical = Spacing.xs),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        Icon(icon, text, tint = if (enabled) palette.accentCyan else palette.textTertiary, modifier = Modifier.size(23.dp))
-        Text(text, style = MaterialTheme.typography.labelSmall, color = if (enabled) palette.textSecondary else palette.textTertiary)
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (enabled) palette.download else palette.textTertiary,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (enabled) palette.textSecondary else palette.textTertiary,
+            maxLines = 1
+        )
     }
 }
 
@@ -515,43 +746,107 @@ private fun QuickAction(icon: ImageVector, text: String, enabled: Boolean = true
 private fun ChoiceRow(icon: ImageVector, title: String, detail: String, enabled: Boolean, onClick: () -> Unit) {
     val palette = LocalAmazePalette.current
     Row(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 6.dp, vertical = 11.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clip(RoundedCornerShape(Radius.md))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = Spacing.sm, vertical = Spacing.sm),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, null, tint = if (enabled) palette.accentMint else palette.textTertiary, modifier = Modifier.size(22.dp))
-        Spacer(Modifier.width(12.dp))
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (enabled) palette.accent else palette.textTertiary,
+            modifier = Modifier.size(21.dp)
+        )
+        Spacer(Modifier.width(Spacing.md))
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium, color = if (enabled) palette.textPrimary else palette.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(detail, style = MaterialTheme.typography.labelSmall, color = palette.textTertiary, maxLines = 2)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (enabled) palette.textPrimary else palette.textSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.textTertiary,
+                maxLines = 2
+            )
         }
-        if (enabled) Icon(Icons.Rounded.Download, "Download", tint = palette.accentMint, modifier = Modifier.size(20.dp))
+        if (enabled) {
+            Spacer(Modifier.width(Spacing.sm))
+            Icon(
+                imageVector = Icons.Rounded.Download,
+                contentDescription = "Download",
+                tint = palette.accent,
+                modifier = Modifier.size(20.dp)
+            )
+        }
     }
 }
 
 @Composable
 private fun TabRow(tab: BrowserTab, selected: Boolean, onClick: () -> Unit, onClose: () -> Unit) {
     val palette = LocalAmazePalette.current
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(Radius.md)
+    val source = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 3.dp)
+            .heightIn(min = 56.dp)
             .clip(shape)
-            .background(if (selected) palette.accentMint.copy(alpha = 0.15f) else palette.chip)
-            .border(1.dp, if (selected) palette.accentMint.copy(alpha = 0.5f) else palette.cardBorderTop, shape)
-            .clickable(onClick = onClick)
-            .padding(start = 12.dp),
+            .background(if (selected) palette.accent.copy(alpha = 0.12f) else palette.surfaceRaised)
+            .border(1.dp, if (selected) palette.accent.copy(alpha = 0.55f) else palette.border, shape)
+            .selectable(
+                selected = selected,
+                interactionSource = source,
+                indication = LocalIndication.current,
+                role = Role.Tab,
+                onClick = onClick
+            )
+            .padding(start = Spacing.md, end = Spacing.xs),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (tab.private) {
-            Icon(Icons.Rounded.VisibilityOff, "Private", tint = palette.accentViolet, modifier = Modifier.size(17.dp))
-            Spacer(Modifier.width(9.dp))
+            Icon(
+                imageVector = Icons.Rounded.VisibilityOff,
+                contentDescription = "Private",
+                tint = palette.violet,
+                modifier = Modifier.size(17.dp)
+            )
+            Spacer(Modifier.width(Spacing.sm))
         }
-        Column(Modifier.weight(1f).padding(vertical = 9.dp)) {
-            Text(tab.name, style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!tab.isStart) Text(tab.host, style = MaterialTheme.typography.labelSmall, color = palette.textTertiary, maxLines = 1)
+        Column(Modifier.weight(1f).padding(vertical = Spacing.sm)) {
+            Text(
+                text = tab.name,
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!tab.isStart) {
+                Text(
+                    text = tab.host,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textTertiary,
+                    maxLines = 1
+                )
+            }
         }
-        IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, "Close tab", tint = palette.textSecondary, modifier = Modifier.size(19.dp)) }
+        CircleIconButton(
+            icon = Icons.Rounded.Close,
+            contentDescription = "Close tab",
+            onClick = onClose,
+            size = 34.dp,
+            tint = palette.textSecondary,
+            background = Color.Transparent,
+            borderColor = Color.Transparent,
+            iconSize = 18.dp
+        )
     }
 }
 

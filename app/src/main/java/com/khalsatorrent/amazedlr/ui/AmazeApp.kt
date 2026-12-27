@@ -7,22 +7,28 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -30,7 +36,6 @@ import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -51,11 +56,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -64,13 +69,15 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.khalsatorrent.amazedlr.core.DownloadStatus
-import com.khalsatorrent.amazedlr.ui.components.AuroraBackground
 import com.khalsatorrent.amazedlr.ui.browser.BrowserScreen
+import com.khalsatorrent.amazedlr.ui.components.AmazeBackground
+import com.khalsatorrent.amazedlr.ui.components.AmazeDialog
 import com.khalsatorrent.amazedlr.ui.screens.DownloadsScreen
 import com.khalsatorrent.amazedlr.ui.screens.ProxiesScreen
 import com.khalsatorrent.amazedlr.ui.screens.SettingsScreen
 import com.khalsatorrent.amazedlr.ui.theme.LocalAmazePalette
+import com.khalsatorrent.amazedlr.ui.theme.Radius
+import com.khalsatorrent.amazedlr.ui.theme.Spacing
 import com.khalsatorrent.amazedlr.ui.theme.TnumStyle
 
 private enum class AmazeTab(val key: String, val label: String, val icon: ImageVector) {
@@ -143,7 +150,7 @@ fun AmazeApp(viewModel: AmazeViewModel) {
         tabKey = AmazeTab.DOWNLOADS.key
     }
 
-    AuroraBackground {
+    AmazeBackground {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = Color.Transparent,
@@ -237,18 +244,27 @@ fun AmazeApp(viewModel: AmazeViewModel) {
     val focused = LocalWindowInfo.current.isWindowFocused
     LaunchedEffect(focused) { if (focused) viewModel.lookAtClipboard() }
     copied?.let { link ->
-        AlertDialog(
+        val palette = LocalAmazePalette.current
+        AmazeDialog(
             onDismissRequest = viewModel::forgetCopied,
             title = { Text("Download the copied link?") },
-            text = { Text(link, maxLines = 4, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Text(
+                    text = link,
+                    style = MaterialTheme.typography.bodySmall.merge(TnumStyle),
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
             confirmButton = {
                 TextButton({
                     viewModel.forgetCopied()
                     viewModel.enqueueAll(link, 0L)
-                }) { Text("Download") }
+                }) { Text("Download", color = palette.accent, fontWeight = FontWeight.Bold) }
             },
-            dismissButton = { TextButton(viewModel::forgetCopied) { Text("No") } },
-            containerColor = LocalAmazePalette.current.cardBottom
+            dismissButton = {
+                TextButton(viewModel::forgetCopied) { Text("No", color = palette.textSecondary) }
+            }
         )
     }
 
@@ -283,6 +299,7 @@ fun AmazeApp(viewModel: AmazeViewModel) {
     }
 }
 
+/** Flat bottom navigation: all four labels stay visible, the selected tab has a tinted fill and bold label. */
 @Composable
 private fun AmazeBottomBar(
     selected: AmazeTab,
@@ -292,108 +309,132 @@ private fun AmazeBottomBar(
     updateReady: Boolean
 ) {
     val palette = LocalAmazePalette.current
-    val shape = RoundedCornerShape(26.dp)
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(start = 16.dp, end = 16.dp, bottom = 10.dp, top = 4.dp)
+            .background(palette.navBackground)
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(palette.border)
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(shape)
-                .background(palette.navBackground)
-                .border(
-                    width = 1.dp,
-                    brush = Brush.linearGradient(listOf(palette.navBorder, palette.cardBorderBottom)),
-                    shape = shape
-                )
-                .padding(horizontal = 6.dp, vertical = 6.dp),
+                .navigationBarsPadding()
+                .padding(horizontal = Spacing.sm, vertical = Spacing.xs),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
         ) {
             AmazeTab.entries.forEach { tab ->
                 val isSelected = tab == selected
-                Row(
+                val source = remember { MutableInteractionSource() }
+                val badge: NavBadge? = when {
+                    tab == AmazeTab.DOWNLOADS && activeCount > 0 -> NavBadge(
+                        text = if (activeCount > 99) "99+" else activeCount.toString(),
+                        background = palette.accent,
+                        foreground = palette.onAccent,
+                        description = "$activeCount active download${if (activeCount == 1) "" else "s"}"
+                    )
+                    tab == AmazeTab.PROXIES && proxyCount > 0 -> NavBadge(
+                        text = if (proxyCount > 99) "99+" else proxyCount.toString(),
+                        background = palette.download,
+                        foreground = if (palette.isDark) Color(0xFF041A26) else Color.White,
+                        description = "$proxyCount validated prox${if (proxyCount == 1) "y" else "ies"}"
+                    )
+                    tab == AmazeTab.SETTINGS && updateReady -> NavBadge(
+                        text = "New",
+                        background = palette.accent,
+                        foreground = palette.onAccent,
+                        description = "Update available"
+                    )
+                    else -> null
+                }
+                Column(
                     modifier = Modifier
-                        .weight(if (isSelected) 1.9f else 1f)
-                        .clip(RoundedCornerShape(20.dp))
-                        .then(
-                            if (isSelected) {
-                                Modifier.background(
-                                    Brush.horizontalGradient(
-                                        listOf(
-                                            palette.accentMint.copy(alpha = 0.17f),
-                                            palette.accentCyan.copy(alpha = 0.09f)
-                                        )
-                                    )
-                                )
-                            } else {
-                                Modifier
-                            }
+                        .weight(1f)
+                        .heightIn(min = 56.dp)
+                        .clip(RoundedCornerShape(Radius.md))
+                        .background(if (isSelected) palette.accent.copy(alpha = 0.10f) else Color.Transparent)
+                        .selectable(
+                            selected = isSelected,
+                            interactionSource = source,
+                            indication = LocalIndication.current,
+                            role = Role.Tab,
+                            onClick = { onSelect(tab) }
                         )
-                        .clickable { onSelect(tab) }
-                        .padding(vertical = 10.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
                 ) {
                     Box {
                         Icon(
                             imageVector = tab.icon,
-                            contentDescription = tab.label,
-                            tint = if (isSelected) palette.accentMint else palette.textTertiary,
-                            modifier = Modifier.size(21.dp)
+                            contentDescription = badge?.description,
+                            tint = if (isSelected) palette.accent else palette.textSecondary,
+                            modifier = Modifier.size(22.dp)
                         )
-                        if (tab == AmazeTab.DOWNLOADS && activeCount > 0) {
-                            Box(
+                        if (badge != null) {
+                            NavBadgePill(
+                                badge = badge,
+                                ringColor = palette.navBackground,
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
-                                    .offset(x = 8.dp, y = (-6).dp)
-                                    .size(15.dp)
-                                    .clip(CircleShape)
-                                    .background(palette.accentMint),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = activeCount.coerceAtMost(9).toString(),
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = 0.sp
-                                    ).merge(TnumStyle),
-                                    color = palette.onAccent,
-                                    maxLines = 1
-                                )
-                            }
-                        } else if ((tab == AmazeTab.PROXIES && proxyCount > 0) || (tab == AmazeTab.SETTINGS && updateReady)) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .offset(x = 8.dp, y = (-5).dp)
-                                    .size(9.dp)
-                                    .clip(CircleShape)
-                                    .background(palette.accentCyan)
-                                    .border(1.5.dp, palette.navBackground, CircleShape)
+                                    .offset(x = 10.dp, y = (-6).dp)
                             )
                         }
                     }
-                    // Four names do not fit next to their icons, so only the selected one shows.
-                    if (isSelected) {
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.height(2.dp))
                     Text(
                         text = tab.label,
-                        style = MaterialTheme.typography.labelMedium.copy(
+                        style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                         ),
-                        color = palette.textPrimary,
+                        color = if (isSelected) palette.accent else palette.textSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    }
                 }
             }
         }
+    }
+}
+
+/** Text badge for the bottom bar so counts and updates never rely on a coloured dot alone. */
+private data class NavBadge(
+    val text: String,
+    val background: Color,
+    val foreground: Color,
+    val description: String
+)
+
+@Composable
+private fun NavBadgePill(
+    badge: NavBadge,
+    ringColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(badge.background)
+            .border(1.5.dp, ringColor, CircleShape)
+            .padding(horizontal = 4.dp, vertical = 1.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = badge.text,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 9.sp,
+                lineHeight = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.sp
+            ),
+            color = badge.foreground,
+            maxLines = 1
+        )
     }
 }
 
@@ -401,44 +442,55 @@ private fun AmazeBottomBar(
 private fun AmazeSnackbar(data: SnackbarData) {
     val palette = LocalAmazePalette.current
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = palette.cardTop,
+        shape = RoundedCornerShape(Radius.md),
+        color = palette.surface,
         contentColor = palette.textPrimary,
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
-        border = BorderStroke(1.dp, palette.cardBorderTop)
+        border = BorderStroke(1.dp, palette.border)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.padding(start = Spacing.lg, end = Spacing.sm, top = Spacing.xs, bottom = Spacing.xs),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
                     .size(7.dp)
                     .clip(CircleShape)
-                    .background(palette.accentMint)
+                    .background(palette.accent)
             )
-            Spacer(Modifier.width(9.dp))
+            Spacer(Modifier.width(Spacing.md))
             Text(
                 text = data.visuals.message,
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.textPrimary,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).padding(vertical = Spacing.md),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             val actionLabel = data.visuals.actionLabel
             if (actionLabel != null) {
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    text = actionLabel,
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = palette.accentMint,
+                Spacer(Modifier.width(Spacing.sm))
+                Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { data.performAction() }
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                )
+                        .heightIn(min = Spacing.touch)
+                        .clip(RoundedCornerShape(Radius.sm))
+                        .clickable {
+                            data.dismiss()
+                            data.performAction()
+                        }
+                        .padding(horizontal = Spacing.md),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = actionLabel,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = palette.accent,
+                        maxLines = 1
+                    )
+                }
+            } else {
+                Spacer(Modifier.width(Spacing.md))
             }
         }
     }

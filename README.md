@@ -120,7 +120,7 @@ If you need guaranteed proxy throughput, free public proxies are the wrong tool 
 - **Queue**: 1–10 downloads at a time, the rest wait in line. **Start later** at a chosen time, also after a restart of the phone.
 - **Automatic new attempts** after errors (four, over about 15 minutes) and when the network or Wi-Fi is back. A refusal such as "not found" is final.
 - **Speed limit** for all downloads together.
-- **Boost** (off by default): uses Wi-Fi and mobile data at the same time, with a limit per day or per month that you set. Only for files, and never while roaming, on a VPN, or with Data Saver or battery saver on.
+- **Boost** (off by default): uses Wi-Fi and mobile data at the same time, with a limit per day or per month that you set, or **Unlimited** for no cap. Only for files, and never while roaming, on a VPN, or with Data Saver or battery saver on.
 - **Only while charging** and **download hours**, for example 11 pm to 6 am. Downloads wait by themselves and go on when the time has come; "Start now" in a waiting one ignores the rule.
 - **Checks before it starts**: enough free space, and before a paused download goes on, whether the file behind the link is still the same.
 - **Many links at once**, one per line, with number ranges such as `photo[01-20].jpg`.
@@ -393,7 +393,7 @@ Settings → **Log** keeps a record of every search and lane: which proxies pass
 ## Known limits
 
 - **No live streams, no DRM.**
-- **Boost counts what the app itself uses** and stops before your limit. Your provider may count slightly differently. It does not speed up MEGA, YouTube or a server that limits each file rather than each address.
+- **Boost counts what the app itself uses** and stops before your limit, unless you choose **Unlimited**. Your provider may count slightly differently. It does not speed up MEGA, YouTube or a server that limits each file rather than each address.
 - **Torrents** need Android 9 or newer. An interrupted torrent is checked first when it continues, which takes a while for large ones.
 - **Video sites change often.** yt-dlp usually follows within days and the app fetches it by itself. YouTube videos for logged-in users only cannot be saved.
 - **Pictures** in posts are not saved, only videos and sound.

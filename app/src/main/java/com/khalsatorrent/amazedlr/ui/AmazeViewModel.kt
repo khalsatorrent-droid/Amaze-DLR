@@ -16,6 +16,7 @@ import com.khalsatorrent.amazedlr.browser.PageWatcher
 import com.khalsatorrent.amazedlr.core.AppLog
 import com.khalsatorrent.amazedlr.core.AppSettings
 import com.khalsatorrent.amazedlr.core.Batch
+import com.khalsatorrent.amazedlr.core.BoostLimit
 import com.khalsatorrent.amazedlr.core.DownloadItem
 import com.khalsatorrent.amazedlr.core.DownloadRequest
 import com.khalsatorrent.amazedlr.core.Format
@@ -60,8 +61,8 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
             delay(2_000L)
         }
     }.combine(manager.settings) { (state, used), settings ->
-        val limit = if (settings.boostLimitMb > 0) " of ${Format.formatBytes(settings.boostLimitMb * 1024L * 1024L)}" else ""
-        "$state. Used ${if (settings.boostMonthly) "this month" else "today"}: ${Format.formatBytes(used)}$limit."
+        val (head, usage) = BoostLimit.status(state, used, settings.boostLimitMb, settings.boostMonthly)
+        "$head\n$usage"
     }
 
     private val _messages = Channel<String>(Channel.BUFFERED)

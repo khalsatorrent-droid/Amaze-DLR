@@ -7,62 +7,94 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.khalsatorrent.amazedlr.BuildConfig
 import com.khalsatorrent.amazedlr.core.Format
+import com.khalsatorrent.amazedlr.ui.components.AmazeDialog
+import com.khalsatorrent.amazedlr.ui.components.AmazeProgressBar
+import com.khalsatorrent.amazedlr.ui.components.PrimaryButton
+import com.khalsatorrent.amazedlr.ui.components.SecondaryButton
 import com.khalsatorrent.amazedlr.ui.theme.LocalAmazePalette
+import com.khalsatorrent.amazedlr.ui.theme.Spacing
+import com.khalsatorrent.amazedlr.ui.theme.TnumStyle
 import com.khalsatorrent.amazedlr.update.UpdateState
 
 @Composable
 internal fun UpdateDialog(state: UpdateState, downloading: Boolean, onUpdate: () -> Unit, onLater: () -> Unit) {
     val update = state.available ?: return
     val palette = LocalAmazePalette.current
-    AlertDialog(
+    AmazeDialog(
         onDismissRequest = onLater,
         title = { Text("Version ${update.version} is here") },
         text = {
             Column {
                 Text(
-                    "You have ${BuildConfig.VERSION_NAME}." + if (update.bytes > 0L) " The update is ${Format.formatBytes(update.bytes)}." else "",
+                    text = "You have ${BuildConfig.VERSION_NAME}." +
+                        if (update.bytes > 0L) " The update is ${Format.formatBytes(update.bytes)}." else "",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.textSecondary
                 )
                 if (update.notes.isNotBlank()) {
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(Spacing.sm))
                     Text(
-                        update.notes,
+                        text = update.notes,
                         style = MaterialTheme.typography.bodyMedium,
                         color = palette.textPrimary,
-                        modifier = Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())
+                        modifier = Modifier
+                            .heightIn(max = 300.dp)
+                            .verticalScroll(rememberScrollState())
                     )
                 }
                 if (downloading) {
-                    Spacer(Modifier.height(10.dp))
-                    Text("Your running downloads pause for the update. Resume them afterwards.", style = MaterialTheme.typography.bodySmall, color = palette.accentAmber)
+                    Spacer(Modifier.height(Spacing.md))
+                    Text(
+                        text = "Your running downloads pause for the update. Resume them afterwards.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.warning
+                    )
                 }
-                state.progress?.let {
-                    Spacer(Modifier.height(14.dp))
-                    LinearProgressIndicator(progress = { it }, modifier = Modifier.fillMaxWidth(), color = palette.accentMint)
+                state.progress?.let { progress ->
+                    Spacer(Modifier.height(Spacing.md))
+                    AmazeProgressBar(
+                        progress = progress,
+                        modifier = Modifier.fillMaxWidth(),
+                        height = 6.dp,
+                        color = palette.accent,
+                        trackColor = palette.track
+                    )
+                    Spacer(Modifier.height(Spacing.xs))
+                    Text(
+                        text = "${(progress * 100).toInt()}% downloaded",
+                        style = MaterialTheme.typography.labelSmall.merge(TnumStyle),
+                        color = palette.textSecondary
+                    )
                 }
                 state.error?.let {
-                    Spacer(Modifier.height(10.dp))
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = palette.accentRed)
+                    Spacer(Modifier.height(Spacing.sm))
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = palette.danger)
                 }
             }
         },
         confirmButton = {
-            TextButton(onUpdate, enabled = state.progress == null) {
-                Text(state.progress?.let { "${(it * 100).toInt()}%" } ?: if (state.error != null) "Try again" else "Update")
-            }
+            PrimaryButton(
+                text = if (state.progress != null) "Updating…" else if (state.error != null) "Try again" else "Update",
+                onClick = onUpdate,
+                enabled = state.progress == null,
+                height = 44.dp,
+                horizontalPadding = Spacing.lg
+            )
         },
-        dismissButton = { TextButton(onLater) { Text("Later") } },
-        containerColor = palette.cardBottom
+        dismissButton = {
+            SecondaryButton(
+                text = "Later",
+                onClick = onLater,
+                height = 44.dp,
+                horizontalPadding = Spacing.md
+            )
+        }
     )
 }

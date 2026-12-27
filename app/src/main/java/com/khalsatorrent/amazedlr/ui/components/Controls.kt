@@ -1,46 +1,57 @@
 package com.khalsatorrent.amazedlr.ui.components
 
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SwitchColors
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,10 +61,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -61,65 +75,93 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.khalsatorrent.amazedlr.core.FileKind
 import com.khalsatorrent.amazedlr.ui.theme.LocalAmazePalette
+import com.khalsatorrent.amazedlr.ui.theme.Motion
+import com.khalsatorrent.amazedlr.ui.theme.Radius
+import com.khalsatorrent.amazedlr.ui.theme.Spacing
 import com.khalsatorrent.amazedlr.ui.theme.TnumStyle
 import kotlin.math.max
 
+/** Press feedback: a quick 0.97 scale, then straight back. No bounce. */
 @Composable
-fun GlassCard(
+fun Modifier.pressScale(
+    interactionSource: MutableInteractionSource,
+    enabled: Boolean = true,
+    pressedScale: Float = Motion.PRESS_SCALE
+): Modifier {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) pressedScale else 1f,
+        animationSpec = tween(durationMillis = Motion.PRESS, easing = Motion.EaseOut),
+        label = "pressScale"
+    )
+    return this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
+/** Flat card: solid surface, 1px hairline border, no shadow or gradient. */
+@Composable
+fun AmazeCard(
     modifier: Modifier = Modifier,
-    shape: RoundedCornerShape = RoundedCornerShape(24.dp),
-    contentPadding: PaddingValues = PaddingValues(18.dp),
+    shape: Shape = RoundedCornerShape(Radius.lg),
+    contentPadding: PaddingValues = PaddingValues(Spacing.lg),
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val palette = LocalAmazePalette.current
-    val alpha = if (palette.isDark) 0.93f else 0.96f
+    val source = remember { MutableInteractionSource() }
+    val interactive = if (onClick != null) {
+        Modifier
+            .pressScale(source, pressedScale = 0.985f)
+            .clip(shape)
+            .clickable(
+                interactionSource = source,
+                indication = LocalIndication.current,
+                role = Role.Button,
+                onClick = onClick
+            )
+    } else {
+        Modifier.clip(shape)
+    }
     Column(
         modifier = modifier
-            .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(
-                        palette.cardTop.copy(alpha = alpha),
-                        palette.cardBottom.copy(alpha = alpha)
-                    )
-                )
-            )
-            .border(
-                width = 1.dp,
-                brush = Brush.linearGradient(
-                    colors = listOf(palette.cardBorderTop, palette.cardBorderBottom)
-                ),
-                shape = shape
-            )
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(interactive)
+            .background(palette.surface)
+            .border(1.dp, palette.border, shape)
             .padding(contentPadding),
         content = content
     )
 }
 
+/** The one filled primary action on a screen or sheet. */
 @Composable
-fun GradientButton(
+fun PrimaryButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     enabled: Boolean = true,
-    height: Dp = 54.dp,
-    colors: List<Color> = LocalAmazePalette.current.gradientPrimary
+    height: Dp = 48.dp,
+    horizontalPadding: Dp = Spacing.xl
 ) {
     val palette = LocalAmazePalette.current
-    val shape = RoundedCornerShape(18.dp)
+    val source = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(Radius.md)
     Box(
         modifier = modifier
-            .height(height)
+            .heightIn(min = maxOf(height, Spacing.touch))
+            .pressScale(source, enabled)
             .clip(shape)
-            .background(
-                if (enabled) Brush.horizontalGradient(colors)
-                else Brush.horizontalGradient(listOf(palette.track, palette.track))
+            .background(if (enabled) palette.accent else palette.track)
+            .clickable(
+                interactionSource = source,
+                indication = LocalIndication.current,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick
             )
-            .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = horizontalPadding),
         contentAlignment = Alignment.Center
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
@@ -128,13 +170,13 @@ fun GradientButton(
                     imageVector = icon,
                     contentDescription = null,
                     tint = if (enabled) palette.onAccent else palette.textTertiary,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(19.dp)
                 )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(Spacing.sm))
             }
             Text(
                 text = text,
-                style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                 color = if (enabled) palette.onAccent else palette.textTertiary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -143,26 +185,36 @@ fun GradientButton(
     }
 }
 
+/** Quiet action: raised surface fill with a hairline border. */
 @Composable
-fun OutlinedActionButton(
+fun SecondaryButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     enabled: Boolean = true,
     contentColor: Color = LocalAmazePalette.current.textPrimary,
-    height: Dp = 46.dp
+    height: Dp = 44.dp,
+    horizontalPadding: Dp = Spacing.lg
 ) {
     val palette = LocalAmazePalette.current
-    val shape = RoundedCornerShape(16.dp)
+    val source = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(Radius.md)
     Row(
         modifier = modifier
-            .height(height)
+            .heightIn(min = maxOf(height, Spacing.touch))
+            .pressScale(source, enabled)
             .clip(shape)
-            .background(palette.chip.copy(alpha = if (palette.isDark) 0.72f else 0.9f))
-            .border(1.dp, palette.cardBorderTop, shape)
-            .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 16.dp),
+            .background(if (enabled) palette.surfaceRaised else palette.track)
+            .border(1.dp, if (enabled) palette.controlBorder.copy(alpha = 0.65f) else palette.border.copy(alpha = 0.5f), shape)
+            .clickable(
+                interactionSource = source,
+                indication = LocalIndication.current,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick
+            )
+            .padding(horizontal = horizontalPadding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
@@ -173,7 +225,7 @@ fun OutlinedActionButton(
                 tint = if (enabled) contentColor else palette.textTertiary,
                 modifier = Modifier.size(18.dp)
             )
-            Spacer(Modifier.width(7.dp))
+            Spacer(Modifier.width(Spacing.sm))
         }
         Text(
             text = text,
@@ -185,6 +237,10 @@ fun OutlinedActionButton(
     }
 }
 
+/**
+ * A round icon button. The round face can be any size, but the tappable area is never
+ * smaller than 44dp.
+ */
 @Composable
 fun CircleIconButton(
     icon: ImageVector,
@@ -193,29 +249,47 @@ fun CircleIconButton(
     modifier: Modifier = Modifier,
     size: Dp = 40.dp,
     tint: Color = LocalAmazePalette.current.textPrimary,
-    background: Color = LocalAmazePalette.current.chip,
-    borderColor: Color = LocalAmazePalette.current.cardBorderTop,
-    iconSize: Dp = 19.dp,
+    background: Color = LocalAmazePalette.current.surfaceRaised,
+    borderColor: Color = LocalAmazePalette.current.border,
+    iconSize: Dp = 20.dp,
     enabled: Boolean = true
 ) {
+    val palette = LocalAmazePalette.current
+    val source = remember { MutableInteractionSource() }
+    val target = maxOf(size, Spacing.touch)
     Box(
         modifier = modifier
-            .size(size)
+            .size(target)
+            .pressScale(source, enabled)
             .clip(CircleShape)
-            .background(background)
-            .border(1.dp, borderColor, CircleShape)
-            .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier),
+            .clickable(
+                interactionSource = source,
+                indication = LocalIndication.current,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick
+            ),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = if (enabled) tint else tint.copy(alpha = 0.35f),
-            modifier = Modifier.size(iconSize)
-        )
+        Box(
+            modifier = Modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(if (enabled) background else palette.track)
+                .border(1.dp, if (enabled) borderColor else palette.border, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = if (enabled) tint else palette.textTertiary,
+                modifier = Modifier.size(iconSize)
+            )
+        }
     }
 }
 
+/** Status is shown in words and a dot or icon, never colour alone. */
 @Composable
 fun StatusPill(
     text: String,
@@ -224,11 +298,10 @@ fun StatusPill(
     icon: ImageVector? = null,
     maxLines: Int = 1
 ) {
-    val palette = LocalAmazePalette.current
     Row(
         modifier = modifier
             .clip(CircleShape)
-            .background(color.copy(alpha = if (palette.isDark) 0.15f else 0.12f))
+            .background(color.copy(alpha = 0.12f))
             .border(1.dp, color.copy(alpha = 0.34f), CircleShape)
             .padding(horizontal = 9.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -240,7 +313,7 @@ fun StatusPill(
                 tint = color,
                 modifier = Modifier.size(12.dp)
             )
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(Spacing.xs))
         } else {
             Box(
                 modifier = Modifier
@@ -252,7 +325,7 @@ fun StatusPill(
         }
         Text(
             text = text,
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.3.sp),
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
             color = color,
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis
@@ -260,18 +333,19 @@ fun StatusPill(
     }
 }
 
+/** One flat bar. It animates to its value in one short ease-out run; indeterminate sweeps once per loop. */
 @Composable
 fun AmazeProgressBar(
     progress: Float,
     modifier: Modifier = Modifier,
-    height: Dp = 8.dp,
-    colors: List<Color> = LocalAmazePalette.current.gradientAurora,
+    height: Dp = 6.dp,
+    color: Color = LocalAmazePalette.current.download,
     trackColor: Color = LocalAmazePalette.current.track,
     indeterminate: Boolean = false
 ) {
     val animated by animateFloatAsState(
         targetValue = progress.coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 420),
+        animationSpec = tween(durationMillis = Motion.BASE, easing = Motion.EaseOut),
         label = "progress"
     )
     Box(
@@ -285,18 +359,14 @@ fun AmazeProgressBar(
             val shift by transition.animateFloat(
                 initialValue = 0f,
                 targetValue = 1f,
-                animationSpec = infiniteRepeatable(tween(1350, easing = LinearEasing)),
+                animationSpec = infiniteRepeatable(tween(durationMillis = Motion.LOOP, easing = LinearEasing)),
                 label = "shift"
             )
             Canvas(Modifier.fillMaxSize()) {
-                val barWidth = size.width * 0.36f
+                val barWidth = size.width * 0.34f
                 val x = -barWidth + (size.width + barWidth) * shift
                 drawRoundRect(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(colors.first().copy(alpha = 0f), colors.first(), colors.last(), colors.last().copy(alpha = 0f)),
-                        startX = x,
-                        endX = x + barWidth
-                    ),
+                    color = color,
                     topLeft = Offset(x, 0f),
                     size = Size(barWidth, size.height),
                     cornerRadius = CornerRadius(size.height / 2f, size.height / 2f)
@@ -308,7 +378,7 @@ fun AmazeProgressBar(
                     .fillMaxHeight()
                     .fillMaxWidth(animated)
                     .clip(CircleShape)
-                    .background(Brush.horizontalGradient(colors))
+                    .background(color)
             )
         }
     }
@@ -318,7 +388,7 @@ fun AmazeProgressBar(
 fun SpeedGraph(
     samples: List<Long>,
     modifier: Modifier = Modifier,
-    color: Color = LocalAmazePalette.current.accentMint,
+    color: Color = LocalAmazePalette.current.download,
     showGrid: Boolean = true
 ) {
     val palette = LocalAmazePalette.current
@@ -331,14 +401,14 @@ fun SpeedGraph(
             for (i in 1..3) {
                 val y = h * i / 4f
                 drawLine(
-                    color = color.copy(alpha = 0.08f),
+                    color = palette.border,
                     start = Offset(0f, y),
                     end = Offset(w, y),
                     strokeWidth = 1f
                 )
             }
         }
-        val topPad = 7.dp.toPx()
+        val topPad = 6.dp.toPx()
         val bottomPad = 6.dp.toPx()
         val maxValue = max(data.maxOrNull() ?: 0L, 1L).toFloat()
         val usable = (h - topPad - bottomPad).coerceAtLeast(1f)
@@ -366,31 +436,24 @@ fun SpeedGraph(
         drawPath(
             path = fill,
             brush = Brush.verticalGradient(
-                colors = listOf(color.copy(alpha = 0.30f), color.copy(alpha = 0.0f)),
+                colors = listOf(color.copy(alpha = 0.14f), color.copy(alpha = 0f)),
                 startY = 0f,
                 endY = h
             )
         )
         drawPath(
             path = line,
-            color = color.copy(alpha = 0.20f),
-            style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
-        drawPath(
-            path = line,
             color = color,
-            style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
         val lastX = xs.last()
         val lastY = ys.last()
-        drawCircle(color = color.copy(alpha = 0.24f), radius = 7.dp.toPx(), center = Offset(lastX, lastY))
-        drawCircle(color = color, radius = 3.2.dp.toPx(), center = Offset(lastX, lastY))
-        if (palette.isDark) {
-            drawCircle(color = palette.background, radius = 1.3.dp.toPx(), center = Offset(lastX, lastY))
-        }
+        drawCircle(color = color, radius = 4.dp.toPx(), center = Offset(lastX, lastY))
+        drawCircle(color = palette.surface, radius = 1.8.dp.toPx(), center = Offset(lastX, lastY))
     }
 }
 
+/** Segmented choice for two to four short options. */
 @Composable
 fun PillSelector(
     options: List<Pair<String, String>>,
@@ -399,29 +462,39 @@ fun PillSelector(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalAmazePalette.current
+    val shape = RoundedCornerShape(Radius.md)
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(palette.chip.copy(alpha = if (palette.isDark) 0.65f else 0.85f))
-            .border(1.dp, palette.cardBorderTop, RoundedCornerShape(16.dp))
-            .padding(4.dp),
+            .clip(shape)
+            .background(palette.inputBackground)
+            .border(1.dp, palette.border, shape)
+            .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         options.forEach { (key, label) ->
             val selected = key == selectedKey
+            val source = remember { MutableInteractionSource() }
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (selected) palette.chipSelected else Color.Transparent)
-                    .clickable { onSelect(key) }
-                    .padding(vertical = 9.dp),
+                    .heightIn(min = Spacing.touch)
+                    .clip(RoundedCornerShape(Radius.sm))
+                    .background(if (selected) palette.accent else Color.Transparent)
+                    .selectable(
+                        selected = selected,
+                        interactionSource = source,
+                        indication = LocalIndication.current,
+                        role = Role.RadioButton,
+                        onClick = { onSelect(key) }
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium),
-                    color = if (selected) palette.chipSelectedText else palette.textSecondary,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                    ),
+                    color = if (selected) palette.onAccent else palette.textSecondary,
                     maxLines = 1
                 )
             }
@@ -429,6 +502,7 @@ fun PillSelector(
     }
 }
 
+/** A filter or option chip. It is always at least 44dp tall and announces whether it is selected. */
 @Composable
 fun FilterPill(
     text: String,
@@ -438,19 +512,27 @@ fun FilterPill(
     count: Int? = null
 ) {
     val palette = LocalAmazePalette.current
+    val source = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
+            .heightIn(min = Spacing.touch)
             .clip(CircleShape)
-            .background(if (selected) palette.chipSelected else palette.chip.copy(alpha = if (palette.isDark) 0.72f else 0.9f))
-            .border(1.dp, if (selected) Color.Transparent else palette.cardBorderTop, CircleShape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .background(if (selected) palette.accent else palette.surface)
+            .border(1.dp, if (selected) palette.accent else palette.controlBorder.copy(alpha = 0.7f), CircleShape)
+            .selectable(
+                selected = selected,
+                interactionSource = source,
+                indication = LocalIndication.current,
+                role = Role.RadioButton,
+                onClick = onClick
+            )
+            .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = if (selected) palette.chipSelectedText else palette.textSecondary,
+            color = if (selected) palette.onAccent else palette.textPrimary,
             maxLines = 1
         )
         if (count != null) {
@@ -458,16 +540,13 @@ fun FilterPill(
             Box(
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(
-                        if (selected) palette.chipSelectedText.copy(alpha = 0.14f)
-                        else palette.textTertiary.copy(alpha = 0.16f)
-                    )
+                    .background(if (selected) palette.onAccent.copy(alpha = 0.16f) else palette.surfaceRaised)
                     .padding(horizontal = 6.dp, vertical = 1.dp)
             ) {
                 Text(
                     text = count.toString(),
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold).merge(TnumStyle),
-                    color = if (selected) palette.chipSelectedText else palette.textSecondary
+                    color = if (selected) palette.onAccent else palette.textSecondary
                 )
             }
         }
@@ -478,28 +557,25 @@ fun FilterPill(
 fun FileKindBadge(
     kind: FileKind,
     modifier: Modifier = Modifier,
-    size: Dp = 48.dp
+    size: Dp = 44.dp
 ) {
     val palette = LocalAmazePalette.current
     val (icon, tint) = when (kind) {
-        FileKind.VIDEO -> Icons.Rounded.Movie to palette.accentViolet
-        FileKind.AUDIO -> Icons.Rounded.MusicNote to palette.accentAmber
-        FileKind.ARCHIVE -> Icons.Rounded.Archive to palette.accentMint
-        FileKind.IMAGE -> Icons.Rounded.Image to palette.accentCyan
-        FileKind.APK -> Icons.Rounded.Android to palette.accentGreen
-        FileKind.DOCUMENT -> Icons.Rounded.Description to palette.accentCyan
+        FileKind.VIDEO -> Icons.Rounded.Movie to palette.violet
+        FileKind.AUDIO -> Icons.Rounded.MusicNote to palette.warning
+        FileKind.ARCHIVE -> Icons.Rounded.Archive to palette.accent
+        FileKind.IMAGE -> Icons.Rounded.Image to palette.download
+        FileKind.APK -> Icons.Rounded.Android to palette.success
+        FileKind.DOCUMENT -> Icons.Rounded.Description to palette.download
         FileKind.OTHER -> Icons.AutoMirrored.Rounded.InsertDriveFile to palette.textSecondary
     }
+    val shape = RoundedCornerShape(Radius.md)
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(16.dp))
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(tint.copy(alpha = 0.26f), tint.copy(alpha = 0.08f))
-                )
-            )
-            .border(1.dp, tint.copy(alpha = 0.30f), RoundedCornerShape(16.dp)),
+            .clip(shape)
+            .background(tint.copy(alpha = 0.14f))
+            .border(1.dp, tint.copy(alpha = 0.32f), shape),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -548,20 +624,20 @@ fun InfoRow(
     title: String,
     subtitle: String,
     modifier: Modifier = Modifier,
-    tint: Color = LocalAmazePalette.current.accentMint
+    tint: Color = LocalAmazePalette.current.accent
 ) {
     val palette = LocalAmazePalette.current
     Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
         Box(
             modifier = Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(11.dp))
+                .size(32.dp)
+                .clip(RoundedCornerShape(Radius.sm))
                 .background(tint.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(17.dp))
         }
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(Spacing.md))
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
             Spacer(Modifier.height(2.dp))
@@ -570,7 +646,101 @@ fun InfoRow(
     }
 }
 
+/** Flat dialog used across the app so every confirmation reads the same. */
 @Composable
-fun AmazeBoxScopeSpacer(height: Dp = 12.dp) {
+fun AmazeDialog(
+    onDismissRequest: () -> Unit,
+    title: @Composable () -> Unit,
+    text: (@Composable () -> Unit)? = null,
+    confirmButton: @Composable () -> Unit,
+    dismissButton: (@Composable () -> Unit)? = null
+) {
+    val palette = LocalAmazePalette.current
+    AlertDialog(
+        onDismissRequest = onDismissRequest,
+        title = title,
+        text = text,
+        confirmButton = confirmButton,
+        dismissButton = dismissButton,
+        containerColor = palette.surface,
+        titleContentColor = palette.textPrimary,
+        textContentColor = palette.textSecondary,
+        shape = RoundedCornerShape(Radius.xl),
+        tonalElevation = 0.dp
+    )
+}
+
+/** Text field colours: sunken input fill, control-strength outline, accent while focused. */
+@Composable
+fun amazeTextFieldColors(): TextFieldColors {
+    val palette = LocalAmazePalette.current
+    return OutlinedTextFieldDefaults.colors(
+        focusedTextColor = palette.textPrimary,
+        unfocusedTextColor = palette.textPrimary,
+        disabledTextColor = palette.textTertiary,
+        focusedContainerColor = palette.inputBackground,
+        unfocusedContainerColor = palette.inputBackground,
+        disabledContainerColor = palette.inputBackground,
+        errorContainerColor = palette.inputBackground,
+        cursorColor = palette.accent,
+        focusedBorderColor = palette.accent,
+        unfocusedBorderColor = palette.controlBorder,
+        disabledBorderColor = palette.border,
+        errorBorderColor = palette.danger,
+        focusedLabelColor = palette.accent,
+        unfocusedLabelColor = palette.textSecondary,
+        disabledLabelColor = palette.textTertiary,
+        errorLabelColor = palette.danger,
+        focusedLeadingIconColor = palette.textSecondary,
+        unfocusedLeadingIconColor = palette.textSecondary,
+        focusedTrailingIconColor = palette.accent,
+        unfocusedTrailingIconColor = palette.textSecondary,
+        focusedPlaceholderColor = palette.textTertiary,
+        unfocusedPlaceholderColor = palette.textTertiary,
+        errorCursorColor = palette.danger,
+        errorSupportingTextColor = palette.danger,
+        focusedSupportingTextColor = palette.textSecondary,
+        unfocusedSupportingTextColor = palette.textSecondary
+    )
+}
+
+@Composable
+fun amazeSwitchColors(): SwitchColors {
+    val palette = LocalAmazePalette.current
+    return SwitchDefaults.colors(
+        checkedThumbColor = palette.onAccent,
+        checkedTrackColor = palette.accent,
+        checkedBorderColor = palette.accent,
+        uncheckedThumbColor = palette.textSecondary,
+        uncheckedTrackColor = palette.track,
+        uncheckedBorderColor = palette.controlBorder
+    )
+}
+
+/** Shared corner for the top of bottom sheets. */
+val SheetShape = RoundedCornerShape(topStart = Radius.xl, topEnd = Radius.xl)
+
+/** The short grab bar at the top of every bottom sheet. */
+@Composable
+fun SheetHandle() {
+    val palette = LocalAmazePalette.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = Spacing.md, bottom = Spacing.sm),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .width(36.dp)
+                .height(4.dp)
+                .clip(CircleShape)
+                .background(palette.controlBorder.copy(alpha = 0.6f))
+        )
+    }
+}
+
+@Composable
+fun AmazeBoxScopeSpacer(height: Dp = Spacing.md) {
     Spacer(Modifier.height(height))
 }
