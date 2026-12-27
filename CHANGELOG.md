@@ -4,6 +4,10 @@ Write what is new under "Unreleased". The Release workflow turns it into the not
 
 ## Unreleased
 
+## 1.9.1
+
+**Boost:** now starts with one mobile-data lane next to the direct Wi-Fi lane. More mobile-data lanes open only while each one adds speed.
+
 ## 1.9.0
 
 **Redesigned UI, inspired by [Maglev](https://github.com/Kaos599/Maglev).** Flat surfaces with hairline borders, short ease-out motion, text status labels, 44dp touch targets and a calmer palette in dark and light themes.

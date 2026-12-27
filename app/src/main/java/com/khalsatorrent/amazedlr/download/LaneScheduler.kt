@@ -133,8 +133,9 @@ interface LaneListener {
  * first step above shows what one more direct lane adds, and only proxies faster than
  * that are used.
  *
- * With a [mobile] route, further lanes run over mobile data. For the server that is another
- * address with limits of its own, so these lanes are counted and tuned on their own.
+ * With a [mobile] route, one lane starts over mobile data next to the direct Wi-Fi lane, and
+ * more are added only while each adds speed. For the server that is another address with
+ * limits of its own, so these lanes are counted and tuned on their own.
  *
  * Trouble with proxies or mobile data can never fail a download; only the direct connection can.
  */
@@ -151,7 +152,7 @@ class LaneScheduler(
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
     /** Lanes from [laneCount] on are always direct and only open while they add speed. */
     private val maxLanes: Int = laneCount,
-    /** Mobile data next to Wi-Fi. Its lanes come after all others. */
+    /** Mobile data next to Wi-Fi. Its lanes come after all others, one at first. */
     private val mobile: MobileRoute? = null,
     /** True while the user limits the speed. Then slowness says nothing about a connection. */
     private val limited: () -> Boolean = { false }
@@ -701,7 +702,8 @@ class LaneScheduler(
 
     private companion object {
         const val MIN_FAILURES = 5
-        const val MOBILE_LANES = 2
+        /** One mobile-data lane starts with Boost; tuning opens more when each adds speed. */
+        const val MOBILE_LANES = 1
         val BOUND_TO_ADDRESS = setOf(401, 403, 404, 410)
     }
 }

@@ -291,6 +291,36 @@ class LaneSchedulerTest {
     }
 
     @Test
+    fun boostStartsWithOneMobileLane() {
+        val clock = VirtualTime()
+        val board = PartBoard(80L * 1024 * 1024, 1024 * 1024, 80, emptyList())
+        val mobile = Mobile()
+        val mobileRoutes = LinkedHashMap<Int, Long>()
+        val listener = object : LaneListener {
+            override fun onRoute(lane: Int, proxy: ProxyCandidate?) {
+                if (proxy?.protocol == "mobile") mobileRoutes.putIfAbsent(lane, clock.now)
+            }
+        }
+        val transport = object : PartTransport {
+            override suspend fun fetch(proxy: ProxyCandidate?, sink: PartSink) {
+                while (sink.room() > 0) {
+                    delay(100)
+                    sink.stored(minOf(sink.room(), 65_536L).toInt())
+                }
+            }
+        }
+        val error = clock.run {
+            LaneScheduler(
+                board, transport, Supply(proxies(0)), 8, true, 1.0, { false }, listener,
+                nowMs = { clock.now }, maxLanes = 32, mobile = mobile
+            ).run()
+        }
+        assertNull(error)
+        assertEquals(setOf(32), mobileRoutes.filterValues { it == 0L }.keys)
+        assertTrue("${mobile.used}", mobile.used > 0L)
+    }
+
+    @Test
     fun aLinkForOneAddressStaysOnWifi() {
         var asked = 0
         val (error, _) = boosted(Mobile()) { proxy, sink, _ -> if (proxy != null) { asked++; throw HttpStatusException(403) } else flow(sink) }

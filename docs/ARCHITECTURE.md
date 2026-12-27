@@ -148,7 +148,7 @@ PROBING ── DirectProbe (direct, 1-byte Range) ──► metadata, Range supp
 - **Failing.** Proxies can never fail a download. It fails when no lane received a byte for 25 seconds (6 seconds when the server answers but refuses), or at once when the file cannot be written.
 - **Progress.** A 500 ms ticker reports lane state and throughput. Pause aborts all calls through `DownloadControl`; completed parts are kept.
 
-**Boost (`MobileData`)** adds lanes over mobile data, up to 12 per download, numbered after the usual ones.
+**Boost (`MobileData`)** adds lanes over mobile data, starting with one next to the direct Wi-Fi lane and growing up to 12 per download when each adds speed, numbered after the usual ones.
 
 - `LaneScheduler` sees them through `MobileRoute` and keeps a `Group` for each way out: bytes, open connections, refusals, and how many the server has accepted. `tune` finds the right number of lanes for each group on its own, because a limit per address counts separately for Wi-Fi and mobile data.
 - `MobileData` asks Android for the mobile network when a download starts and gives it back 30 seconds after the last one. Its connections use that network's sockets and DNS. All of them end at once when Wi-Fi goes, a VPN or a saver starts, the phone roams or gets hot, or the user switches Boost off.
