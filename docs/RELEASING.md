@@ -23,13 +23,8 @@ Android only installs an update when it is signed with the same key as the insta
 | Secret | Value |
 |---|---|
 | `ANDROID_KEYSTORE_BASE64` | the keystore file, base64-encoded |
+| `ANDROID_KEYSTORE_PASSWORD` | the keystore password |
+| `ANDROID_KEY_ALIAS` | the alias of the signing key inside the keystore |
+| `ANDROID_KEY_PASSWORD` | the password of that key (often the same as the keystore password) |
 
-These are only needed for a keystore that does not use the defaults:
-
-| Secret | Default |
-|---|---|
-| `ANDROID_KEYSTORE_PASSWORD` | `amazedlr` |
-| `ANDROID_KEY_ALIAS` | `release` |
-| `ANDROID_KEY_PASSWORD` | same as the keystore password |
-
-Keep a private copy of the key. If it is lost, everyone has to uninstall the app once before installing the next version. If it leaks, someone else could sign a fake update.
+Never commit the keystore or any of these values to the repository, and never attach the keystore to a release. Keep a private copy of the key. If it is lost, everyone has to uninstall the app once before installing the next version. If it leaks, someone else could sign a fake update.

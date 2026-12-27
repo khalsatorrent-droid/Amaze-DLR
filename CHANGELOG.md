@@ -4,6 +4,8 @@ Write what is new under "Unreleased". The Release workflow turns it into the not
 
 ## Unreleased
 
+## 1.9.0
+
 **Redesigned UI, inspired by [Maglev](https://github.com/Kaos599/Maglev).** Flat surfaces with hairline borders, short ease-out motion, text status labels, 44dp touch targets and a calmer palette in dark and light themes.
 
 - **Searchable settings** with grouped cards, a clearer Boost card and a confirmation before resetting all settings. Search understands section names such as "privacy" and "network".
