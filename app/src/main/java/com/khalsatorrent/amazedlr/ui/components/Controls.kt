@@ -11,6 +11,7 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -107,6 +108,9 @@ fun AmazeCard(
     shape: Shape = RoundedCornerShape(Radius.lg),
     contentPadding: PaddingValues = PaddingValues(Spacing.lg),
     onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
+    borderColor: Color = LocalAmazePalette.current.border,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val palette = LocalAmazePalette.current
@@ -115,10 +119,12 @@ fun AmazeCard(
         Modifier
             .pressScale(source, pressedScale = 0.985f)
             .clip(shape)
-            .clickable(
+            .combinedClickable(
                 interactionSource = source,
                 indication = LocalIndication.current,
                 role = Role.Button,
+                onLongClickLabel = onLongClickLabel,
+                onLongClick = onLongClick,
                 onClick = onClick
             )
     } else {
@@ -128,7 +134,7 @@ fun AmazeCard(
         modifier = modifier
             .then(interactive)
             .background(palette.surface)
-            .border(1.dp, palette.border, shape)
+            .border(1.dp, borderColor, shape)
             .padding(contentPadding),
         content = content
     )

@@ -69,7 +69,6 @@ data class DownloadItem(
     val storageUri: String? = null,
     val localPath: String? = null,
     val speedBps: Long = 0,
-    val averageSpeedBps: Long = 0,
     val minProxySpeedMbps: Double = ProxyGate.DEFAULT_MBPS,
     val proxiesFound: Int = 0,
     val directFallback: Boolean = true,
@@ -80,6 +79,12 @@ data class DownloadItem(
     val scanTotal: Int = 0,
     /** Bytes that came through proxies. */
     val proxyBytes: Long = 0,
+    /** Bytes that Boost brought over mobile data. */
+    val mobileBytes: Long = 0,
+    /** How long it has been running, without the time it was paused or waiting. */
+    val activeMs: Long = 0,
+    /** The folder of the finished file in words, such as "Downloads/AmazeDLR". */
+    val savedTo: String? = null,
     /** Sent with every request; may hold a login, so they are deleted when the download is done. */
     val headers: Map<String, String> = emptyMap(),
     /** Name chosen by the user, which wins over the server's. */
@@ -114,6 +119,16 @@ data class DownloadItem(
     /** Share of the file that came through proxies, 0..100. */
     val proxyPercent: Int
         get() = if (totalBytes > 0L) (proxyBytes * 100 / totalBytes).toInt().coerceIn(0, 100) else 0
+
+    /** Bytes per second over the whole time it was running, 0 when that is not known. */
+    val averageSpeedBps: Long
+        get() = if (activeMs > 0L) (downloadedBytes.toDouble() * 1000.0 / activeMs).toLong() else 0L
+
+    /** The same download with nothing of its file there yet. */
+    fun fromScratch(): DownloadItem = copy(
+        downloadedBytes = 0L, completedChunks = emptyList(), proxyBytes = 0L, mobileBytes = 0L, activeMs = 0L,
+        lanes = lanes.map { it.copy(bytesDownloaded = 0L, chunksCompleted = 0) }
+    )
 }
 
 @Serializable
@@ -191,6 +206,8 @@ data class AppSettings(
     val folder: String? = null,
     /** Offer to download a link that was copied in another app. */
     val watchClipboard: Boolean = true,
+    /** Order of the list of downloads, see [DownloadList.Sort]. */
+    val listSort: String = DownloadList.Sort.NEWEST.key,
     /** Look for new versions of the app when it starts. */
     val checkUpdates: Boolean = true
 )

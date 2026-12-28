@@ -3,6 +3,7 @@ package com.khalsatorrent.amazedlr.ui
 import android.app.Application
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -65,8 +66,15 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
         "$head\n$usage"
     }
 
-    private val _messages = Channel<String>(Channel.BUFFERED)
+    /** A short text at the bottom of the screen, which can offer to do something about it. */
+    class Notice(val text: String, val action: String? = null, val onAction: () -> Unit = {})
+
+    private val _messages = Channel<Notice>(Channel.BUFFERED)
     val messages = _messages.receiveAsFlow()
+
+    private fun say(text: String) {
+        _messages.trySend(Notice(text))
+    }
 
     private val updater = Updater(application)
     val update = updater.state
@@ -97,7 +105,7 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     val browser by lazy {
-        Browser(application, BrowserStore(application), { settings.value }, { _messages.trySend(it) }).also { browser ->
+        Browser(application, BrowserStore(application), { settings.value }, { say(it) }).also { browser ->
             loadBlockList(browser)
             browser.savePiece = { piece -> savePiece(piece, browser.current.url) }
         }
@@ -108,8 +116,8 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
     private fun savePiece(piece: PageWatcher.Piece, page: String) {
         viewModelScope.launch(pieces) {
             runCatching { manager.savePageFile(piece.ticket, piece.name, piece.mime, piece.size, piece.offset, piece.data, page) }
-                .onSuccess { name -> if (name != null) _messages.trySend("Saved: $name") }
-                .onFailure { _messages.trySend("The file could not be saved") }
+                .onSuccess { name -> if (name != null) say("Saved: $name") }
+                .onFailure { say("The file could not be saved") }
         }
     }
 
@@ -138,15 +146,29 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     val actions = DownloadActions(
-        rename = { id, name -> if (!manager.rename(id, name)) _messages.trySend("The file could not be renamed") },
+        rename = { id, name -> if (!manager.rename(id, name)) say("The file could not be renamed") },
         replaceLink = manager::replaceLink,
         schedule = ::schedule,
         checksums = { id -> withContext(Dispatchers.IO) { manager.checksums(id) } },
-        deleteWithFile = manager::deleteWithFile,
+        deleteWithFile = { id -> work { manager.deleteWithFile(id) } },
         unzip = ::unzip,
         setHidden = ::setHidden,
-        setUseProxies = ::setUseProxies
+        setUseProxies = ::setUseProxies,
+        select = ::select
     )
+
+    private val _chosen = MutableStateFlow(emptySet<String>())
+
+    /** Downloads the user has chosen to do something with all of them. */
+    val chosen = _chosen.asStateFlow()
+
+    private fun select(id: String) {
+        _chosen.value = _chosen.value.let { if (id in it) it - id else it + id }
+    }
+
+    fun choose(ids: Set<String>) {
+        _chosen.value = ids
+    }
 
     private val _hiddenOpen = MutableStateFlow(false)
 
@@ -154,24 +176,25 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
     val hiddenOpen = _hiddenOpen.asStateFlow()
 
     fun openHidden(open: Boolean) {
+        if (_hiddenOpen.value != open) choose(emptySet())
         _hiddenOpen.value = open
     }
 
     private fun setHidden(id: String, hidden: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
             manager.setHidden(id, hidden).fold(
-                { _messages.trySend(if (hidden) "Hidden. Find it in Settings under Hidden downloads." else "Moved back to your downloads") },
-                { _messages.trySend("Not moved: ${it.message}") }
+                { say(if (hidden) "Hidden. Find it in Settings under Hidden downloads." else "Moved back to your downloads") },
+                { say("Not moved: ${it.message}") }
             )
         }
     }
 
     private fun unzip(id: String) {
-        _messages.trySend("Unpacking…")
+        say("Unpacking…")
         viewModelScope.launch(Dispatchers.IO) {
             manager.unzip(id).fold(
-                { count -> _messages.trySend("Unpacked: $count ${if (count == 1) "file" else "files"}") },
-                { error -> _messages.trySend("Could not unpack: ${error.message}") }
+                { count -> say("Unpacked: $count ${if (count == 1) "file" else "files"}") },
+                { error -> say("Could not unpack: ${error.message}") }
             )
         }
     }
@@ -182,7 +205,9 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
 
     /** A link from the clipboard that has not been offered yet. */
     val copied = _copied.asStateFlow()
-    private var lastCopied: String? = null
+
+    /** Only a number that stands for the link offered last, so that a restart does not offer it again. */
+    private val memory = application.getSharedPreferences("amaze_ui", Context.MODE_PRIVATE)
 
     /** Called when the app comes to the front; Android does not let apps look at any other time. */
     fun lookAtClipboard() {
@@ -196,8 +221,8 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
         ) return
         val text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()?.trim() ?: return
         val link = Format.normalizeUrl(text) ?: return
-        if (link == lastCopied || about.label == OWN_CLIP) return
-        lastCopied = link
+        if (about.label == OWN_CLIP || memory.getInt(LAST_COPIED, 0) == link.hashCode()) return
+        memory.edit().putInt(LAST_COPIED, link.hashCode()).apply()
         // Web pages are copied all the time; only offer what leads to a file or a known site.
         if (Sites.of(link) != null || Format.looksLikeFile(link)) _copied.value = link
     }
@@ -217,7 +242,7 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
                     it.write(Backup(settings = settings, downloads = downloads, bookmarks = pages.bookmarks, history = pages.history).write().toByteArray())
                 }
             }.isSuccess
-            _messages.trySend(if (done) "Backup saved" else "The backup could not be saved")
+            say(if (done) "Backup saved" else "The backup could not be saved")
         }
     }
 
@@ -225,7 +250,7 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             val backup = read(source)?.let(Backup::read)
             if (backup == null) {
-                _messages.trySend("This is not a backup of Amaze DLR")
+                say("This is not a backup of Amaze DLR")
                 return@launch
             }
             manager.restore(backup.settings, backup.downloads)
@@ -235,7 +260,7 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
                     history = (data.history + backup.history).distinctBy { it.url }.sortedByDescending { it.at }.take(1_000)
                 )
             }
-            _messages.trySend("Backup restored: ${backup.downloads.size} downloads, ${backup.bookmarks.size} bookmarks")
+            say("Backup restored: ${backup.downloads.size} downloads, ${backup.bookmarks.size} bookmarks")
         }
     }
 
@@ -266,12 +291,12 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
         val kept = runCatching {
             resolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         }.isSuccess
-        if (kept) updateSettings(settings.value.copy(folder = tree.toString())) else _messages.trySend("This folder cannot be used")
+        if (kept) updateSettings(settings.value.copy(folder = tree.toString())) else say("This folder cannot be used")
     }
 
     fun enqueueFiles(requests: List<DownloadRequest>) {
         manager.enqueueAll(requests)
-        _messages.trySend("Download started: ${requests.size} ${if (requests.size == 1) "file" else "files"}. You can keep browsing.")
+        say("Download started: ${requests.size} ${if (requests.size == 1) "file" else "files"}. You can keep browsing.")
     }
 
     private fun schedule(id: String, at: Long) {
@@ -280,7 +305,7 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun tellSchedule(at: Long) {
-        _messages.trySend(scheduleText(at))
+        say(scheduleText(at))
     }
 
     private fun scheduleText(at: Long): String {
@@ -319,7 +344,7 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
         closeSite()
         manager.enqueueAll(requests.map { it.copy(startAt = link.startAt) })
         if (link.startAt > 0L) tellSchedule(link.startAt)
-        else _messages.trySend(if (requests.size == 1) "Download added" else "Download added: ${requests.size} files")
+        else say(if (requests.size == 1) "Download added" else "Download added: ${requests.size} files")
     }
 
     private val _pages = Channel<String>(Channel.BUFFERED)
@@ -331,17 +356,17 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
     private fun downloadOrOpen(link: String, startAt: Long, added: String, useProxies: Boolean? = null) {
         if (Format.looksLikeFile(link)) {
             manager.enqueue(DownloadRequest(link, startAt = startAt, useProxies = useProxies))
-            _messages.trySend(added)
+            say(added)
             return
         }
         viewModelScope.launch {
             val type = withContext(Dispatchers.IO) { runCatching { DirectProbe.probe(link).mimeType }.getOrNull() }
             if (type == "text/html") {
                 _pages.trySend(link)
-                _messages.trySend("This link is a web page, so it opens in the browser")
+                say("This link is a web page, so it opens in the browser")
             } else {
                 manager.enqueue(DownloadRequest(link, startAt = startAt, useProxies = useProxies))
-                _messages.trySend(added)
+                say(added)
             }
         }
     }
@@ -354,7 +379,7 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
     fun enqueueAll(text: String, startAt: Long, useProxies: Boolean? = null): Boolean {
         val links = Batch.links(text)
         if (links.isEmpty()) {
-            _messages.trySend("That doesn't look like a valid http(s) link")
+            say("That doesn't look like a valid http(s) link")
             return false
         }
         if (links.size == 1) {
@@ -363,24 +388,24 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
         }
         manager.enqueueAll(links.map { requestFor(it, startAt, useProxies) })
         if (startAt > 0L) tellSchedule(startAt)
-        else _messages.trySend("Download added: ${links.size} files")
+        else say("Download added: ${links.size} files")
         return true
     }
 
     private fun setUseProxies(id: String, use: Boolean) {
         manager.setUseProxies(id, use)
-        _messages.trySend(if (use) "Proxies are used again" else "Continues without proxies")
+        say(if (use) "Proxies are used again" else "Continues without proxies")
     }
 
     fun enqueue(request: DownloadRequest) {
         manager.enqueue(request)
-        _messages.trySend("Download started. You can keep browsing.")
+        say("Download started. You can keep browsing.")
     }
 
     fun enqueue(raw: String, source: String? = null): Boolean {
         val normalized = Format.normalizeUrl(raw)
         if (normalized == null) {
-            _messages.trySend("That doesn't look like a valid http(s) link")
+            say("That doesn't look like a valid http(s) link")
             return false
         }
         if (!askSite(normalized)) {
@@ -396,15 +421,18 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
                 val text = intent.getStringExtra(Intent.EXTRA_TEXT)
                     ?: intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
                 if (text.isNullOrBlank()) {
-                    _messages.trySend("Nothing to download in that share")
+                    say("Nothing to download in that share")
                 } else {
-                    enqueue(text, "Shared")
+                    val links = Batch.links(text)
+                    // Posts from apps such as TikTok add a link to the app itself. A list of links is meant as one.
+                    if (links.size > 1 && (Batch.isOnlyLinks(text) || Sites.of(links.first()) == null)) _draft.value = links.joinToString("\n")
+                    else enqueue(text, "Shared")
                 }
             }
             Intent.ACTION_VIEW -> {
                 val data = intent.dataString
                 if (data.isNullOrBlank()) {
-                    _messages.trySend("That link could not be opened")
+                    say("That link could not be opened")
                 } else if (data.startsWith("content:")) {
                     openTorrentFile(Uri.parse(data))
                 } else {
@@ -414,23 +442,50 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private val _draft = MutableStateFlow<String?>(null)
+
+    /** Links another app has shared, to look through before they are downloaded. */
+    val draft = _draft.asStateFlow()
+
+    fun closeDraft() {
+        _draft.value = null
+    }
+
     private fun openTorrentFile(file: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { Torrents.import(getApplication<Application>().contentResolver.openInputStream(file)!!.use { it.readNBytesCompat(20_000_000) }) }
                 .onSuccess { askSite(it) }
-                .onFailure { _messages.trySend((it as? StreamRefused)?.message ?: "This file could not be opened") }
+                .onFailure { say((it as? StreamRefused)?.message ?: "This file could not be opened") }
         }
     }
 
     fun message(text: String) {
-        _messages.trySend(text)
+        say(text)
+    }
+
+    /** Deleting files can take a while. */
+    private fun work(block: () -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) { block() }
     }
 
     fun start(id: String) = manager.start(id)
     fun pause(id: String) = manager.pause(id)
-    fun cancel(id: String) = manager.cancel(id)
-    fun removeRecord(id: String) = manager.removeRecord(id)
-    fun clearCompleted() = manager.clearCompleted()
+    fun cancel(id: String) = work { manager.cancel(id) }
+    fun startAll(ids: Set<String>) = ids.forEach(manager::start)
+    fun pauseAll(ids: Set<String>) = ids.forEach(manager::pause)
+    fun deleteAll(ids: Set<String>) = work { ids.forEach(manager::deleteWithFile) }
+
+    /** Takes finished downloads off the list. The files stay, and so does the way back. */
+    fun forget(ids: Set<String>) = forget { it.id in ids }
+    fun forgetFinished() = forget { true }
+
+    private fun forget(which: (DownloadItem) -> Boolean) {
+        val gone = manager.forget(which)
+        if (gone.isEmpty()) return
+        val text = if (gone.size == 1) "Taken off the list. The file stays on your phone." else "${gone.size} downloads taken off the list. The files stay on your phone."
+        _messages.trySend(Notice(text, "Undo") { manager.putBack(gone) })
+    }
+
     fun pauseAll() = manager.pauseAll()
     fun resumeAll() = manager.resumeAll()
     fun scanProxyPool() = manager.scanProxyPool()
@@ -442,29 +497,32 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val uri = withContext(Dispatchers.IO) { manager.logs.export(settings.value) }
             val error = if (uri == null) "The log could not be prepared" else DownloadIntents.shareLog(getApplication(), uri)
-            if (error != null) _messages.trySend(error)
+            if (error != null) say(error)
         }
     }
 
     fun clearLog() {
         manager.logs.clear()
-        _messages.trySend("Log cleared")
+        say("Log cleared")
     }
 
     fun openDownload(item: DownloadItem, then: (String?) -> Unit = {}) {
         val error = DownloadIntents.open(getApplication(), item)
-        if (error != null) _messages.trySend(error)
+        if (error != null) say(error)
         then(error)
     }
 
-    fun shareDownload(item: DownloadItem) {
-        val error = DownloadIntents.share(getApplication(), item)
-        if (error != null) _messages.trySend(error)
+    fun shareDownload(item: DownloadItem) = shareAll(listOf(item))
+
+    fun shareAll(items: List<DownloadItem>) {
+        val error = DownloadIntents.share(getApplication(), items)
+        if (error != null) say(error)
     }
 
     private companion object {
         /** Label of links copied in this app, which are not offered back. */
         const val OWN_CLIP = "Amaze DLR"
+        const val LAST_COPIED = "last_copied"
         const val BLOCK_LIST_MAX_AGE_MS = 7L * 24 * 3_600_000L
     }
 }

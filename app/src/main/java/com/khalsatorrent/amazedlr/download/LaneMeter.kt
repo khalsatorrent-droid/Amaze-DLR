@@ -31,7 +31,7 @@ class LaneMeter(item: DownloadItem, private val tag: String, maxLanes: Int, mobi
     val problems = ConcurrentHashMap<String, AtomicInteger>()
     val received = AtomicLong()
     val viaProxies = AtomicLong(item.proxyBytes)
-    val viaMobile = AtomicLong()
+    val viaMobile = AtomicLong(item.mobileBytes)
 
     override fun onRoute(lane: Int, proxy: ProxyCandidate?) {
         proxies.set(lane, proxy)

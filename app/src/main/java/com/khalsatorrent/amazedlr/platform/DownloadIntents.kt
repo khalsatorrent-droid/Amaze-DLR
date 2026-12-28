@@ -59,17 +59,20 @@ object DownloadIntents {
         "This phone has no installer for apps"
     }
 
-    fun share(context: Context, item: DownloadItem): String? {
-        val uri = StorageManager(context).contentUri(item) ?: return "The downloaded file is no longer available"
+    fun share(context: Context, items: List<DownloadItem>): String? {
+        val storage = StorageManager(context)
+        val uris = items.mapNotNull(storage::contentUri)
+        if (uris.isEmpty()) return "The downloaded file is no longer available"
+        val name = if (items.size == 1) items.first().fileName else "${uris.size} files"
         return try {
-            val send = Intent(Intent.ACTION_SEND).apply {
-                type = item.mimeType
-                putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, item.fileName)
-                clipData = ClipData.newUri(context.contentResolver, item.fileName, uri)
+            val send = Intent(if (uris.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
+                type = commonType(items.map { it.mimeType })
+                if (uris.size == 1) putExtra(Intent.EXTRA_STREAM, uris.first()) else putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+                putExtra(Intent.EXTRA_SUBJECT, name)
+                clipData = ClipData.newUri(context.contentResolver, name, uris.first()).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            val chooser = Intent.createChooser(send, "Share ${item.fileName}").apply {
+            val chooser = Intent.createChooser(send, "Share $name").apply {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(chooser)
@@ -82,4 +85,8 @@ object DownloadIntents {
             e.message ?: "Could not share the file"
         }
     }
+
+    /** One type that covers all of [types], such as that of any picture, because apps offer themselves by it. */
+    internal fun commonType(types: List<String>): String =
+        types.distinct().singleOrNull() ?: types.map { it.substringBefore('/') }.distinct().singleOrNull()?.let { "$it/*" } ?: "*/*"
 }

@@ -26,7 +26,10 @@ import java.io.IOException
 import java.nio.ByteBuffer
 
 /** How far a stream is. [total] is an estimate until every part tells its size. */
-class StreamProgress(val bytes: Long, val total: Long, val speed: Long, val note: String, val lanes: List<LaneLive> = emptyList(), val proxyBytes: Long = 0L)
+class StreamProgress(
+    val bytes: Long, val total: Long, val speed: Long, val note: String,
+    val lanes: List<LaneLive> = emptyList(), val proxyBytes: Long = 0L, val mobileBytes: Long = 0L
+)
 
 /**
  * Saves a video that comes in parts or as separate picture and sound. The parts come over
@@ -104,7 +107,7 @@ class StreamEngine(
             val complete = board.doneParts
             val bytes = store.savedBytes + board.activeBytes
             val estimate = exact ?: if (complete > 0) store.savedBytes / complete * parts.size else 0L
-            return StreamProgress(bytes, maxOf(estimate, bytes), speed, "$label · part $complete of ${parts.size}", live, lanes.viaProxies.get())
+            return StreamProgress(bytes, maxOf(estimate, bytes), speed, "$label · part $complete of ${parts.size}", live, lanes.viaProxies.get(), lanes.viaMobile.get())
         }
 
         val scheduler = LaneScheduler(

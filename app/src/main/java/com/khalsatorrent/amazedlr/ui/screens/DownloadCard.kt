@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Icon
@@ -92,10 +94,15 @@ fun DownloadCard(
     onOpen: () -> Unit,
     onShare: () -> Unit,
     actions: DownloadActions,
+    /** Whether this one is chosen, or null when nothing is being chosen. */
+    chosen: Boolean? = null,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalAmazePalette.current
     var expanded by rememberSaveable(item.id) { mutableStateOf(false) }
+    var askDelete by remember { mutableStateOf(false) }
+    // Nothing is lost when nothing has arrived yet.
+    val delete: () -> Unit = { if (item.downloadedBytes > 0L) askDelete = true else onCancel() }
     val accent = statusColor(item, palette)
     val statusLabel = statusLabel(item)
     val kind = remember(item.fileName) { Format.fileKind(item.fileName) }
@@ -103,10 +110,13 @@ fun DownloadCard(
     AmazeCard(
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(Spacing.lg),
-        onClick = { expanded = !expanded }
+        onClick = { if (chosen != null) actions.select(item.id) else expanded = !expanded },
+        onLongClick = { actions.select(item.id) },
+        onLongClickLabel = "Select",
+        borderColor = if (chosen == true) palette.accent else palette.border
     ) {
         Row(verticalAlignment = Alignment.Top) {
-            FileKindBadge(kind = kind, size = 44.dp)
+            if (chosen == null) FileKindBadge(kind = kind, size = 44.dp) else ChosenBadge(chosen, item.fileName)
             Spacer(Modifier.width(Spacing.md))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.Top) {
@@ -123,7 +133,7 @@ fun DownloadCard(
                 }
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    text = "${Format.hostOf(item.url)} · ${statusDetail(item)}",
+                    text = listOf(Format.hostOf(item.url), statusDetail(item)).filter(String::isNotBlank).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall.merge(TnumStyle),
                     color = palette.textSecondary,
                     maxLines = 1,
@@ -132,10 +142,20 @@ fun DownloadCard(
             }
         }
 
-        Spacer(Modifier.height(Spacing.md))
-        ProgressSection(item = item, accent = accent, palette = palette)
+        val proxiesUsed = item.lanes.sumOf { it.proxiesUsed }
+        if (item.status != DownloadStatus.COMPLETED) {
+            Spacer(Modifier.height(Spacing.md))
+            ProgressSection(item = item, accent = accent, palette = palette)
+        } else if (proxiesUsed > 0) {
+            Spacer(Modifier.height(Spacing.sm))
+            Text(
+                text = "${item.proxyPercent}% came through $proxiesUsed ${if (proxiesUsed == 1) "proxy" else "proxies"}",
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.textTertiary
+            )
+        }
 
-        if (item.lanes.size > 1) {
+        if (item.lanes.size > 1 && item.status != DownloadStatus.COMPLETED) {
             Spacer(Modifier.height(Spacing.md))
             LaneStrip(item = item, palette = palette)
         }
@@ -159,115 +179,118 @@ fun DownloadCard(
             )
         }
 
-        Spacer(Modifier.height(Spacing.md))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            FlowRow(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
-                verticalArrangement = Arrangement.spacedBy(Spacing.xs)
+        if (chosen == null) {
+            Spacer(Modifier.height(Spacing.md))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                val pausing = item.statusMessage == "Pausing…"
-                when (item.status) {
-                    DownloadStatus.PROBING,
-                    DownloadStatus.SCANNING,
-                    DownloadStatus.QUEUED,
-                    DownloadStatus.DOWNLOADING -> {
-                        SecondaryButton(
-                            text = if (pausing) "Pausing…" else "Pause",
-                            onClick = onPause,
-                            icon = Icons.Rounded.Pause,
-                            enabled = !pausing,
-                            height = 44.dp,
-                            horizontalPadding = Spacing.md
-                        )
-                        CircleIconButton(
-                            icon = Icons.Rounded.Close,
-                            contentDescription = "Cancel download",
-                            onClick = onCancel,
-                            size = 38.dp,
-                            tint = palette.danger,
-                            background = palette.danger.copy(alpha = 0.12f),
-                            borderColor = palette.danger.copy(alpha = 0.34f)
-                        )
+                FlowRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.xs)
+                ) {
+                    val pausing = item.statusMessage == "Pausing…"
+                    when (item.status) {
+                        DownloadStatus.PROBING,
+                        DownloadStatus.SCANNING,
+                        DownloadStatus.QUEUED,
+                        DownloadStatus.DOWNLOADING -> {
+                            SecondaryButton(
+                                text = if (pausing) "Pausing…" else "Pause",
+                                onClick = onPause,
+                                icon = Icons.Rounded.Pause,
+                                enabled = !pausing,
+                                height = 44.dp,
+                                horizontalPadding = Spacing.md
+                            )
+                            CircleIconButton(
+                                icon = Icons.Rounded.Close,
+                                contentDescription = "Cancel download",
+                                onClick = delete,
+                                size = 38.dp,
+                                tint = palette.danger,
+                                background = palette.danger.copy(alpha = 0.12f),
+                                borderColor = palette.danger.copy(alpha = 0.34f)
+                            )
+                        }
+                        DownloadStatus.PAUSED, DownloadStatus.WAITING -> {
+                            PrimaryButton(
+                                text = if (item.status == DownloadStatus.WAITING) "Start now" else "Resume",
+                                onClick = onResume,
+                                icon = Icons.Rounded.PlayArrow,
+                                height = 44.dp,
+                                horizontalPadding = Spacing.md
+                            )
+                            CircleIconButton(
+                                icon = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Delete download",
+                                onClick = delete,
+                                size = 38.dp,
+                                tint = palette.danger,
+                                background = palette.danger.copy(alpha = 0.12f),
+                                borderColor = palette.danger.copy(alpha = 0.34f)
+                            )
+                        }
+                        DownloadStatus.FAILED -> {
+                            PrimaryButton(
+                                text = "Retry",
+                                onClick = onResume,
+                                icon = Icons.Rounded.Refresh,
+                                height = 44.dp,
+                                horizontalPadding = Spacing.md
+                            )
+                            CircleIconButton(
+                                icon = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Delete download",
+                                onClick = delete,
+                                size = 38.dp,
+                                tint = palette.danger,
+                                background = palette.danger.copy(alpha = 0.12f),
+                                borderColor = palette.danger.copy(alpha = 0.34f)
+                            )
+                        }
+                        DownloadStatus.COMPLETED -> {
+                            SecondaryButton(
+                                text = "Open",
+                                onClick = onOpen,
+                                icon = Icons.Rounded.FolderOpen,
+                                contentColor = palette.accent,
+                                height = 44.dp,
+                                horizontalPadding = Spacing.md
+                            )
+                            CircleIconButton(
+                                icon = Icons.Rounded.Share,
+                                contentDescription = "Share file",
+                                onClick = onShare,
+                                size = 38.dp,
+                                tint = palette.download,
+                                background = palette.download.copy(alpha = 0.12f),
+                                borderColor = palette.download.copy(alpha = 0.34f)
+                            )
+                            CircleIconButton(
+                                icon = Icons.Rounded.DeleteOutline,
+                                contentDescription = if (item.hidden) "Delete file" else "Remove from list",
+                                // Nothing but this list leads to a hidden file, so it cannot stay behind.
+                                onClick = { if (item.hidden) askDelete = true else onRemove() },
+                                size = 38.dp,
+                                tint = palette.textSecondary
+                            )
+                        }
                     }
-                    DownloadStatus.PAUSED, DownloadStatus.WAITING -> {
-                        PrimaryButton(
-                            text = if (item.status == DownloadStatus.WAITING) "Start now" else "Resume",
-                            onClick = onResume,
-                            icon = Icons.Rounded.PlayArrow,
-                            height = 44.dp,
-                            horizontalPadding = Spacing.md
-                        )
-                        CircleIconButton(
-                            icon = Icons.Rounded.DeleteOutline,
-                            contentDescription = "Remove download",
-                            onClick = onCancel,
-                            size = 38.dp,
-                            tint = palette.danger,
-                            background = palette.danger.copy(alpha = 0.12f),
-                            borderColor = palette.danger.copy(alpha = 0.34f)
-                        )
-                    }
-                    DownloadStatus.FAILED -> {
-                        PrimaryButton(
-                            text = "Retry",
-                            onClick = onResume,
-                            icon = Icons.Rounded.Refresh,
-                            height = 44.dp,
-                            horizontalPadding = Spacing.md
-                        )
-                        CircleIconButton(
-                            icon = Icons.Rounded.DeleteOutline,
-                            contentDescription = "Remove download",
-                            onClick = onCancel,
-                            size = 38.dp,
-                            tint = palette.danger,
-                            background = palette.danger.copy(alpha = 0.12f),
-                            borderColor = palette.danger.copy(alpha = 0.34f)
-                        )
-                    }
-                    DownloadStatus.COMPLETED -> {
-                        SecondaryButton(
-                            text = "Open",
-                            onClick = onOpen,
-                            icon = Icons.Rounded.FolderOpen,
-                            contentColor = palette.accent,
-                            height = 44.dp,
-                            horizontalPadding = Spacing.md
-                        )
-                        CircleIconButton(
-                            icon = Icons.Rounded.Share,
-                            contentDescription = "Share file",
-                            onClick = onShare,
-                            size = 38.dp,
-                            tint = palette.download,
-                            background = palette.download.copy(alpha = 0.12f),
-                            borderColor = palette.download.copy(alpha = 0.34f)
-                        )
-                        CircleIconButton(
-                            icon = Icons.Rounded.DeleteOutline,
-                            contentDescription = "Remove from list",
-                            onClick = onRemove,
-                            size = 38.dp,
-                            tint = palette.textSecondary
-                        )
-                    }
+                    DownloadMenu(item, actions)
                 }
-                DownloadMenu(item, actions)
+                Spacer(Modifier.width(Spacing.xs))
+                DetailsToggle(
+                    expanded = expanded,
+                    label = if (expanded) "Hide" else if (item.lanes.size > 1) "Lanes" else "Details",
+                    onClick = { expanded = !expanded }
+                )
             }
-            Spacer(Modifier.width(Spacing.xs))
-            DetailsToggle(
-                expanded = expanded,
-                label = if (expanded) "Hide" else if (item.lanes.size > 1) "Lanes" else "Details",
-                onClick = { expanded = !expanded }
-            )
         }
 
         AnimatedVisibility(
-            visible = expanded,
+            visible = expanded && chosen == null,
             enter = expandVertically(animationSpec = tween(Motion.BASE, easing = Motion.EaseOut)) +
                 fadeIn(animationSpec = tween(Motion.FAST, easing = Motion.EaseOut)),
             exit = shrinkVertically(animationSpec = tween(Motion.FAST, easing = Motion.EaseOut)) +
@@ -275,6 +298,24 @@ fun DownloadCard(
         ) {
             ExpandedDetails(item = item, palette = palette)
         }
+    }
+
+    if (askDelete) DeleteDialog(item, onClose = { askDelete = false }) {
+        if (item.status == DownloadStatus.COMPLETED) actions.deleteWithFile(item.id) else onCancel()
+    }
+}
+
+/** Takes the place of the file's picture while downloads are being chosen. */
+@Composable
+private fun ChosenBadge(chosen: Boolean, name: String) {
+    val palette = LocalAmazePalette.current
+    Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+        Icon(
+            imageVector = if (chosen) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+            contentDescription = if (chosen) "$name is selected" else "$name is not selected",
+            tint = if (chosen) palette.accent else palette.textTertiary,
+            modifier = Modifier.size(26.dp)
+        )
     }
 }
 
@@ -459,57 +500,33 @@ private fun ProgressSection(
             }
         }
 
-        DownloadStatus.PAUSED, DownloadStatus.WAITING, DownloadStatus.FAILED, DownloadStatus.COMPLETED -> {
-            val barColor = when (item.status) {
-                DownloadStatus.COMPLETED -> palette.accent
-                DownloadStatus.PAUSED, DownloadStatus.WAITING -> palette.warning
-                else -> palette.danger
-            }
+        DownloadStatus.COMPLETED -> Unit
+
+        DownloadStatus.PAUSED, DownloadStatus.WAITING, DownloadStatus.FAILED -> {
             Column {
                 if (item.totalBytes > 0L) {
                     AmazeProgressBar(
                         progress = item.progressFraction,
                         modifier = Modifier.fillMaxWidth(),
                         height = 6.dp,
-                        color = barColor
+                        color = accent
                     )
                     Spacer(Modifier.height(Spacing.sm))
                 }
                 val summary = when {
-                    item.status == DownloadStatus.COMPLETED ->
-                        "${Format.formatBytes(item.totalBytes)} · ${Format.formatDate(item.completedAt ?: item.createdAt)}"
                     item.totalBytes > 0L ->
                         "${Format.formatBytes(item.downloadedBytes)} of ${Format.formatBytes(item.totalBytes)} · ${(item.progressFraction * 100f).roundToInt()}%"
                     item.downloadedBytes > 0L ->
                         "${Format.formatBytes(item.downloadedBytes)} downloaded"
                     else -> if (item.status == DownloadStatus.FAILED) "No bytes were written" else "Ready to resume"
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = summary,
-                        style = MaterialTheme.typography.bodySmall.merge(TnumStyle),
-                        color = palette.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    val pills = when (item.status) {
-                        DownloadStatus.COMPLETED -> {
-                            val used = item.lanes.sumOf { it.proxiesUsed }
-                            if (used > 0) "${item.proxyPercent}% via $used proxies" else null
-                        }
-                        else -> null
-                    }
-                    if (pills != null) {
-                        Spacer(Modifier.width(Spacing.sm))
-                        Text(
-                            text = pills,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.textTertiary,
-                            maxLines = 1
-                        )
-                    }
-                }
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.bodySmall.merge(TnumStyle),
+                    color = palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
@@ -632,22 +649,54 @@ private fun ExpandedDetails(item: DownloadItem, palette: AmazePalette) {
                 .background(palette.border)
         )
         Spacer(Modifier.height(Spacing.md))
-        Text(
-            text = "Lane breakdown",
-            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.6.sp),
-            color = palette.textTertiary
-        )
-        Spacer(Modifier.height(Spacing.sm))
-        if (item.lanes.isEmpty()) {
+        // What one wants to know of a finished download comes before its lanes, of which there can be many.
+        val finished = item.status == DownloadStatus.COMPLETED
+        if (finished) {
             Text(
-                text = "Lane details appear as soon as parts start moving.",
+                text = when {
+                    item.hidden -> "Hidden inside the app"
+                    item.savedTo != null -> "Saved in ${item.savedTo}"
+                    else -> "Saved on this phone"
+                },
                 style = MaterialTheme.typography.bodySmall,
-                color = palette.textSecondary
+                color = palette.success
             )
-        } else {
-            item.lanes.forEachIndexed { index, lane ->
-                LaneDetailRow(item = item, lane = lane, palette = palette)
-                if (index < item.lanes.lastIndex) Spacer(Modifier.height(Spacing.sm))
+            if (item.averageSpeedBps > 0L) {
+                Spacer(Modifier.height(Spacing.xs))
+                Text(
+                    text = "Took ${Format.formatDuration(item.activeMs.coerceAtLeast(1_000L))} · ${Format.formatSpeed(item.averageSpeedBps)} on average",
+                    style = MaterialTheme.typography.bodySmall.merge(TnumStyle),
+                    color = palette.textSecondary
+                )
+            }
+        }
+        if (item.mobileBytes > 0L) {
+            Spacer(Modifier.height(Spacing.xs))
+            Text(
+                text = "Boost: ${Format.formatBytes(item.mobileBytes)} came over mobile data",
+                style = MaterialTheme.typography.bodySmall.merge(TnumStyle),
+                color = palette.download
+            )
+        }
+        if (finished || item.mobileBytes > 0L) Spacer(Modifier.height(Spacing.md))
+        if (!finished || item.lanes.isNotEmpty()) {
+            Text(
+                text = "Lane breakdown",
+                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.6.sp),
+                color = palette.textTertiary
+            )
+            Spacer(Modifier.height(Spacing.sm))
+            if (item.lanes.isEmpty()) {
+                Text(
+                    text = "Lane details appear as soon as parts start moving.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary
+                )
+            } else {
+                item.lanes.forEachIndexed { index, lane ->
+                    LaneDetailRow(item = item, lane = lane, palette = palette)
+                    if (index < item.lanes.lastIndex) Spacer(Modifier.height(Spacing.sm))
+                }
             }
         }
         if (item.multipart && !item.stream) {
@@ -658,16 +707,8 @@ private fun ExpandedDetails(item: DownloadItem, palette: AmazePalette) {
                 color = palette.textSecondary
             )
         }
-        if (item.status == DownloadStatus.COMPLETED) {
-            Spacer(Modifier.height(Spacing.xs))
-            Text(
-                text = "Saved in Downloads/AmazeDLR",
-                style = MaterialTheme.typography.bodySmall,
-                color = palette.success
-            )
-        }
-        Spacer(Modifier.height(Spacing.sm))
-        Box(
+        if (item.url.isNotBlank()) Spacer(Modifier.height(Spacing.sm))
+        if (item.url.isNotBlank()) Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(Radius.md))
@@ -714,7 +755,7 @@ private fun LaneDetailRow(item: DownloadItem, lane: LaneInfo, palette: AmazePale
         else -> "Direct"
     }
     val secondaryMetric = if (item.multipart) {
-        "${lane.chunksCompleted} parts · ${Format.formatBytes(lane.bytesDownloaded)}"
+        "${lane.chunksCompleted} ${if (lane.chunksCompleted == 1) "part" else "parts"} · ${Format.formatBytes(lane.bytesDownloaded)}"
     } else {
         Format.formatBytes(lane.bytesDownloaded)
     }
@@ -817,20 +858,7 @@ private fun statusDetail(item: DownloadItem): String = when (item.status) {
     DownloadStatus.PROBING -> "Reading file info"
     DownloadStatus.SCANNING -> "Hunting proxies ≥ ${Format.formatMbps(item.minProxySpeedMbps)}"
     DownloadStatus.QUEUED -> "Starting lanes"
-    DownloadStatus.DOWNLOADING -> if (item.totalBytes > 0L) {
-        "${(item.progressFraction * 100f).roundToInt()}% · ${Format.formatBytes(item.downloadedBytes)} of ${Format.formatBytes(item.totalBytes)}"
-    } else {
-        "${Format.formatBytes(item.downloadedBytes)} downloaded"
-    }
-    DownloadStatus.PAUSED, DownloadStatus.WAITING -> if (item.totalBytes > 0L) {
-        "${(item.progressFraction * 100f).roundToInt()}% · ${Format.formatBytes(item.downloadedBytes)} of ${Format.formatBytes(item.totalBytes)}"
-    } else {
-        "${Format.formatBytes(item.downloadedBytes)} downloaded"
-    }
+    // The line below the bar tells how far these are.
+    DownloadStatus.DOWNLOADING, DownloadStatus.PAUSED, DownloadStatus.WAITING, DownloadStatus.FAILED -> ""
     DownloadStatus.COMPLETED -> "${Format.formatBytes(item.totalBytes)} · ${Format.formatDate(item.completedAt ?: item.createdAt)}"
-    DownloadStatus.FAILED -> if (item.totalBytes > 0L) {
-        "${Format.formatBytes(item.downloadedBytes)} of ${Format.formatBytes(item.totalBytes)}"
-    } else {
-        "Needs attention"
-    }
 }

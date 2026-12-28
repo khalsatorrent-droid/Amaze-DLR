@@ -81,6 +81,8 @@ private val QUICK_LINKS = listOf(
 @Composable
 fun NewDownloadSheet(
     settings: AppSettings,
+    /** Links to begin with. */
+    start: String = "",
     onDismiss: () -> Unit,
     onSubmit: (text: String, startAt: Long, useProxies: Boolean) -> Unit,
     linksIn: suspend (Uri) -> List<String>
@@ -88,7 +90,7 @@ fun NewDownloadSheet(
     val palette = LocalAmazePalette.current
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var url by rememberSaveable { mutableStateOf("") }
+    var url by rememberSaveable(start) { mutableStateOf(start) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     var useProxies by rememberSaveable { mutableStateOf(settings.useProxies) }
 
@@ -310,7 +312,7 @@ fun NewDownloadSheet(
             }
             Spacer(Modifier.height(Spacing.sm))
             Text(
-                text = "Parts are written straight into the final file in Downloads/AmazeDLR. No merge step.",
+                text = "Parts are written straight into the final file. No merge step.",
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Normal, lineHeight = 15.sp),
                 color = palette.textTertiary,
                 textAlign = TextAlign.Center,

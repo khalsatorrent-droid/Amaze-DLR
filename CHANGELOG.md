@@ -4,6 +4,29 @@ Write what is new under "Unreleased". The Release workflow turns it into the not
 
 ## Unreleased
 
+## 1.10.0
+
+**Find and tidy up your downloads.**
+
+- **Search** by name or site, and **sort** by newest, name or size.
+- **Select several:** press and hold a download, then resume, pause, share or delete all of them together.
+- **Clear finished** takes finished downloads off the list. The files stay, and **Undo** brings the entries back.
+- **Share several links at once** with the app. They open in the New download sheet, so you can look through them first.
+- **Finished downloads take less room** in the list, and nothing on a card is said twice any more.
+- **More details on finished downloads:** how long it took, the average speed, how much Boost brought over mobile data, and the folder the file is really in.
+
+**Fixed**
+
+- **Damaged files after a pause:** when Android or a cleaner app had deleted the unfinished file of a paused download, the app went on as if the first part were still there, and the finished file was broken. It now starts again.
+- **Lost list of downloads:** the list could be lost when the app was ended while saving it. It is now replaced in one step, and one damaged entry no longer takes the others with it.
+- **Hidden files** that were taken off the list stayed inside the app where nobody could reach them. They are listed again under Hidden downloads.
+- **Deleting asks first** when part of the file is already there. One tap on the bin used to be enough.
+- **Start now** did nothing for a download in line while others were running. It now starts at once.
+- **Links** that end with a bracket, such as `Foo_(bar)`, lost it. Links with `[ ]`, `|` or `%` and servers with `_` in their name were refused.
+- "Download failed" notifications disappear when the download is started again or deleted, and "Download complete" names the right folder.
+- The number on the Active filter now counts waiting downloads too.
+- A copied link is not offered again after a restart of the app.
+
 ## 1.9.1
 
 **Boost:** now starts with one mobile-data lane next to the direct Wi-Fi lane. More mobile-data lanes open only while each one adds speed.

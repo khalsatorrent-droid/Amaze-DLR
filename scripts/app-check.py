@@ -54,9 +54,11 @@ class Slow:
             site.end_headers()
             at = start
             due = time.time()
+            # One of them is slow enough to be paused on the way, however many lanes there are.
+            step = 5_000 if "lost" in site.path else 37_500
             while site.command != "HEAD" and at <= end:
-                site.wfile.write(SLOW[at:min(at + 37_500, end + 1)])
-                at += 37_500
+                site.wfile.write(SLOW[at:min(at + step, end + 1)])
+                at += step
                 due += 0.1
                 time.sleep(max(0.0, due - time.time()))
         except OSError:
@@ -103,7 +105,7 @@ class Site(http.server.BaseHTTPRequestHandler):
             file = os.path.join(MEDIA, path[len("/media/"):])
             if os.path.isfile(file):
                 return self.reply(200, open(file, "rb").read(), {"Content-Type": "text/plain"})
-        if path in ("/slow/big.bin", "/slow/boosted.bin", "/slow/patient.bin", "/slow/nightly.bin"):
+        if path in ("/slow/big.bin", "/slow/boosted.bin", "/slow/patient.bin", "/slow/nightly.bin", "/slow/lost.bin"):
             return Slow.serve(self)
         if path == "/files":
             return self.reply(200, b"<html><head><title>Files</title><meta name=viewport content='width=device-width'></head><body style='font-size:22px'><p><a href='/small.torrent'>Small torrent</a></p>"
@@ -211,7 +213,11 @@ def go(address):
 
 
 def shot(name):
-    """Prints a small screenshot into the log."""
+    """Prints a small screenshot into the log, or saves it in the folder SHOTS."""
+    if os.environ.get("SHOTS"):
+        with open(os.path.join(os.environ["SHOTS"], name + ".png"), "wb") as out:
+            out.write(adb("exec-out", "screencap", "-p", binary=True))
+        return
     try:
         from PIL import Image
         picture = Image.open(io.BytesIO(adb("exec-out", "screencap", "-p", binary=True))).convert("RGB")
@@ -273,6 +279,12 @@ def boost():
     scroll_to("Used today|used today")
     see("Used today|used today")
     shot("boost-used")
+    # The switch is above what was just looked at.
+    for _ in range(4):
+        if find("Wi-Fi and mobile data together"):
+            break
+        adb("shell", "input", "swipe", "500", "900", "500", "1500", "400")
+        time.sleep(1)
     tap("Wi-Fi and mobile data together")
 
 
@@ -605,6 +617,103 @@ def hours():
         failures.append("the download did not start when the rule was switched off")
 
 
+def stored():
+    return adb("shell", "ls", "/sdcard/Download/AmazeDLR/")
+
+
+def several():
+    """A list of links at once, then searching, sorting, choosing, and taking back a mistake."""
+    send(" ".join(f"{SITE}/books/{name}.pdf" for name in ("walnut", "almond", "hazel")))
+    see("^3 files$")
+    shot("shared-list")
+    tap("^Download 3 files$")
+    time.sleep(5)
+    see("walnut.pdf")
+    for name in ("walnut", "almond", "hazel"):
+        if name + ".pdf" not in stored():
+            failures.append(name + ".pdf was not saved")
+    shot("list")
+
+    tap("^Search downloads$")
+    adb("shell", "input", "text", "almond")
+    time.sleep(1)
+    see("^almond.pdf$")
+    shot("search")
+    if find("^walnut.pdf$"):
+        failures.append("the search shows what was not searched for")
+    tap("Clear search")
+    adb("shell", "input", "keyevent", "BACK")
+    time.sleep(1)
+
+    tap("Sort and tidy up")
+    shot("sort")
+    tap("^By name$")
+    scroll_to("^hazel.pdf$")
+    names = [n["text"] for n in nodes() if n.get("text") in ("walnut.pdf", "almond.pdf", "hazel.pdf")]
+    if names != sorted(names) or len(names) < 2:
+        failures.append(f"sorted by name, the list shows {names}")
+    adb("shell", "input", "swipe", "500", "700", "500", "2000", "200")
+    adb("shell", "input", "swipe", "500", "700", "500", "2000", "200")
+    time.sleep(1)
+
+    tap("^Remove from list$")
+    see("Taken off the list")
+    shot("undo")
+    if find("^almond.pdf$"):
+        failures.append("the download is still listed")
+    tap("^Undo$")
+    see("^almond.pdf$")
+
+    tap("^almond.pdf$", long=True)
+    see("^1 selected$")
+    tap("^Select all$")
+    see("^[3-9] selected$")
+    shot("selected")
+    tap("^Delete$")
+    see("Their files are deleted")
+    shot("delete-selected")
+    dialog = [n for n in nodes() if n.get("text") == "Delete"]
+    press(dialog[-1])
+    time.sleep(3)
+    left = [name for name in ("walnut", "almond", "hazel") if name + ".pdf" in stored()]
+    if left:
+        failures.append("deleted, but still there: " + ", ".join(left))
+    if find("^(walnut|almond|hazel).pdf$"):
+        failures.append("deleted downloads are still listed")
+    shot("after-delete")
+
+
+def lost_file():
+    """The unfinished file disappears while its download is paused. What comes out must still be right."""
+    send(SITE + "/slow/lost.bin")
+    time.sleep(8)
+    # Android cannot list what is on a screen that never stands still, so this does what the button in the notification does.
+    print("   " + adb("shell", "su", "0", "am", "start-foreground-service", "-n", f"{PACKAGE}/.download.DownloadService", "-a", f"{PACKAGE}.action.PAUSE_ALL").strip())
+    time.sleep(2)
+    see("tap resume to continue")
+    before = words()
+    print("   " + before[:300])
+    shot("paused")
+    parts = [n for n in adb("shell", "ls", "-a", "/sdcard/Download/AmazeDLR/").splitlines() if "lost.bin" in n]
+    print("   unfinished file: " + ", ".join(parts))
+    if not parts or not re.search(r"[1-9]\d*%", before):
+        failures.append("there is no unfinished file to lose")
+    for name in parts:
+        adb("shell", "rm", f"/sdcard/Download/AmazeDLR/{name}")
+    tap("^Resume$")
+    end = time.time() + 150
+    while time.time() < end and "lost.bin" not in stored():
+        time.sleep(1)
+    time.sleep(2)
+    data = adb("exec-out", "cat", "/sdcard/Download/AmazeDLR/lost.bin", binary=True)
+    wrong = sum(data[i:i + 65536] != SLOW[i:i + 65536] for i in range(0, len(SLOW), 65536))
+    print(f"   {len(data)} of {len(SLOW)} bytes, {wrong} of {len(SLOW) // 65536 + 1} pieces wrong")
+    if data != SLOW:
+        failures.append("the download went on although its file was gone, and is damaged")
+    shot("lost-done")
+    print("\n".join("   " + line[:200] for line in applog() if "is gone" in line))
+
+
 def video_sites():
     """Saves videos of sites that yt-dlp reads. Single ones may be gone, but not all of them."""
     folder = "/sdcard/Download/AmazeDLR/"
@@ -718,6 +827,9 @@ def update():
 
 def no_proxies():
     """GitHub's machines are for testing this app, not for looking for proxies on the internet."""
+    # Offered when a run before this one left a link on the clipboard.
+    if wait("Download the copied link", 3):
+        tap("^No$")
     tap("^Settings$")
     tap("^Use proxies$")
     tap("^Downloads$")
@@ -725,7 +837,7 @@ def no_proxies():
 
 def main():
     part = os.environ.get("PART", "1")
-    server = http.server.ThreadingHTTPServer(("0.0.0.0", 8123), Site)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 8123), Site)
     # The app often closes connections early, and that is fine.
     server.handle_error = lambda *_: None
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -802,9 +914,9 @@ def main():
 
 
 # Three parts, which run side by side on emulators of their own.
-EXTRA = {"1": [lanes, boost, streams, files], "2": [charging, hours, private_things, other_sites], "3": [video_sites, youtube],
+EXTRA = {"1": [lanes, boost, streams, files], "2": [several, lost_file, charging, hours, private_things, other_sites], "3": [video_sites, youtube],
          # Before a release: what is new, on one emulator.
-         "release": [lanes, boost, charging, hours, video_sites]}
+         "release": [several, lost_file, lanes, boost, charging, hours, video_sites]}
 
 if __name__ == "__main__":
     main()

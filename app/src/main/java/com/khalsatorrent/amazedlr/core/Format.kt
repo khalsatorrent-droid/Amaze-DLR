@@ -88,22 +88,41 @@ object Format {
         }
     }
 
+    private val LINK = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE)
+
+    /** Name or number of a server and maybe a port. Unlike Java's own check this allows the "_" that some names have. */
+    private val SERVER = Regex("""(?:\[[0-9A-Fa-f:.]+]|[\p{L}\p{N}_][\p{L}\p{N}._-]*)(?::\d{1,5})?""")
+
+    /** Signs that people and web pages write into addresses although they have to be encoded. */
+    private val UNENCODED = Regex("""[\\^`\{|\}\[\]]|%(?![0-9A-Fa-f]{2})""")
+
+    /** The first link in [input] without the punctuation around it, or null. */
     fun normalizeUrl(input: String): String? {
         val trimmed = input.trim()
-        if (trimmed.isEmpty()) return null
         if (trimmed.startsWith("magnet:?", ignoreCase = true)) return trimmed.takeWhile { !it.isWhitespace() }
-        val match = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE).find(trimmed) ?: return null
-        var candidate = match.value.trimEnd('.', ',', ';', '!', '?', ')', ']', '}')
-        while (candidate.endsWith(")") && candidate.count { it == '(' } < candidate.count { it == ')' }) {
-            candidate = candidate.dropLast(1)
+        val link = withoutPunctuation(LINK.find(trimmed)?.value ?: return null)
+        val start = link.indexOf("://") + 3
+        val end = link.indexOfAny(charArrayOf('/', '?', '#'), start).let { if (it < 0) link.length else it }
+        if (!SERVER.matches(link.substring(start, end).substringAfterLast('@'))) return null
+        return link.take(end) + UNENCODED.replace(link.substring(end)) { "%%%02X".format(it.value[0].code) }
+    }
+
+    /** Drops what belongs to the sentence around a link. A closing bracket stays when the link has the opening one, too. */
+    private fun withoutPunctuation(link: String): String {
+        var text = link
+        while (text.isNotEmpty()) {
+            val opening = when (text.last()) {
+                '.', ',', ';', '!', '?' -> null
+                ')' -> '('
+                ']' -> '['
+                '}' -> '{'
+                else -> return text
+            }
+            val last = text.last()
+            if (opening != null && text.count { it == opening } >= text.count { it == last }) return text
+            text = text.dropLast(1)
         }
-        return try {
-            val uri = URI(candidate)
-            val scheme = uri.scheme?.lowercase(Locale.US)
-            if ((scheme == "http" || scheme == "https") && !uri.host.isNullOrBlank()) candidate else null
-        } catch (_: Exception) {
-            null
-        }
+        return text
     }
 
     fun sanitizeFileName(raw: String?): String {
@@ -269,6 +288,17 @@ object Format {
         FileKind.ARCHIVE -> "Archives/"
         FileKind.APK -> "Apps/"
         FileKind.OTHER -> "Other/"
+    }
+
+    /** Readable form of a folder's number from Android's folder picker, such as "SD card/Films" for "1A2B-3C4D:Films". */
+    fun placeName(folderId: String): String {
+        val place = folderId.substringAfter(':', "").trim('/')
+        val volume = when {
+            folderId.startsWith("primary:") -> "Phone"
+            Regex("[0-9A-F]{4}-[0-9A-F]{4}:.*").matches(folderId) -> "SD card"
+            else -> return place.ifEmpty { "Another folder" }
+        }
+        return if (place.isEmpty()) volume else "$volume/$place"
     }
 
     fun fileKind(fileName: String): FileKind {

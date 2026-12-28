@@ -24,7 +24,8 @@ data class ProgressSnapshot(
     val downloadedBytes: Long,
     val speedBps: Long,
     val proxyBytes: Long = 0L,
-    val lanes: List<LaneLive> = emptyList()
+    val lanes: List<LaneLive> = emptyList(),
+    val mobileBytes: Long = 0L
 )
 
 sealed class EngineOutcome {
@@ -56,7 +57,7 @@ private class StopDownloadException : IOException("Stopped")
  * these with the destination file and reports progress twice a second.
  */
 class DownloadEngine(
-    private val item: DownloadItem,
+    private var item: DownloadItem,
     private val control: DownloadControl,
     private val storageManager: StorageManager,
     /** Creates the finder that supplies the proxy lanes; null for single-stream downloads. */
@@ -69,7 +70,8 @@ class DownloadEngine(
     private val mobile: MobileRoute? = null,
     /** For files that arrive encrypted. */
     private val transform: ((ByteBuffer, Long) -> ByteBuffer)? = null,
-    private val onStorageReady: (storageUri: String?, localPath: String?) -> Unit
+    /** Called with the open file. When it had to be created, nothing of an earlier run is there any more. */
+    private val onStorageReady: (StorageHandle) -> Unit
 ) {
     private val sourceUrl: String = item.resolvedUrl ?: item.url
     private val tag = "dl ${item.id.take(4)}"
@@ -78,16 +80,30 @@ class DownloadEngine(
         return if (finderFor != null) runMultipart(finderFor) else runSingle()
     }
 
+    /**
+     * Opens the destination. Its file can be gone, because the user or Android has deleted it.
+     * Then all of it is missing, and what was finished before must not count.
+     */
+    private fun openFile(): StorageHandle {
+        val handle = storageManager.open(item, item.totalBytes)
+        handle.transform = transform
+        if (handle.created && (item.downloadedBytes > 0L || item.completedChunks.isNotEmpty())) {
+            AppLog.log { "$tag the unfinished file is gone, starting again" }
+            item = item.fromScratch()
+        }
+        onStorageReady(handle)
+        return handle
+    }
+
     // ------------------------------------------------------------ multipart
 
     private suspend fun runMultipart(finderFor: (ProxyProber) -> ProxyFinder): EngineOutcome {
         val totalBytes = item.totalBytes
         val handle = try {
-            storageManager.open(item, totalBytes).also { it.transform = transform }
+            openFile()
         } catch (e: Exception) {
             return EngineOutcome.Failed(e.message ?: "Could not open the destination file")
         }
-        onStorageReady(handle.uri, handle.localPath)
 
         val before = Format.completedBytes(item.completedChunks, item.chunkSize, totalBytes)
         val lanes = LaneMeter(item, tag, maxLanes, mobile?.maxLanes ?: 0)
@@ -121,13 +137,13 @@ class DownloadEngine(
                 val search = launch { finder.run() }
                 val ticker = launch {
                     lanes.watch(finder, { (before + lanes.received.get()) * 100 / totalBytes }) { speed, live ->
-                        onProgress(ProgressSnapshot(before + lanes.received.get(), speed, lanes.viaProxies.get(), live))
+                        onProgress(ProgressSnapshot(before + lanes.received.get(), speed, lanes.viaProxies.get(), live, lanes.viaMobile.get()))
                     }
                 }
                 val error = scheduler.run()
                 search.cancel()
                 ticker.cancel()
-                onProgress(ProgressSnapshot(before + lanes.received.get(), 0L, lanes.viaProxies.get(), lanes.idle(finder)))
+                onProgress(ProgressSnapshot(before + lanes.received.get(), 0L, lanes.viaProxies.get(), lanes.idle(finder), lanes.viaMobile.get()))
                 lanes.logEnd(control, error, startedAt)
 
                 when {
@@ -162,11 +178,10 @@ class DownloadEngine(
 
     private suspend fun runSingle(): EngineOutcome {
         val handle = try {
-            storageManager.open(item, item.totalBytes).also { it.transform = transform }
+            openFile()
         } catch (e: Exception) {
             return EngineOutcome.Failed(e.message ?: "Could not open the destination file")
         }
-        onStorageReady(handle.uri, handle.localPath)
         val resumeOffset = if (item.supportsRanges && item.totalBytes > 0L) {
             item.downloadedBytes.coerceIn(0L, item.totalBytes)
         } else {

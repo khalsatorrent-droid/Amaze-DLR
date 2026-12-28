@@ -9,6 +9,7 @@ import android.content.BroadcastReceiver
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.webkit.CookieManager
 import androidx.core.content.ContextCompat
 import com.khalsatorrent.amazedlr.core.AppLog
@@ -56,6 +57,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -86,6 +88,9 @@ class DownloadManager private constructor(context: Context) {
     private val _downloads = MutableStateFlow(store.load())
     val downloads: StateFlow<List<DownloadItem>> = _downloads.asStateFlow()
 
+    /** The newest list, written by one coroutine, so that neither a tap nor a lane waits for the storage. */
+    private val toStore = Channel<List<DownloadItem>>(Channel.CONFLATED)
+
     private val _settings = MutableStateFlow(settingsStore.load())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
@@ -104,8 +109,26 @@ class DownloadManager private constructor(context: Context) {
 
     init {
         logs.setEnabled(_settings.value.logging)
-        scope.launch { storage.removeLeftovers { id -> item(id) != null } }
+        scope.launch { for (list in toStore) if (!store.save(list)) AppLog.log { "the list of downloads could not be stored" } }
+        scope.launch {
+            listStrayHidden()
+            // When the list could not be read, the parts of the missing downloads are all that is left of them.
+            if (store.complete) storage.removeLeftovers { id -> item(id) != null }
+            else AppLog.log { "the list of downloads was damaged, keeping all parts" }
+        }
         applySpeedLimit(_settings.value)
+    }
+
+    /** Earlier versions could take a hidden file off the list and leave the file where nobody can get at it. */
+    private fun listStrayHidden() {
+        val found = storage.strayHidden { id -> item(id) != null }.map { (id, file) ->
+            DownloadItem(
+                id = id, url = "", fileName = file.name, mimeType = Format.mimeFromExtension(file.name), hidden = true, localPath = file.path,
+                status = DownloadStatus.COMPLETED, totalBytes = file.length(), downloadedBytes = file.length(),
+                createdAt = file.lastModified(), completedAt = file.lastModified(), multipart = false
+            )
+        }
+        if (found.isNotEmpty()) putBack(found)
     }
 
     private fun applySpeedLimit(settings: AppSettings) {
@@ -176,7 +199,7 @@ class DownloadManager private constructor(context: Context) {
     private fun persistLocked(list: List<DownloadItem>, force: Boolean) {
         val now = System.currentTimeMillis()
         if (force || now - lastPersistAt >= PERSIST_INTERVAL_MS) {
-            store.save(list)
+            toStore.trySend(list)
             lastPersistAt = now
         }
     }
@@ -338,7 +361,7 @@ class DownloadManager private constructor(context: Context) {
     /** Lets a download wait until [reason] is over. */
     private fun hold(id: String, reason: WaitReason, startAt: Long = 0L) {
         updateItem(id, forcePersist = true) {
-            it.copy(
+            it.withRunTime().copy(
                 status = DownloadStatus.WAITING, wait = reason, startAt = startAt, speedBps = 0L, statusMessage = null,
                 lanes = it.lanes.map { lane -> lane.copy(speedBps = 0L) }
             )
@@ -391,13 +414,21 @@ class DownloadManager private constructor(context: Context) {
         }
     }
 
-    /** Starts a download, or puts it in line when enough others are running. */
+    /** When the running downloads were started, by the clock that no one can set. */
+    private val startedAt = ConcurrentHashMap<String, Long>()
+
+    /** Adds the time of the run that ends now. */
+    private fun DownloadItem.withRunTime(): DownloadItem =
+        startedAt.remove(id)?.let { copy(activeMs = activeMs + SystemClock.elapsedRealtime() - it) } ?: this
+
+    /** Starts a download, or puts it in line when enough others are running. One that is in line already starts at once. */
     fun start(id: String) {
         synchronized(turns) {
             if (activeJobs.containsKey(id) || item(id)?.status == DownloadStatus.COMPLETED) return
+            val inLine = item(id)?.let { it.status == DownloadStatus.WAITING && it.wait == WaitReason.TURN } ?: return
             if (item(id)?.wait in setOf(WaitReason.CHARGING, WaitReason.HOURS)) excused += id
             updateItem(id) { it.copy(retries = 0) }
-            if (activeJobs.size >= _settings.value.maxActive) hold(id, WaitReason.TURN) else launchItem(id)
+            if (activeJobs.size >= _settings.value.maxActive && !inLine) hold(id, WaitReason.TURN) else launchItem(id)
         }
     }
 
@@ -429,8 +460,11 @@ class DownloadManager private constructor(context: Context) {
             val job = scope.launch(start = CoroutineStart.LAZY) { runItem(id, control) }
             val active = ActiveJob(job, control)
             activeJobs[id] = active
+            startedAt[id] = SystemClock.elapsedRealtime()
             toStart = active
         }
+        // "Download failed" is no longer true.
+        DownloadNotifier.cancel(appContext, id)
         toStart?.job?.start()
         startService(DownloadService.ACTION_START, id)
     }
@@ -468,18 +502,23 @@ class DownloadManager private constructor(context: Context) {
         removeFromList(id)
     }
 
-    fun removeRecord(id: String) {
-        val snapshot = item(id) ?: return
-        if (snapshot.status.isActive) {
-            cancel(id)
-            return
+    /** Takes finished downloads off the list and returns them. Their files stay. Hidden ones stay listed, because nothing else leads to their files. */
+    fun forget(which: (DownloadItem) -> Boolean): List<DownloadItem> {
+        var removed = emptyList<DownloadItem>()
+        mutate(forcePersist = true) { list ->
+            val (gone, rest) = list.partition { it.status == DownloadStatus.COMPLETED && !it.hidden && which(it) }
+            removed = gone
+            if (gone.isEmpty()) list else rest
         }
-        if (snapshot.status != DownloadStatus.COMPLETED) storage.deletePartial(snapshot)
-        removeFromList(id)
+        return removed
     }
 
-    fun clearCompleted() {
-        mutate(forcePersist = true) { list -> list.filter { it.status != DownloadStatus.COMPLETED } }
+    /** Lists downloads again that were taken off the list. */
+    fun putBack(items: List<DownloadItem>) {
+        mutate(forcePersist = true) { list ->
+            val known = list.map { it.id }.toSet()
+            list + items.filter { it.id !in known }
+        }
     }
 
     /** Pauses everything except what is scheduled for later. */
@@ -537,7 +576,7 @@ class DownloadManager private constructor(context: Context) {
         val item = item(id) ?: throw IOException("The download is no longer there")
         if (item.files.size > 1) throw IOException("Downloads with several files cannot be hidden")
         val moved = storage.move(item, intoApp = hidden)
-        updateItem(id, forcePersist = true) { it.copy(hidden = moved.hidden, storageUri = moved.storageUri, localPath = moved.localPath, files = emptyList()) }
+        updateItem(id, forcePersist = true) { it.copy(hidden = moved.hidden, storageUri = moved.storageUri, localPath = moved.localPath, savedTo = moved.savedTo, files = emptyList()) }
     }
 
     private class PageFile(val item: DownloadItem, val handle: StorageHandle)
@@ -570,7 +609,7 @@ class DownloadManager private constructor(context: Context) {
         val done = file.item.copy(
             status = DownloadStatus.COMPLETED, downloadedBytes = size, completedAt = System.currentTimeMillis(),
             storageUri = file.handle.uri, localPath = file.handle.localPath
-        )
+        ).let { it.copy(savedTo = storage.placeOf(it)) }
         mutate(forcePersist = true) { it + done }
         DownloadNotifier.showCompleted(appContext, done)
         return done.fileName
@@ -663,7 +702,9 @@ class DownloadManager private constructor(context: Context) {
             active.control.cancelled = true
             active.control.cancelActiveCalls()
         }
+        startedAt.remove(id)
         mutate(forcePersist = true) { list -> list.filterNot { it.id == id } }
+        DownloadNotifier.cancel(appContext, id)
     }
 
     // ---------------------------------------------------------------- item runner
@@ -977,6 +1018,7 @@ class DownloadManager private constructor(context: Context) {
                     status = DownloadStatus.DOWNLOADING, downloadedBytes = now.bytes, totalBytes = now.total, speedBps = now.speed,
                     retries = if (now.speed > 0L) 0 else current.retries,
                     proxyBytes = maxOf(current.proxyBytes, now.proxyBytes),
+                    mobileBytes = maxOf(current.mobileBytes, now.mobileBytes),
                     proxiesFound = finder?.activeCount ?: 0,
                     lanes = if (now.lanes.isEmpty()) current.lanes.map { it.copy(speedBps = 0L) } else LanePlanner.showAll(current.lanes, now.lanes),
                     statusMessage = if (now.lanes.isEmpty()) now.note else now.note + proxies
@@ -1086,6 +1128,7 @@ class DownloadManager private constructor(context: Context) {
                             downloadedBytes = snapshot.downloadedBytes.coerceIn(0L, if (current.totalBytes > 0L) current.totalBytes else Long.MAX_VALUE),
                             speedBps = snapshot.speedBps,
                             proxyBytes = snapshot.proxyBytes,
+                            mobileBytes = snapshot.mobileBytes,
                             proxiesFound = finder?.activeCount ?: 0,
                             retries = if (snapshot.speedBps > 0L) 0 else current.retries,
                             lanes = if (snapshot.lanes.isEmpty()) current.lanes else LanePlanner.showAll(current.lanes, snapshot.lanes),
@@ -1101,11 +1144,11 @@ class DownloadManager private constructor(context: Context) {
                     else current.copy(completedChunks = current.completedChunks + chunkIndex)
                 }
             },
-            onStorageReady = { uri, localPath ->
+            onStorageReady = { handle ->
                 updateItem(id, forcePersist = true) { current ->
-                    current.copy(
-                        storageUri = uri ?: current.storageUri,
-                        localPath = localPath ?: current.localPath
+                    (if (handle.created) current.fromScratch() else current).copy(
+                        storageUri = handle.uri ?: current.storageUri,
+                        localPath = handle.localPath ?: current.localPath
                     )
                 }
             }
@@ -1133,9 +1176,11 @@ class DownloadManager private constructor(context: Context) {
         }
         when (outcome) {
             is EngineOutcome.Completed -> {
+                val place = item(id)?.let { storage.placeOf(it.copy(storageUri = outcome.storageUri ?: it.storageUri, localPath = outcome.localPath ?: it.localPath)) }
                 val finished = updateItem(id, forcePersist = true) { current ->
                     val total = if (current.totalBytes > 0L && !current.stream) current.totalBytes else outcome.totalBytes
-                    current.copy(
+                    current.withRunTime().copy(
+                        savedTo = place,
                         status = DownloadStatus.COMPLETED,
                         totalBytes = total,
                         downloadedBytes = outcome.totalBytes,
@@ -1145,7 +1190,6 @@ class DownloadManager private constructor(context: Context) {
                         mimeType = outcome.mimeType ?: current.mimeType,
                         files = outcome.files,
                         speedBps = 0L,
-                        averageSpeedBps = if (current.totalBytes > 0L) current.averageSpeedBps else current.averageSpeedBps,
                         error = null,
                         statusMessage = null,
                         storageUri = outcome.storageUri ?: current.storageUri,
@@ -1183,11 +1227,10 @@ class DownloadManager private constructor(context: Context) {
                     else -> current.downloadedBytes
                 }
                 val restartNote = !current.multipart && !current.supportsRanges
-                current.copy(
+                current.withRunTime().copy(
                     status = DownloadStatus.PAUSED,
                     downloadedBytes = partial,
                     speedBps = 0L,
-                    averageSpeedBps = 0L,
                     error = null,
                     statusMessage = notes.remove(id) ?: pauseMessage ?: if (restartNote) {
                         "Paused — server doesn't support resume. Tap resume to restart."
@@ -1224,7 +1267,7 @@ class DownloadManager private constructor(context: Context) {
             } else {
                 current.downloadedBytes
             }
-            current.copy(
+            current.withRunTime().copy(
                 status = DownloadStatus.FAILED,
                 downloadedBytes = partial,
                 speedBps = 0L,

@@ -21,17 +21,30 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistRemove
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -52,10 +66,12 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.khalsatorrent.amazedlr.core.AppSettings
 import com.khalsatorrent.amazedlr.core.DownloadItem
+import com.khalsatorrent.amazedlr.core.DownloadList
 import com.khalsatorrent.amazedlr.core.DownloadStatus
 import com.khalsatorrent.amazedlr.core.Format
 import com.khalsatorrent.amazedlr.core.ProxyScanState
 import com.khalsatorrent.amazedlr.ui.components.AmazeCard
+import com.khalsatorrent.amazedlr.ui.components.AmazeDialog
 import com.khalsatorrent.amazedlr.ui.components.BrandMark
 import com.khalsatorrent.amazedlr.ui.components.CircleIconButton
 import com.khalsatorrent.amazedlr.ui.components.EmptyDownloadsArt
@@ -65,10 +81,21 @@ import com.khalsatorrent.amazedlr.ui.components.PrimaryButton
 import com.khalsatorrent.amazedlr.ui.components.SecondaryButton
 import com.khalsatorrent.amazedlr.ui.components.SpeedGraph
 import com.khalsatorrent.amazedlr.ui.components.StatusPill
+import com.khalsatorrent.amazedlr.ui.components.amazeTextFieldColors
 import com.khalsatorrent.amazedlr.ui.theme.LocalAmazePalette
 import com.khalsatorrent.amazedlr.ui.theme.Radius
 import com.khalsatorrent.amazedlr.ui.theme.Spacing
 import com.khalsatorrent.amazedlr.ui.theme.TnumStyle
+
+/** What can be done with several downloads at once. */
+class SeveralActions(
+    val start: (Set<String>) -> Unit,
+    val pause: (Set<String>) -> Unit,
+    val share: (List<DownloadItem>) -> Unit,
+    /** Takes finished ones off the list and keeps their files. */
+    val forget: (Set<String>) -> Unit,
+    val delete: (Set<String>) -> Unit
+)
 
 @Composable
 fun DownloadsScreen(
@@ -86,6 +113,11 @@ fun DownloadsScreen(
     onResumeAll: () -> Unit,
     onNewDownload: () -> Unit,
     onOpenProxies: () -> Unit,
+    onSort: (DownloadList.Sort) -> Unit,
+    onForgetFinished: () -> Unit,
+    several: SeveralActions,
+    chosen: Set<String> = emptySet(),
+    onChoose: (Set<String>) -> Unit,
     hiddenOpen: Boolean = false,
     onCloseHidden: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -109,25 +141,13 @@ fun DownloadsScreen(
         }
     }
 
-    var selectedFilter by rememberSaveable { mutableStateOf("all") }
-    val filtered = remember(downloads, selectedFilter) {
-        val ordered = downloads.sortedWith(
-            compareBy<DownloadItem> { item ->
-                when (item.status) {
-                    DownloadStatus.PROBING, DownloadStatus.SCANNING, DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING -> 0
-                    DownloadStatus.WAITING, DownloadStatus.PAUSED, DownloadStatus.FAILED -> 1
-                    DownloadStatus.COMPLETED -> 2
-                }
-            }.thenByDescending { it.createdAt }
-        )
-        when (selectedFilter) {
-            "active" -> ordered.filter { it.status.isActive || it.status == DownloadStatus.WAITING }
-            "paused" -> ordered.filter { it.status == DownloadStatus.PAUSED }
-            "failed" -> ordered.filter { it.status == DownloadStatus.FAILED }
-            "done" -> ordered.filter { it.status == DownloadStatus.COMPLETED }
-            else -> ordered
-        }
-    }
+    var filter by rememberSaveable { mutableStateOf(DownloadList.Filter.ALL) }
+    var search by rememberSaveable { mutableStateOf("") }
+    val sort = DownloadList.Sort.of(settings.listSort)
+    val filtered = remember(downloads, filter, sort, search) { DownloadList.show(downloads, filter, sort, search) }
+    // One that is gone in the meantime is no longer chosen.
+    val picked = remember(downloads, chosen) { downloads.filter { it.id in chosen } }
+    val choosing = picked.isNotEmpty()
 
     Column(
         modifier = modifier
@@ -150,7 +170,13 @@ fun DownloadsScreen(
                 SecondaryButton(text = "Close", onClick = onCloseHidden, height = 40.dp)
             }
         }
-        Row(
+        if (choosing) SelectionBar(
+            picked = picked,
+            allChosen = filtered.all { it.id in chosen },
+            onAll = { onChoose(filtered.map { it.id }.toSet()) },
+            onClose = { onChoose(emptySet()) },
+            several = several
+        ) else Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = Spacing.md, bottom = Spacing.md),
@@ -216,7 +242,8 @@ fun DownloadsScreen(
             verticalArrangement = Arrangement.spacedBy(Spacing.md),
             contentPadding = PaddingValues(bottom = 28.dp)
         ) {
-            item(key = "hero") {
+            // What was searched for should not be below the keyboard.
+            if (!choosing && search.isEmpty()) item(key = "hero") {
                 HeroSpeedCard(
                     activeCount = active.size,
                     totalSpeed = totalSpeed,
@@ -231,6 +258,18 @@ fun DownloadsScreen(
                 )
             }
 
+            if (downloads.size > 1 || search.isNotEmpty()) {
+                item(key = "search") {
+                    ListTools(
+                        search = search,
+                        onSearch = { search = it },
+                        sort = sort,
+                        onSort = onSort,
+                        onForgetFinished = onForgetFinished.takeIf { completedCount > 0 && !hiddenOpen },
+                        onSelectAll = { onChoose(filtered.map { it.id }.toSet()) }
+                    )
+                }
+            }
             if (downloads.isNotEmpty()) {
                 item(key = "filters") {
                     Row(
@@ -239,11 +278,9 @@ fun DownloadsScreen(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
                     ) {
-                        FilterPill("All", selectedFilter == "all", { selectedFilter = "all" }, count = downloads.size)
-                        FilterPill("Active", selectedFilter == "active", { selectedFilter = "active" }, count = active.size)
-                        FilterPill("Paused", selectedFilter == "paused", { selectedFilter = "paused" }, count = pausedCount)
-                        FilterPill("Failed", selectedFilter == "failed", { selectedFilter = "failed" }, count = failedCount)
-                        FilterPill("Done", selectedFilter == "done", { selectedFilter = "done" }, count = completedCount)
+                        DownloadList.Filter.entries.forEach { one ->
+                            FilterPill(one.label, filter == one, { filter = one }, count = downloads.count(one::takes))
+                        }
                     }
                 }
             }
@@ -267,14 +304,18 @@ fun DownloadsScreen(
                         )
                         Spacer(Modifier.height(Spacing.xs))
                         Text(
-                            text = "Nothing is in this filter right now. Show everything to see the full list.",
+                            text = if (search.isBlank()) "Nothing is in this filter right now. Show everything to see the full list."
+                            else "Nothing called \"${search.trim()}\" is here. The search looks at names and sites.",
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.textSecondary
                         )
                         Spacer(Modifier.height(Spacing.md))
                         PrimaryButton(
                             text = "Show all downloads",
-                            onClick = { selectedFilter = "all" },
+                            onClick = {
+                                filter = DownloadList.Filter.ALL
+                                search = ""
+                            },
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -289,9 +330,144 @@ fun DownloadsScreen(
                         onRemove = { onRemove(item.id) },
                         onOpen = { onOpen(item) },
                         onShare = { onShare(item) },
-                        actions = actions
+                        actions = actions,
+                        chosen = if (choosing) item.id in chosen else null
                     )
                 }
+            }
+        }
+    }
+}
+
+/** Takes the place of the title while downloads are being chosen. */
+@Composable
+private fun SelectionBar(
+    picked: List<DownloadItem>,
+    allChosen: Boolean,
+    onAll: () -> Unit,
+    onClose: () -> Unit,
+    several: SeveralActions
+) {
+    val palette = LocalAmazePalette.current
+    var askDelete by remember { mutableStateOf(false) }
+    val finished = picked.filter { it.status == DownloadStatus.COMPLETED }
+    val running = picked.filter { it.status.isActive || it.status == DownloadStatus.WAITING }
+    val resting = picked.filter { it.status == DownloadStatus.PAUSED || it.status == DownloadStatus.FAILED }
+    fun ids(items: List<DownloadItem>) = items.map { it.id }.toSet()
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = Spacing.md, bottom = Spacing.md)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CircleIconButton(icon = Icons.Rounded.Close, contentDescription = "Stop selecting", onClick = onClose, size = 40.dp)
+            Spacer(Modifier.width(Spacing.md))
+            Text(
+                text = "${picked.size} selected",
+                style = MaterialTheme.typography.titleMedium.merge(TnumStyle),
+                color = palette.textPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            SecondaryButton(text = "Select all", onClick = onAll, enabled = !allChosen)
+        }
+        Spacer(Modifier.height(Spacing.sm))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+        ) {
+            @Composable
+            fun act(text: String, icon: ImageVector, color: Color = palette.textPrimary, action: () -> Unit) = SecondaryButton(
+                text = text, icon = icon, contentColor = color, horizontalPadding = Spacing.md,
+                onClick = {
+                    action()
+                    onClose()
+                }
+            )
+            if (resting.isNotEmpty()) act("Resume", Icons.Rounded.PlayArrow) { several.start(ids(resting)) }
+            if (running.isNotEmpty()) act("Pause", Icons.Rounded.Pause) { several.pause(ids(running)) }
+            if (finished.isNotEmpty()) act("Share", Icons.Rounded.Share) { several.share(finished) }
+            if (finished.any { !it.hidden }) act("Take off list", Icons.Rounded.PlaylistRemove) { several.forget(ids(finished)) }
+            SecondaryButton(
+                text = "Delete", icon = Icons.Rounded.DeleteOutline, contentColor = palette.danger, horizontalPadding = Spacing.md,
+                onClick = { askDelete = true }
+            )
+        }
+    }
+
+    if (askDelete) AmazeDialog(
+        onDismissRequest = { askDelete = false },
+        title = { Text(if (picked.size == 1) "Delete ${picked.first().fileName}?" else "Delete ${picked.size} downloads?") },
+        text = { Text("Their files are deleted from this phone, also what has arrived of unfinished ones. This cannot be undone.") },
+        confirmButton = {
+            TextButton({
+                askDelete = false
+                several.delete(ids(picked))
+                onClose()
+            }) { Text("Delete", color = palette.danger, fontWeight = FontWeight.Bold) }
+        },
+        dismissButton = {
+            TextButton({ askDelete = false }) { Text("Keep", color = palette.textSecondary) }
+        }
+    )
+}
+
+@Composable
+private fun ListTools(
+    search: String,
+    onSearch: (String) -> Unit,
+    sort: DownloadList.Sort,
+    onSort: (DownloadList.Sort) -> Unit,
+    onForgetFinished: (() -> Unit)?,
+    onSelectAll: () -> Unit
+) {
+    val palette = LocalAmazePalette.current
+    var open by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+            value = search,
+            onValueChange = onSearch,
+            modifier = Modifier.weight(1f),
+            placeholder = { Text("Search downloads", style = MaterialTheme.typography.bodyMedium) },
+            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(19.dp)) },
+            trailingIcon = if (search.isEmpty()) null else {
+                {
+                    IconButton(onClick = { onSearch("") }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Clear search", modifier = Modifier.size(19.dp))
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(Radius.md),
+            colors = amazeTextFieldColors()
+        )
+        Spacer(Modifier.width(Spacing.sm))
+        Box {
+            CircleIconButton(
+                icon = Icons.AutoMirrored.Rounded.Sort,
+                contentDescription = "Sort and tidy up. ${sort.label}",
+                onClick = { open = true },
+                size = 44.dp,
+                tint = if (sort == DownloadList.Sort.NEWEST) palette.textSecondary else palette.accent
+            )
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = palette.surface, tonalElevation = 0.dp) {
+                @Composable
+                fun entry(text: String, marked: Boolean = false, action: () -> Unit) = DropdownMenuItem(
+                    text = { Text(text, color = if (marked) palette.accent else palette.textPrimary, style = MaterialTheme.typography.bodyMedium) },
+                    trailingIcon = if (!marked) null else {
+                        { Icon(Icons.Rounded.Check, contentDescription = "Current order", tint = palette.accent, modifier = Modifier.size(18.dp)) }
+                    },
+                    onClick = {
+                        open = false
+                        action()
+                    }
+                )
+                DownloadList.Sort.entries.forEach { one -> entry(one.label, marked = one == sort) { onSort(one) } }
+                HorizontalDivider(color = palette.border)
+                entry("Select all", action = onSelectAll)
+                if (onForgetFinished != null) entry("Clear finished from list", action = onForgetFinished)
             }
         }
     }

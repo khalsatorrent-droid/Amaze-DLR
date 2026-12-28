@@ -1080,9 +1080,7 @@ private fun ScaleLabels(start: String, middle: String, end: String) {
 private fun folderName(uri: String?): String {
     if (uri == null) return "Downloads/AmazeDLR"
     val id = runCatching { DocumentsContract.getTreeDocumentId(Uri.parse(uri)) }.getOrNull() ?: return "Another folder"
-    val place = id.substringAfter(':', "")
-    val volume = if (id.startsWith("primary:")) "Phone" else if (Regex("[0-9A-F]{4}-[0-9A-F]{4}:.*").matches(id)) "SD card" else return place.ifEmpty { "Another folder" }
-    return if (place.isEmpty()) volume else "$volume/$place"
+    return Format.placeName(id)
 }
 
 @Composable

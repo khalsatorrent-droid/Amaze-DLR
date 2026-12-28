@@ -31,6 +31,8 @@ class StorageHandle internal constructor(
     private val channel: FileChannel,
     val uri: String?,
     val localPath: String?,
+    /** True when the file is new and empty, also when an earlier one of this download is gone. */
+    val created: Boolean,
     private val closeables: List<Closeable>,
     private val onFinalize: () -> Unit,
     private val onDelete: () -> Unit
@@ -120,21 +122,25 @@ class StorageManager(
 
     private fun openDocument(item: DownloadItem, totalBytes: Long, tree: Uri?, folder: String): StorageHandle {
         val existing = item.storageUri?.takeIf { it.isNotBlank() }?.let(Uri::parse)
-        val uri = existing ?: try {
-            var parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        val kept = existing?.let { runCatching { resolver.openFileDescriptor(it, "rw") }.getOrNull() }
+        val uri = existing.takeIf { kept != null } ?: try {
+            // When only the file is gone it starts again in the same place. When the SD card is out this fails, and what is on it stays.
+            val place = tree ?: DocumentsContract.buildTreeDocumentUri(existing!!.authority, DocumentsContract.getTreeDocumentId(existing))
+            var parent = DocumentsContract.buildDocumentUriUsingTree(place, DocumentsContract.getTreeDocumentId(place))
             for (name in folder.split('/').filter(String::isNotEmpty)) parent = folderIn(parent, name)
             // With a neutral type the name stays exactly as it is. The folder makes it unique by itself.
             DocumentsContract.createDocument(resolver, parent, "application/octet-stream", item.fileName)
         } catch (e: Exception) {
             throw IOException("The folder you chose is not available. Choose it again in Settings.", e)
         } ?: throw IOException("A file could not be created in the folder you chose")
-        val pfd = resolver.openFileDescriptor(uri, "rw") ?: throw IOException("Destination is not writable")
+        val pfd = kept ?: resolver.openFileDescriptor(uri, "rw") ?: throw IOException("Destination is not writable")
         val out = FileOutputStream(pfd.fileDescriptor)
         if (totalBytes > 0L) runCatching { Os.ftruncate(pfd.fileDescriptor, totalBytes) }
         return StorageHandle(
             channel = out.channel,
             uri = uri.toString(),
             localPath = null,
+            created = kept == null,
             closeables = listOf(out.channel, out, pfd),
             onFinalize = {},
             onDelete = { DocumentsContract.deleteDocument(resolver, uri) }
@@ -206,14 +212,14 @@ class StorageManager(
         val source = read(item) ?: throw IOException("The file is no longer there")
         val moved = source.use { input ->
             if (intoApp) {
-                val target = File(File(appContext.filesDir, "hidden/${item.id}").apply { mkdirs() }, item.fileName)
+                val target = File(File(hidden(), item.id).apply { mkdirs() }, item.fileName)
                 try {
                     target.outputStream().use { input.copyTo(it, 256 * 1024) }
                 } catch (e: IOException) {
                     target.delete()
                     throw e
                 }
-                item.copy(hidden = true, storageUri = null, localPath = target.path)
+                item.copy(hidden = true, storageUri = null, localPath = target.path, savedTo = null)
             } else {
                 val handle = open(item.copy(storageUri = null, localPath = null), item.totalBytes)
                 try {
@@ -231,7 +237,7 @@ class StorageManager(
                     handle.deleteFile()
                     throw e
                 }
-                item.copy(hidden = false, storageUri = handle.uri, localPath = handle.localPath)
+                item.copy(hidden = false, storageUri = handle.uri, localPath = handle.localPath).let { it.copy(savedTo = placeOf(it)) }
             }
         }
         (item.storageUri?.takeIf { it.isNotBlank() } ?: item.localPath)?.let(::delete)
@@ -256,6 +262,33 @@ class StorageManager(
         }
     }
 
+    /** Hidden files that no download in the list belongs to, by the number of their download. */
+    fun strayHidden(listed: (id: String) -> Boolean): Map<String, File> = hidden().listFiles().orEmpty()
+        .filter { it.isDirectory && !listed(it.name) }
+        .mapNotNull { folder ->
+            val file = folder.listFiles()?.firstOrNull(File::isFile)
+            if (file == null) folder.delete()
+            file?.let { folder.name to it }
+        }.toMap()
+
+    private fun hidden() = File(appContext.filesDir, "hidden")
+
+    /** The folder of the finished file in words, or null when that cannot be told. */
+    fun placeOf(item: DownloadItem): String? = runCatching {
+        val uri = item.storageUri?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+        when {
+            item.hidden -> null
+            uri == null -> File(item.localPath!!).parent?.replaceFirst(Regex("^.*/Android/data/"), "Phone/Android/data/")
+            isDocument(item.storageUri) -> DocumentsContract.getDocumentId(uri).let { id ->
+                Format.placeName(if ('/' in id) id.substringBeforeLast('/') else id.substringBefore(':') + ":")
+            }
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> resolver.query(uri, arrayOf(MediaStore.Downloads.RELATIVE_PATH), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null }
+                ?.trim('/')?.replaceFirst(Regex("^Download(?=/|$)"), "Downloads")
+            else -> null
+        }
+    }.getOrNull()
+
     fun contentUri(item: DownloadItem): Uri? {
         if (!item.storageUri.isNullOrBlank()) return Uri.parse(item.storageUri)
         val path = item.localPath ?: return null
@@ -271,7 +304,7 @@ class StorageManager(
         // Resume an existing pending MediaStore entry when possible.
         val existingUri = item.storageUri?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
         if (existingUri != null) {
-            val resumed = runCatching { openMediaStoreHandle(existingUri, totalBytes) }.getOrNull()
+            val resumed = runCatching { openMediaStoreHandle(existingUri, totalBytes, created = false) }.getOrNull()
             if (resumed != null) return resumed
         }
 
@@ -284,14 +317,14 @@ class StorageManager(
         }
         val uri = resolver.insert(collection, values) ?: throw IOException("Could not create a file in Downloads")
         return try {
-            openMediaStoreHandle(uri, totalBytes)
+            openMediaStoreHandle(uri, totalBytes, created = true)
         } catch (e: Exception) {
             runCatching { resolver.delete(uri, null, null) }
             throw IOException("Could not open the destination file: ${e.message}", e)
         }
     }
 
-    private fun openMediaStoreHandle(uri: Uri, totalBytes: Long): StorageHandle {
+    private fun openMediaStoreHandle(uri: Uri, totalBytes: Long, created: Boolean): StorageHandle {
         val pfd = resolver.openFileDescriptor(uri, "rw") ?: throw IOException("Destination is not writable")
         val fos = FileOutputStream(pfd.fileDescriptor)
         val channel = fos.channel
@@ -302,6 +335,7 @@ class StorageManager(
             channel = channel,
             uri = uri.toString(),
             localPath = null,
+            created = created,
             closeables = listOf(channel, fos, pfd),
             onFinalize = {
                 val values = ContentValues().apply {
@@ -360,6 +394,7 @@ class StorageManager(
             channel = channel,
             uri = null,
             localPath = file.absolutePath,
+            created = existing == null,
             closeables = listOf(channel, raf),
             onFinalize = {
                 runCatching {

@@ -16,7 +16,7 @@
   <img alt="License GPL-3.0" src="https://img.shields.io/badge/License-GPL--3.0-FFC36B"/>
 </p>
 
-> **Design north star:** the speed and pause/resume/background-download ergonomics of [Tachibana's Material downloader](https://f-droid.org/packages/com.tachibana.downloader/), rebuilt from scratch with a midnight-aurora identity, a live per-lane engine and an honest proxy speed gate.
+> **Design north star:** the speed and pause/resume/background-download ergonomics of [Tachibana's Material downloader](https://f-droid.org/packages/com.tachibana.downloader/), rebuilt from scratch with a flat, quiet interface inspired by [Maglev](https://github.com/Kaos599/Maglev), a live per-lane engine and an honest proxy speed gate.
 
 ---
 
@@ -31,7 +31,7 @@ Most "turbo downloader" apps quietly mix slow proxies into every connection, hid
 | **No fake speed** | Proxies below the gate are rejected immediately. Fallback lanes are direct connections and are always shown in amber as **Direct fallback** — never disguised as proxies. |
 | **Written straight into the final file** | Every part is written at its final byte offset with positional file writes. No `.part` copies, no merge step. On Android 10+ the file lands in `Downloads/AmazeDLR` via MediaStore while pending. |
 | **Resumable by design** | Completed chunks are persisted. Pause, app restart or a dead proxy picks up from what is already on disk. |
-| **A real, custom interface** | Midnight-aurora Compose UI with a custom mark, empty-state art, proxy radar, live speed graph, per-lane strip and lane-by-lane breakdown — in dark, light or system theme. |
+| **A real, custom interface** | Flat Compose UI with hairline borders, a custom mark, empty-state art, live speed graph, per-lane strip and lane-by-lane breakdown — in dark, light or system theme. |
 
 ---
 
@@ -123,7 +123,7 @@ If you need guaranteed proxy throughput, free public proxies are the wrong tool 
 - **Boost** (off by default): uses Wi-Fi and mobile data at the same time, with a limit per day or per month that you set, or **Unlimited** for no cap. Only for files, and never while roaming, on a VPN, or with Data Saver or battery saver on.
 - **Only while charging** and **download hours**, for example 11 pm to 6 am. Downloads wait by themselves and go on when the time has come; "Start now" in a waiting one ignores the rule.
 - **Checks before it starts**: enough free space, and before a paused download goes on, whether the file behind the link is still the same.
-- **Many links at once**, one per line, with number ranges such as `photo[01-20].jpg`.
+- **Many links at once**, one per line or shared from another app, with number ranges such as `photo[01-20].jpg`.
 - **New link for an expired one**: the download continues when the file is the same size.
 - **Any folder**, also on the SD card, chosen with Android's folder picker.
 - **Copied links** are offered when you open the app. **Text files** with links can be read. **ZIP files** can be unpacked.
@@ -131,7 +131,8 @@ If you need guaranteed proxy throughput, free public proxies are the wrong tool 
 - **Backup** of settings, bookmarks, history and the download list in one file.
 - **Rename, checksums (MD5, SHA-1, SHA-256), delete, and sorting into folders** by kind of file.
 - **Pause / resume / retry / cancel**, including single-stream resume when the server supports ranges and a clean restart when it does not.
-- **Process-restart recovery**: active items load as paused and resume from persisted chunks.
+- **Process-restart recovery**: active items load as paused and resume from persisted chunks. The list is replaced in one step, so it survives being interrupted.
+- **Starts again when it has to**: if the unfinished file of a paused download was deleted, nothing of it is taken for finished.
 - **Foreground service** with `dataSync` type and a partial wake lock, so downloads keep running with the app in the background.
 - **Progress notifications** with per-download Pause/Resume/Cancel actions and completion/failure alerts.
 - **Wi-Fi-only mode**: new downloads, resumes and restarts wait on metered networks and show a *Waiting* pill.
@@ -184,8 +185,9 @@ Paste, share or open a link and choose files. The site is asked again at every s
 - The file is checked against the checksum GitHub lists, and Android only installs it when it is signed with the same key as the installed app.
 
 ### Interface
-- **Midnight aurora theme**: deep navy glass cards, mint (`#5EF2C2`), cyan (`#4CC9F0`), violet (`#9385FF`) and amber (`#FFC857`) accents; light and system themes included.
-- **Downloads screen**: brand header, combined live speed hero card with animated graph, status filters, custom empty-state artwork, download cards with progress, ETA, lane strip, expandable lane breakdown and chunk details.
+- **Flat theme**: solid surfaces with 1px borders, short motion and status in words, never by colour alone; dark, light and system themes.
+- **Find things again**: search by name or site, sort by newest, name or size, and press and hold to choose several downloads and resume, pause, share or delete them together.
+- **Downloads screen**: brand header, combined live speed card with graph, status filters, custom empty-state artwork, download cards with progress, ETA, lane strip, expandable lane breakdown and chunk details.
 - **New download sheet**: URL field with clipboard paste, quick test links (10 MB / 100 MB / 1 GB), and a clear preview of the lane count, proxy gate, fallback and Wi-Fi-only behaviour that will apply.
 - **Proxy Pool screen** and **Settings screen** with live lane preview, sliders, toggles, theme picker and reset.
 - **Custom bottom navigation** with active-download count and proxy-ready indicator; back returns to Downloads.
@@ -197,7 +199,7 @@ Paste, share or open a link and choose files. The site is asked again at every s
 
 | Tab / surface | What you can do |
 |---|---|
-| **Downloads** | Watch combined speed and history, filter by status, pause/resume all, open the new-download sheet, expand any card to inspect every lane and chunk count. |
+| **Downloads** | Watch combined speed, search, sort and filter, choose several with a long press, pause/resume all, open the new-download sheet, expand any card to inspect every lane and chunk count. |
 | **New download** | Paste or type a direct URL, pick a test link, confirm how many lanes and which gate will apply, then start. |
 | **Browser** | Open sites, log in, and tap downloads there. Press and hold links and pictures for more. |
 | **Proxies** | Run a fresh scan against Proxifly and IPLocate, watch live tested/found counters, inspect validated proxies and open either source list. |
@@ -403,6 +405,7 @@ Settings → **Log** keeps a record of every search and lane: which proxies pass
 - **TeraBox** changes its site often and sometimes asks to prove that a person is there. Then open the link in the app's browser and use the buttons there.
 - **No proxy authentication.** The Proxifly and IPLocate free feeds are unauthenticated; authenticated proxies are not supported.
 - **Free-proxy throughput is not guaranteed.** The default 1.0 Mbps gate may legitimately yield zero qualifying proxies; the 500 Kbps floor is available as an explicit opt-in, and direct fallback is the transparent alternative.
+- **Android deletes unfinished files after a week.** Apps cannot change that for the Downloads folder. A download that was paused for longer starts again from the beginning.
 - **Android 8–9 files are app-specific** and removed when the app is uninstalled. Android 10+ public Downloads copies survive uninstall.
 - **Single-stream files without range support cannot resume mid-file**; pausing keeps the partial file, but resuming restarts from byte 0 (the UI says so).
 - **Proxy quality is point-in-time.** A proxy that passes at scan time can die seconds later; its lane then gets a new one.

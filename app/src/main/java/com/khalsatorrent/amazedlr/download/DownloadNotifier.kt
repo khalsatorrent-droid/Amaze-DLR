@@ -180,7 +180,7 @@ object DownloadNotifier {
             .setColor(ACCENT)
             .setContentTitle("Download complete")
             .setContentText("${item.fileName} • ${Format.formatBytes(item.totalBytes)}")
-            .setStyle(NotificationCompat.BigTextStyle().bigText("${item.fileName} • ${Format.formatBytes(item.totalBytes)}\nSaved to Downloads/AmazeDLR"))
+            .setStyle(NotificationCompat.BigTextStyle().bigText("${item.fileName} • ${Format.formatBytes(item.totalBytes)}" + item.savedTo?.let { "\nSaved to $it" }.orEmpty()))
             .setAutoCancel(true)
             .setContentIntent(openAppIntent(context))
         if (uri != null) {

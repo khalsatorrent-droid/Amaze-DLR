@@ -43,6 +43,7 @@ import androidx.compose.material3.SnackbarData
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -75,10 +76,12 @@ import com.khalsatorrent.amazedlr.ui.components.AmazeDialog
 import com.khalsatorrent.amazedlr.ui.screens.DownloadsScreen
 import com.khalsatorrent.amazedlr.ui.screens.ProxiesScreen
 import com.khalsatorrent.amazedlr.ui.screens.SettingsScreen
+import com.khalsatorrent.amazedlr.ui.screens.SeveralActions
 import com.khalsatorrent.amazedlr.ui.theme.LocalAmazePalette
 import com.khalsatorrent.amazedlr.ui.theme.Radius
 import com.khalsatorrent.amazedlr.ui.theme.Spacing
 import com.khalsatorrent.amazedlr.ui.theme.TnumStyle
+import kotlinx.coroutines.flow.collectLatest
 
 private enum class AmazeTab(val key: String, val label: String, val icon: ImageVector) {
     DOWNLOADS("downloads", "Downloads", Icons.Rounded.Download),
@@ -99,6 +102,8 @@ fun AmazeApp(viewModel: AmazeViewModel) {
     val siteLink by viewModel.siteLink.collectAsStateWithLifecycle()
     val copied by viewModel.copied.collectAsStateWithLifecycle()
     val hiddenOpen by viewModel.hiddenOpen.collectAsStateWithLifecycle()
+    val chosen by viewModel.chosen.collectAsStateWithLifecycle()
+    val draft by viewModel.draft.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.openHidden(false) }
 
     var tabKey by rememberSaveable { mutableStateOf(AmazeTab.DOWNLOADS.key) }
@@ -123,19 +128,22 @@ fun AmazeApp(viewModel: AmazeViewModel) {
     }
 
     LaunchedEffect(Unit) {
-        viewModel.messages.collect { message ->
+        // The newest message replaces the one that is still shown.
+        viewModel.messages.collectLatest { notice ->
+            val message = notice.text
             if (message.startsWith("Download added") ||
                 message.startsWith("Shared link added") ||
                 message.startsWith("Opened link added")
             ) {
                 tabKey = AmazeTab.DOWNLOADS.key
             }
-            snackbarHostState.currentSnackbarData?.dismiss()
-            snackbarHostState.showSnackbar(
+            val answer = snackbarHostState.showSnackbar(
                 message = message,
+                actionLabel = notice.action,
                 withDismissAction = true,
-                duration = SnackbarDuration.Short
+                duration = if (notice.action == null) SnackbarDuration.Short else SnackbarDuration.Long
             )
+            if (answer == SnackbarResult.ActionPerformed) notice.onAction()
         }
     }
 
@@ -148,6 +156,9 @@ fun AmazeApp(viewModel: AmazeViewModel) {
 
     BackHandler(enabled = activeTab != AmazeTab.DOWNLOADS) {
         tabKey = AmazeTab.DOWNLOADS.key
+    }
+    BackHandler(enabled = activeTab == AmazeTab.DOWNLOADS && (chosen.isNotEmpty() || hiddenOpen)) {
+        if (chosen.isNotEmpty()) viewModel.choose(emptySet()) else viewModel.openHidden(false)
     }
 
     AmazeBackground {
@@ -187,14 +198,21 @@ fun AmazeApp(viewModel: AmazeViewModel) {
                         onPause = viewModel::pause,
                         onResume = viewModel::start,
                         onCancel = viewModel::cancel,
-                        onRemove = viewModel::removeRecord,
+                        onRemove = { viewModel.forget(setOf(it)) },
                         onOpen = { viewModel.openDownload(it) },
                         onShare = viewModel::shareDownload,
                         actions = viewModel.actions,
                         onPauseAll = viewModel::pauseAll,
                         onResumeAll = viewModel::resumeAll,
                         onNewDownload = { showSheet = true },
-                        onOpenProxies = { tabKey = AmazeTab.PROXIES.key }
+                        onOpenProxies = { tabKey = AmazeTab.PROXIES.key },
+                        onSort = { viewModel.updateSettings(settings.copy(listSort = it.key)) },
+                        onForgetFinished = viewModel::forgetFinished,
+                        chosen = chosen,
+                        onChoose = viewModel::choose,
+                        several = remember(viewModel) {
+                            SeveralActions(viewModel::startAll, viewModel::pauseAll, viewModel::shareAll, viewModel::forget, viewModel::deleteAll)
+                        }
                     )
                     AmazeTab.BROWSER -> BrowserScreen(
                         browser = viewModel.browser,
@@ -284,14 +302,19 @@ fun AmazeApp(viewModel: AmazeViewModel) {
         )
     }
 
-    if (showSheet) {
+    val closeSheet = {
+        showSheet = false
+        viewModel.closeDraft()
+    }
+    if (showSheet || draft != null) {
         NewDownloadSheet(
             settings = settings,
-            onDismiss = { showSheet = false },
+            start = draft.orEmpty(),
+            onDismiss = closeSheet,
             linksIn = viewModel::linksIn,
             onSubmit = { text, startAt, useProxies ->
                 if (viewModel.enqueueAll(text, startAt, useProxies)) {
-                    showSheet = false
+                    closeSheet()
                     tabKey = AmazeTab.DOWNLOADS.key
                 }
             }
@@ -442,6 +465,7 @@ private fun NavBadgePill(
 private fun AmazeSnackbar(data: SnackbarData) {
     val palette = LocalAmazePalette.current
     Surface(
+        modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.sm),
         shape = RoundedCornerShape(Radius.md),
         color = palette.surface,
         contentColor = palette.textPrimary,
@@ -475,10 +499,7 @@ private fun AmazeSnackbar(data: SnackbarData) {
                     modifier = Modifier
                         .heightIn(min = Spacing.touch)
                         .clip(RoundedCornerShape(Radius.sm))
-                        .clickable {
-                            data.dismiss()
-                            data.performAction()
-                        }
+                        .clickable(role = Role.Button, onClick = data::performAction)
                         .padding(horizontal = Spacing.md),
                     contentAlignment = Alignment.Center
                 ) {

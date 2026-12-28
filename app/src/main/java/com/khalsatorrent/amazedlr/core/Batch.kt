@@ -6,11 +6,18 @@ object Batch {
     private val range = Regex("""\[(\d+)-(\d+)]""")
     private val link = Regex("""(?:https?://|magnet:\?)\S+""", RegexOption.IGNORE_CASE)
 
+    /** A sign between two links that follow each other without a space. */
+    private val listed = Regex("""[,;|](?=https?://|magnet:\?)""", RegexOption.IGNORE_CASE)
+
+    /** Whether [text] is nothing but links, rather than a sentence with links in it. */
+    fun isOnlyLinks(text: String): Boolean =
+        text.replace(listed, " ").split(Regex("""[\s,;]+""")).filter(String::isNotEmpty).let { words -> words.isNotEmpty() && words.all(link::matches) }
+
     /**
      * Finds every link in [text]. A link may contain one range of numbers:
      * "https://a.example/photo[01-20].jpg" stands for twenty links, with leading zeros kept.
      */
-    fun links(text: String): List<String> = link.findAll(text)
+    fun links(text: String): List<String> = link.findAll(text.replace(listed, " "))
         .flatMap { expand(it.value.trimEnd(',', ';', '"', '\'', '>')) }
         .mapNotNull(Format::normalizeUrl)
         .distinct()

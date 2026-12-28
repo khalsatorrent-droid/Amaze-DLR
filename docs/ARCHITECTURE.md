@@ -79,7 +79,7 @@ class StorageHandle internal constructor(...) : Closeable {
 | `ProxyPoolStore` | `filesDir/proxy_pool.json` (atomic temp+rename) | `DownloadManager` |
 | `StorageManager` | MediaStore Downloads or app-specific external Downloads | `DownloadEngine` via manager |
 
-`DownloadStore.load()` converts any record that was active at process death into `PAUSED`, recomputes completed bytes from chunk indices, and clears ephemeral speed fields.
+`DownloadStore.load()` converts any record that was active at process death into `PAUSED`, recomputes completed bytes from chunk indices, and clears ephemeral speed fields. A damaged entry is skipped, the unreadable file is kept as `downloads.unreadable.json`, and parts of unlisted downloads are not cleaned up then. `DownloadManager` hands every new list to one coroutine that writes it, so taps and lanes never wait for the storage.
 
 `SettingsStore.load()` migrates v1.0.0 settings through `ProxyGate.migrateLegacy`: schema 1 (or a missing `settings_schema`) with the legacy 2.0 Mbps default becomes the 1.0 Mbps default. Schemas before 3 with the old default of 600 candidates per scan get the new default of 1,500. `save()` writes the current schema, so deliberate choices made afterward persist. `ProxyGate.sanitize` snaps the gate to 0.5 Mbps steps and clamps it to the 0.5–10.0 Mbps range.
 
@@ -282,7 +282,7 @@ Settings    : SharedPreferences "amaze_settings" → keys "settings_json" + "set
 
 ## 7. UI layer
 
-- `MainActivity` collects `settings` for theme selection and applies the matching `AmazeDlrTheme` (dark / light / system). `AmazeApp` renders the aurora background, a custom three-tab bottom bar, snackbar host, and the modal new-download sheet.
+- `MainActivity` collects `settings` for theme selection and applies the matching `AmazeDlrTheme` (dark / light / system). `AmazeApp` renders the flat background, a custom four-tab bottom bar, snackbar host, and the modal new-download sheet.
 - `AmazeViewModel` is the only bridge between Compose and `DownloadManager`/`DownloadIntents`. It converts command results and open/share errors into a buffered `Channel<String>` consumed as snackbars.
 - Screens are stateless with respect to persistence: they receive immutable `DownloadItem`/`AppSettings`/`ProxyScanState` values and emit callbacks.
 - UI files import only `core` models/formatting/links, `ui` primitives and `ui`/`download` entry points through the ViewModel. They do not import `network`, `storage`, OkHttp, `DownloadEngine`, or `HttpRangeReader`. Shared outbound links live in `core/Links.kt` so the UI never needs a network class just to open the Proxifly, IPLocate or project page.

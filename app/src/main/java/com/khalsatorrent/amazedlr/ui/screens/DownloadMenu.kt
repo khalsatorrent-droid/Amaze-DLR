@@ -55,7 +55,9 @@ class DownloadActions(
     val deleteWithFile: (id: String) -> Unit,
     val unzip: (id: String) -> Unit,
     val setHidden: (id: String, hidden: Boolean) -> Unit,
-    val setUseProxies: (id: String, use: Boolean) -> Unit
+    val setUseProxies: (id: String, use: Boolean) -> Unit,
+    /** Starts choosing several downloads, beginning with this one. */
+    val select: (id: String) -> Unit = {}
 )
 
 private enum class Question { RENAME, LINK, CHECKSUM, DELETE }
@@ -100,7 +102,8 @@ internal fun DownloadMenu(item: DownloadItem, actions: DownloadActions) {
             if (done && item.fileName.endsWith(".zip", ignoreCase = true)) entry("Unpack") { actions.unzip(item.id) }
             if (done && item.files.size <= 1) entry(if (item.hidden) "Show again" else "Hide") { actions.setHidden(item.id, !item.hidden) }
             if (done) entry("Checksums") { question = Question.CHECKSUM }
-            entry("Copy link") { copyText(context, item.url) }
+            if (item.url.isNotBlank()) entry("Copy link") { copyText(context, item.url) }
+            entry("Select") { actions.select(item.id) }
             if (idle) entry(if (done) "Delete file" else "Delete download") { question = Question.DELETE }
         }
     }
@@ -113,22 +116,35 @@ internal fun DownloadMenu(item: DownloadItem, actions: DownloadActions) {
             "Use a new link", "New link to the same file", "", "Continue", close,
             hint = "For links that have expired. If the new link leads to the same file, the download continues where it stopped."
         ) { text -> Format.normalizeUrl(text)?.let { actions.replaceLink(item.id, it) } }
-        Question.DELETE -> AmazeDialog(
-            onDismissRequest = close,
-            title = { Text("Delete ${item.fileName}?") },
-            text = { Text("The file is deleted from this phone. This cannot be undone.") },
-            confirmButton = {
-                TextButton({
-                    close()
-                    actions.deleteWithFile(item.id)
-                }) { Text("Delete", color = palette.danger, fontWeight = FontWeight.Bold) }
-            },
-            dismissButton = {
-                TextButton(close) { Text("Keep", color = palette.textSecondary) }
-            }
-        )
+        Question.DELETE -> DeleteDialog(item, close) { actions.deleteWithFile(item.id) }
         Question.CHECKSUM -> Checksums(item, actions, close)
     }
+}
+
+/** Asks before anything is deleted that would have to be downloaded again. */
+@Composable
+internal fun DeleteDialog(item: DownloadItem, onClose: () -> Unit, onDelete: () -> Unit) {
+    val palette = LocalAmazePalette.current
+    val done = item.status == DownloadStatus.COMPLETED
+    AmazeDialog(
+        onDismissRequest = onClose,
+        title = { Text("Delete ${item.fileName}?") },
+        text = {
+            Text(
+                if (done) "The file is deleted from this phone. This cannot be undone."
+                else "The ${Format.formatBytes(item.downloadedBytes)} that are already here are deleted. This cannot be undone."
+            )
+        },
+        confirmButton = {
+            TextButton({
+                onClose()
+                onDelete()
+            }) { Text("Delete", color = palette.danger, fontWeight = FontWeight.Bold) }
+        },
+        dismissButton = {
+            TextButton(onClose) { Text("Keep", color = palette.textSecondary) }
+        }
+    )
 }
 
 @Composable

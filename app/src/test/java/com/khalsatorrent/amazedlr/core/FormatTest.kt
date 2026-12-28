@@ -29,6 +29,32 @@ class FormatTest {
     }
 
     @Test
+    fun normalizeUrl_keepsBracketsThatBelongToTheLink() {
+        assertEquals("https://a.example/Foo_(bar)", Format.normalizeUrl("https://a.example/Foo_(bar)"))
+        assertEquals("https://a.example/Foo_(bar)", Format.normalizeUrl("(see https://a.example/Foo_(bar))."))
+        assertEquals("https://a.example/foo", Format.normalizeUrl("(https://a.example/foo)"))
+    }
+
+    @Test
+    fun normalizeUrl_acceptsWhatBrowsersAccept() {
+        assertEquals("https://my_bucket.s3.example.com/a.zip", Format.normalizeUrl("https://my_bucket.s3.example.com/a.zip"))
+        assertEquals("https://a.example/a%5B1%5D%7Cb.zip?x=100%25", Format.normalizeUrl("https://a.example/a[1]|b.zip?x=100%"))
+        assertEquals("https://a.example/a%20b.zip", Format.normalizeUrl("https://a.example/a%20b.zip"))
+        assertEquals("https://me:secret@a.example:81/x", Format.normalizeUrl("https://me:secret@a.example:81/x"))
+        assertEquals("http://[2001:db8::1]:8080/x", Format.normalizeUrl("http://[2001:db8::1]:8080/x"))
+        assertNull(Format.normalizeUrl("https://a.example:port/x"))
+        assertNull(Format.normalizeUrl("https:///x"))
+    }
+
+    @Test
+    fun placeName_isReadable() {
+        assertEquals("Phone/Films/New", Format.placeName("primary:Films/New"))
+        assertEquals("Phone", Format.placeName("primary:"))
+        assertEquals("SD card/Films", Format.placeName("1A2B-3C4D:Films"))
+        assertEquals("Another folder", Format.placeName("12345"))
+    }
+
+    @Test
     fun sanitizeFileName_handlesEncodingTraversalAndReservedCharacters() {
         assertEquals("passwd", Format.sanitizeFileName("../../etc/passwd"))
         assertEquals("My Report (1).pdf", Format.sanitizeFileName("My%20Report%20%281%29.pdf"))

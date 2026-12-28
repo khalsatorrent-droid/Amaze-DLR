@@ -2,6 +2,7 @@ package com.khalsatorrent.amazedlr.storage
 
 import android.content.Context
 import com.khalsatorrent.amazedlr.core.AppSettings
+import com.khalsatorrent.amazedlr.core.DownloadList
 import com.khalsatorrent.amazedlr.core.ProxyGate
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -39,6 +40,7 @@ class SettingsStore(context: Context) {
             scanLimit = scanLimit,
             themeMode = theme,
             maxActive = settings.maxActive.coerceIn(1, 10),
+            listSort = DownloadList.Sort.of(settings.listSort).key,
             boostLimitMb = settings.boostLimitMb.coerceIn(0, 1_000_000),
             hoursFrom = settings.hoursFrom.coerceIn(0, 1439),
             hoursUntil = settings.hoursUntil.coerceIn(0, 1439),
