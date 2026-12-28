@@ -462,7 +462,9 @@ class LaneScheduler(
                 // A connection that delivered something before it broke is worth another try.
                 strikes = if (transfer.bytes >= tuning.worthKeepingBytes) 0 else strikes + 1
                 val tired = problem.tired
-                if (problem.final || strikes >= tuning.maxStrikes || tired && supply.available) {
+                // One that has not sent a single byte gets no second try while another is waiting.
+                val useless = delivered == 0L && supply.available
+                if (problem.final || strikes >= tuning.maxStrikes || useless || tired && supply.available) {
                     if (tired) supply.rest(proxy, problem.reason, delivered) else supply.retire(proxy, problem.reason, delivered)
                     proxy = null
                     announced = false

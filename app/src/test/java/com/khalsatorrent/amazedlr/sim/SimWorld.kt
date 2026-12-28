@@ -402,8 +402,8 @@ class SimWorld(private val scenario: Scenario, seed: Long, private val clock: Vi
 
     override suspend fun knock(candidate: ProxyCandidate): Boolean {
         val host = hostOf(candidate)
-        if (host.kind == Kind.SILENT || host.toProxy > 2_000) {
-            delay(2_000L)
+        if (host.kind == Kind.SILENT || host.toProxy > 1_500) {
+            delay(1_500L)
             return false
         }
         delay(host.toProxy.toLong())

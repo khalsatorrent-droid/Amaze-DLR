@@ -5,7 +5,8 @@ package com.khalsatorrent.amazedlr.core
  * depend on any network implementation class.
  */
 object Links {
-    const val PROXIFLY_SOURCE = "https://github.com/proxifly/free-proxy-list"
-    const val IPLOCATE_SOURCE = "https://github.com/iplocate/free-proxy-list"
     const val PROJECT_REPO = "https://github.com/khalsatorrent-droid/Amaze-DLR"
+
+    /** Names every list of free proxies and links to it. */
+    const val PROXY_LISTS = "$PROJECT_REPO#proxy-pool"
 }

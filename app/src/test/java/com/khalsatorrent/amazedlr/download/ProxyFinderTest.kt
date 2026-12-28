@@ -52,6 +52,44 @@ class ProxyFinderTest {
     }
 
     @Test
+    fun deadProxiesLeaveTheReserveBeforeALaneGetsThem() {
+        val dead = HashSet<String>()
+        val finder = ProxyFinder(7, book, { request ->
+            repeat(request.count) {
+                delay(100)
+                request.onFound(proxy(++next))
+            }
+            ScanOutcome(emptyList())
+        }, verify = { it.url !in dead }, nowMs = { clock.now })
+        with(finder) {
+            delay(20_000)
+            assertTrue(finder.readyCount >= 14)
+            (1..next step 2).forEach { dead += proxy(it).url }
+            delay(120_000)
+            val given = generateSequence { finder.take() }.take(7).toList()
+            assertEquals(7, given.size)
+            assertTrue(given.none { it.url in dead })
+        }
+    }
+
+    @Test
+    fun withoutANetworkTheReserveIsNotThrownAwayAtOnce() {
+        var online = true
+        val finder = ProxyFinder(7, book, { request ->
+            if (online) repeat(request.count) { request.onFound(proxy(++next)) }
+            ScanOutcome(emptyList())
+        }, verify = { online }, nowMs = { clock.now })
+        with(finder) {
+            delay(5_000)
+            val before = finder.readyCount
+            delay(42_000)
+            online = false
+            delay(5_000)
+            assertEquals(before, finder.readyCount)
+        }
+    }
+
+    @Test
     fun aTiredProxyComesBackAfterARest_aUselessOneDoesNot() {
         val finder = finder()
         with(finder) {
@@ -67,6 +105,28 @@ class ProxyFinderTest {
             val again = generateSequence { finder.take() }.map { it.url }.toList()
             assertTrue(good.url in again)
             assertFalse(useless.url in again)
+        }
+    }
+
+    @Test
+    fun aUsefulProxyThatBrokeMayBeFoundAgain() {
+        val skipped = ArrayList<Set<String>>()
+        val finder = ProxyFinder(7, book, { request ->
+            skipped += request.skip
+            repeat(request.count) { delay(100); request.onFound(proxy(++next)) }
+            ScanOutcome(emptyList())
+        }, nowMs = { clock.now })
+        with(finder) {
+            delay(1_000)
+            val useful = finder.take()!!
+            val useless = finder.take()!!
+            finder.retire(useful, "stalled", 5_000_000)
+            finder.retire(useless, "stalled", 0)
+            delay(30_000)
+            repeat(12) { finder.take() }
+            delay(30_000)
+            assertFalse(useful.url in skipped.last())
+            assertTrue(useless.url in skipped.last())
         }
     }
 

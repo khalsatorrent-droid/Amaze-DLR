@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.webkit.JavaScriptReplyProxy
 import java.util.concurrent.ConcurrentHashMap
 
 /** One tab. An empty [url] is the start page. The page itself is only created when the tab is shown. */
@@ -63,12 +64,32 @@ class BrowserTab(val id: Long, val private: Boolean, url: String = "", title: St
     @Volatile
     internal var host: String = WebAddress.hostOf(url)
 
+    /** Host of a page that is being opened: its parts are asked for before the app hears that it is there. */
+    @Volatile
+    internal var nextHost: String = ""
+
     /** Opened by a page rather than by the user. */
     internal var popup = false
+
+    /** Host of the page that opened this one. */
+    internal var opener = ""
+
+    /** The user wants the page that is loading, whatever the lists say about it. */
+    internal var wanted = true
+
+    /** The frames of the page that can be asked for something. The page itself is the first. */
+    internal val frames = ArrayList<JavaScriptReplyProxy>()
+
+    /** What the user has tapped to hide, while choosing. */
+    var picked by mutableStateOf<Picked?>(null)
+        internal set
 
     val isStart: Boolean get() = url.isEmpty()
     val name: String get() = title.ifBlank { if (isStart) "Start page" else WebAddress.pretty(url) }
 }
+
+/** A part of a page, and whether there is something around it that could be chosen instead. */
+class Picked(val selector: String, val canGrow: Boolean)
 
 /** Something the browser wants the screen to show or ask. */
 sealed interface BrowserPrompt {

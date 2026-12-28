@@ -30,6 +30,7 @@ import com.khalsatorrent.amazedlr.network.ProbeException
 import com.khalsatorrent.amazedlr.network.ProbeResult
 import com.khalsatorrent.amazedlr.network.ProbeTarget
 import com.khalsatorrent.amazedlr.network.ProxyBook
+import com.khalsatorrent.amazedlr.network.ProxyCheck
 import com.khalsatorrent.amazedlr.network.ProxyProber
 import com.khalsatorrent.amazedlr.network.ProxyScanner
 import com.khalsatorrent.amazedlr.network.ScanRequest
@@ -140,7 +141,7 @@ class DownloadManager private constructor(context: Context) {
     private val manualScanRunning = AtomicBoolean(false)
 
     private fun initialScanState(): ProxyScanState {
-        val fresh = book.snapshot()
+        val fresh = book.working()
         if (fresh.isEmpty()) return ProxyScanState()
         return ProxyScanState(
             active = false,
@@ -271,7 +272,7 @@ class DownloadManager private constructor(context: Context) {
         scope.launch {
             delay(RESTOCK_DELAY_MS)
             val settings = _settings.value
-            val fresh = book.snapshot().count { System.currentTimeMillis() - it.lastTestedAt < FRESH_MS }
+            val fresh = book.working().count { System.currentTimeMillis() - it.lastTestedAt < FRESH_MS }
             if (!settings.useProxies || activeJobs.isNotEmpty() || fresh >= poolTarget(settings) || !network.isUnmetered()) return@launch
             scanProxyPool(shouldStop = { activeJobs.isNotEmpty() })
         }
@@ -283,21 +284,23 @@ class DownloadManager private constructor(context: Context) {
         scope.launch {
             try {
                 val s = _settings.value
+                _proxyScan.value = _proxyScan.value.copy(active = true, phase = "Fetching proxy feeds", message = null)
                 scanLock.withLock {
+                    val test = ProxyScanner.poolTest()
                     ProxyScanner(book).scan(
                         ScanRequest(
                             target = ProxyScanner.target(
-                                ProxyScanner.POOL_TEST_URL,
-                                ProxyScanner.POOL_TEST_SIZE,
-                                Format.computeChunkSize(ProxyScanner.POOL_TEST_SIZE, s.connections)
+                                test.url,
+                                test.size,
+                                Format.computeChunkSize(test.size, s.connections)
                             ),
-                            server = Format.hostOf(ProxyScanner.POOL_TEST_URL),
+                            server = Format.hostOf(test.url),
                             count = poolTarget(s),
                             gateMbps = s.minProxySpeedMbps,
                             maxCandidates = s.scanLimit
                         ),
                         shouldStop = shouldStop,
-                        onState = { state -> _proxyScan.value = state.copy(found = (state.found + book.snapshot()).distinctBy { it.url }) }
+                        onState = { state -> _proxyScan.value = state.copy(found = (state.found + book.working()).distinctBy { it.url }) }
                     )
                 }
                 saveBook()
@@ -1070,7 +1073,7 @@ class DownloadManager private constructor(context: Context) {
                         onFound = request.onFound,
                         onState = { state ->
                             // Shows everything that is at hand, not only what this search found.
-                            _proxyScan.value = state.copy(found = (state.found + book.snapshot()).distinctBy { it.url }, target = poolTarget(_settings.value))
+                            _proxyScan.value = state.copy(found = (state.found + book.working()).distinctBy { it.url }, target = poolTarget(_settings.value))
                             val total = searched.get() + state.tested
                             if (!state.active) searched.set(total)
                             updateItem(item.id) { it.copy(scanTested = total.toInt(), scanTotal = if (state.active) state.totalCandidates else 0) }
@@ -1082,7 +1085,8 @@ class DownloadManager private constructor(context: Context) {
                 AppLog.log { "dl ${item.id.take(4)} dropped ${proxy.url} \"$reason\" delivered=$bytes" }
             },
             enabled = enabled,
-            allowed = { wants(item.id) }
+            allowed = { wants(item.id) },
+            verify = { proxy -> prober.check(proxy, target) is ProxyCheck.Usable }
         )
     }
 
@@ -1321,7 +1325,7 @@ class DownloadManager private constructor(context: Context) {
         /** Always left free, for the phone itself. */
         const val SPARE_BYTES = 150L * 1024 * 1024
         private const val RESTOCK_DELAY_MS = 3_000L
-        private const val FRESH_MS = 6 * 3_600_000L
+        private const val FRESH_MS = 30 * 60_000L
 
         /** Pauses before each automatic new attempt. */
         private val RETRY_AFTER_MS = longArrayOf(15_000L, 60_000L, 180_000L, 600_000L)

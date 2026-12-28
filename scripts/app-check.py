@@ -93,6 +93,18 @@ class Site(http.server.BaseHTTPRequestHandler):
             start, end = int(wanted[1]), int(wanted[2] or len(FILE) - 1)
             head["Content-Range"] = f"bytes {start}-{end}/{len(FILE)}"
             return self.reply(206, FILE[start:end + 1], head)
+        if path == "/ad-test":
+            here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ad-test.html")
+            return self.reply(200, open(here, "rb").read(), {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store"})
+        if path == "/ads.js":
+            return self.reply(200, b"window.canRunAds = true;", {"Content-Type": "application/javascript"})
+        if path == "/headers":
+            return self.reply(200, json.dumps(dict(self.headers)).encode(), {"Content-Type": "application/json", "Cache-Control": "no-store"})
+        if path == "/windows":
+            ad = "https://www.popads.net/go"
+            return self.reply(200, f"""<html><head><title>Windows</title><meta name=viewport content='width=device-width'></head><body style='font-size:24px'>
+            <h1>Windows page</h1><p><button onclick="window.open('{ad}')">Ad window</button></p><p><button onclick="location='{ad}'">Ad instead</button></p>
+            <p><button onclick="window.open('/second')">Real window</button></p><section class=around><div class=noisy style='background:#fc0;padding:20px'><b>Noisy box</b></div></section><p>Below the box</p></body></html>""".encode(), {"Content-Type": "text/html"})
         if path == "/player":
             return self.reply(200, b"<html><head><title>Two films</title></head><body><h1>Film page</h1><iframe src='/embed' width=300 height=200></iframe></body></html>", {"Content-Type": "text/html"})
         if path == "/embed":
@@ -137,6 +149,14 @@ class Site(http.server.BaseHTTPRequestHandler):
 
     def do_HEAD(self):
         self.do_GET()
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if self.path == "/report":
+            Site.noticed = json.loads(body)
+        self.reply(200, b"", {})
+
+    noticed = None
 
     def reply(self, code, body, head):
         try:
@@ -459,6 +479,59 @@ def scroll_to(what):
             return
         adb("shell", "input", "swipe", "500", "1700", "500", "700", "300")
         time.sleep(1)
+
+
+def ads():
+    """Ads go away, and a page that looks for an ad blocker finds none. The filter lists come from the internet."""
+    adb("reverse", "tcp:8123", "tcp:8123")
+    site = "http://site.localhost:8123"
+    tap("^Browser$")
+    time.sleep(int(os.environ.get("LISTS", "30")))  # they are fetched when the browser is first shown
+    go(site + "/ad-test")
+    see("No trick noticed the blocker", 60)
+    shot("ad-test")
+    for row in Site.noticed or []:
+        if not row["clean"]:
+            print("   noticed: " + row["name"] + "  " + row["detail"])
+            failures.append("noticed: " + row["name"])
+    see("The article itself")
+    for ad in ("ADVERTISEMENT", "AD SLOT"):
+        if find(ad):
+            failures.append(ad + " is shown")
+
+    go(site + "/windows")
+    see("Windows page")
+    tap("Ad window")
+    time.sleep(3)
+    see("Windows page")
+    if find("^2$"):
+        failures.append("an ad window was opened")
+    tap("Ad instead")
+    see("Stopped this page from opening an ad", 8)
+    see("Windows page")
+    tap("Real window")
+    see("Second page here", 20)
+    adb("shell", "input", "keyevent", "BACK")
+    see("Windows page")
+
+    tap("Browser menu")
+    tap("Hide something on this page")
+    see("Tap what you want to hide")
+    tap("Noisy box")
+    see("Hide the marked part")
+    shot("picking")
+    tap("^Bigger$")
+    tap("^Hide$")
+    see("Hidden, also next time")
+    for again in (False, True):
+        if again:
+            go(site + "/windows")
+            see("Below the box")
+        if find("Noisy box"):
+            failures.append("the box is still shown" + (" the next time" if again else ""))
+    tap("Browser menu")
+    tap("Show what you hid here")
+    see("Noisy box")
 
 
 def private_things():
@@ -914,9 +987,9 @@ def main():
 
 
 # Three parts, which run side by side on emulators of their own.
-EXTRA = {"1": [lanes, boost, streams, files], "2": [several, lost_file, charging, hours, private_things, other_sites], "3": [video_sites, youtube],
+EXTRA = {"1": [lanes, boost, streams, files], "2": [several, lost_file, charging, hours, private_things, other_sites, ads], "3": [video_sites, youtube],
          # Before a release: what is new, on one emulator.
-         "release": [several, lost_file, lanes, boost, charging, hours, video_sites]}
+         "release": [several, lost_file, lanes, boost, charging, hours, ads, video_sites]}
 
 if __name__ == "__main__":
     main()

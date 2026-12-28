@@ -1,26 +1,33 @@
 package com.khalsatorrent.amazedlr.network
 
 import com.khalsatorrent.amazedlr.core.ProxyCandidate
+import java.io.IOException
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
-import java.io.IOException
-import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
+import org.json.JSONObject
 
 /**
- * Pulls the live Proxifly and IPLocate free-proxy feeds. [CandidateQueue] decides
+ * Pulls live lists of free proxies from seven independent projects. [CandidateQueue] decides
  * the order they are tried in. All four kinds are used: HTTP (CONNECT), HTTPS (the
  * same, reached over TLS, see [TlsProxySocketFactory]), SOCKS5 and SOCKS4.
  *
- * - Proxifly: JSON feeds with protocol, host, port, anonymity, score and geo.
- * - IPLocate: plain-text `host:port` lists refreshed every 30 minutes.
+ * Several lists are worth more than one long one: in a test of 7,300 addresses on
+ * 28 December 2026, 0.5% of those on a single list were good, and 8 to 11% of those on four.
+ * Two of the lists also tell how quick or reliable a proxy was, which is kept as its score.
  */
 class ProxyListClient(
     private val client: OkHttpClient = NetworkClients.listClient()
@@ -31,15 +38,10 @@ class ProxyListClient(
      * change every half hour or so.
      */
     override fun lists(): Flow<List<ProxyCandidate>> = channelFlow {
-        val outcomes = PROTOCOLS.flatMap { protocol ->
-            listOf<Pair<String, suspend () -> List<ProxyCandidate>>>(
-                "$PROXIFLY_LABEL/$protocol" to { fetchProxifly(protocol) },
-                "$IPLOCATE_LABEL/$protocol" to { fetchIpLocate(protocol) }
-            )
-        }.map { (key, fetch) ->
+        val outcomes = feeds.map { feed ->
             async {
                 try {
-                    val list = recentOr(key, fetch)
+                    val list = recentOr(feed.key) { fetchFeed(feed.urls, feed.parse) }
                     if (list.isNotEmpty()) send(list)
                     null
                 } catch (e: CancellationException) {
@@ -58,40 +60,59 @@ class ProxyListClient(
         return fetch().also { if (it.isNotEmpty()) recent[key] = Recent(now, it) }
     }
 
-    private suspend fun fetchProxifly(protocol: String): List<ProxyCandidate> = fetchFeed(
-        urls = listOf(
-            "https://raw.githubusercontent.com/proxifly/free-proxy-list/main/proxies/protocols/$protocol/data.json",
-            "https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/$protocol/data.json"
-        ),
-        accept = "application/json"
-    ) { body -> parseProxiflyFeed(body) }
+    private class Feed(val key: String, val urls: List<String>, val parse: (String) -> List<ProxyCandidate>)
 
-    private suspend fun fetchIpLocate(protocol: String): List<ProxyCandidate> = fetchFeed(
-        urls = listOf(
-            "https://raw.githubusercontent.com/iplocate/free-proxy-list/main/protocols/$protocol.txt",
-            "https://cdn.jsdelivr.net/gh/iplocate/free-proxy-list@main/protocols/$protocol.txt"
-        ),
-        accept = "text/plain"
-    ) { body -> parsePlainFeed(body, protocol) }
+    /** A file on GitHub, with a mirror for networks that do not reach GitHub. */
+    private fun gitHub(repo: String, branch: String, file: String) =
+        listOf("https://raw.githubusercontent.com/$repo/$branch/$file", "https://cdn.jsdelivr.net/gh/$repo@$branch/$file")
 
-    private suspend fun fetchFeed(
-        urls: List<String>,
-        accept: String,
-        parse: (String) -> List<ProxyCandidate>
-    ): List<ProxyCandidate> {
+    private val feeds: List<Feed> = buildList {
+        for (kind in PROTOCOLS) {
+            add(Feed("$PROXIFLY_LABEL/$kind", gitHub("proxifly/free-proxy-list", "main", "proxies/protocols/$kind/data.json"), ::parseProxiflyFeed))
+            add(Feed("$IPLOCATE_LABEL/$kind", gitHub("iplocate/free-proxy-list", "main", "protocols/$kind.txt")) { parsePlainFeed(it, kind) })
+        }
+        for (kind in listOf("http", "socks5", "socks4")) {
+            add(Feed("$DATABAY_LABEL/$kind", gitHub("databay-labs/free-proxy-list", "master", "$kind.txt")) { parsePlainFeed(it, kind, DATABAY_LABEL) })
+            add(Feed("$HIDEIP_LABEL/$kind", gitHub("zloi-user/hideip.me", "main", "$kind.txt")) { parseCountryFeed(it, kind, HIDEIP_LABEL) })
+        }
+        for ((file, kind) in listOf("HTTPS" to "http", "SOCKS4" to "socks4", "SOCKS5" to "socks5")) {
+            add(Feed("$OPENPROXY_LABEL/$kind", gitHub("roosterkid/openproxylist", "main", "${file}_RAW.txt")) { parsePlainFeed(it, kind, OPENPROXY_LABEL) })
+        }
+        add(Feed(MONOSANS_LABEL, gitHub("monosans/proxy-list", "main", "proxies.json"), ::parseMonosansFeed))
+        add(Feed(PROXYSCRAPE_LABEL, listOf("https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&proxy_format=protocolipport&format=json"), ::parseProxyScrapeFeed))
+    }
+
+    /**
+     * Asks the mirror as well when the first server has failed or has not answered soon: one
+     * slow connection must not hold back the best list.
+     */
+    private suspend fun fetchFeed(urls: List<String>, parse: (String) -> List<ProxyCandidate>): List<ProxyCandidate> = coroutineScope {
+        val results = Channel<Result<List<ProxyCandidate>>>(urls.size)
+        val waiting = ArrayDeque(urls)
+        var running = 0
         var lastError: Throwable? = null
-        for (url in urls) {
-            val request = Request.Builder()
-                .url(url)
-                .header("User-Agent", NetworkClients.USER_AGENT)
-                .header("Accept", accept)
-                .build()
-            client.newCall(request).executeCancellable(Dispatchers.IO) { response ->
-                if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-                parse(response.body?.string() ?: throw IOException("Empty proxy feed"))
-            }.onSuccess { return it }.onFailure { lastError = it }
+        while (waiting.isNotEmpty() || running > 0) {
+            waiting.removeFirstOrNull()?.let { url ->
+                running++
+                launch { results.send(fetch(url, parse)) }
+            }
+            val result = if (waiting.isEmpty()) results.receive() else withTimeoutOrNull(MIRROR_AFTER_MS) { results.receive() } ?: continue
+            running--
+            result.onSuccess { list ->
+                coroutineContext.cancelChildren()
+                return@coroutineScope list
+            }
+            lastError = result.exceptionOrNull()
         }
         throw IOException(lastError?.message ?: "Unable to fetch proxy feed", lastError)
+    }
+
+    private suspend fun fetch(url: String, parse: (String) -> List<ProxyCandidate>): Result<List<ProxyCandidate>> {
+        val request = Request.Builder().url(url).header("User-Agent", NetworkClients.USER_AGENT).header("Accept", "*/*").build()
+        return client.newCall(request).executeCancellable(Dispatchers.IO) { response ->
+            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+            parse(response.body?.string() ?: throw IOException("Empty proxy feed"))
+        }
     }
 
     /** Parses a Proxifly `data.json` feed. */
@@ -125,6 +146,33 @@ class ProxyListClient(
             )
         }
         return result
+    }
+
+    /** Lines like "1.2.3.4:8080:Germany". */
+    fun parseCountryFeed(body: String, protocol: String, source: String): List<ProxyCandidate> = body.lineSequence().flatMap { line ->
+        val parts = line.trim().split(':', limit = 3)
+        if (parts.size < 2) return@flatMap emptyList()
+        parsePlainFeed("${parts[0]}:${parts[1]}", protocol, source).map { it.copy(country = parts.getOrNull(2)?.trim()?.take(40)?.ifEmpty { null }) }
+    }.toList()
+
+    /** Checked every hour; "timeout" is how many seconds the proxy took. */
+    fun parseMonosansFeed(body: String): List<ProxyCandidate> = JSONArray(body).objects().mapNotNull { entry ->
+        val seconds = entry.optDouble("timeout", 99.0)
+        candidate(entry.optString("protocol"), entry.optString("host"), entry.optInt("port"), MONOSANS_LABEL, quick = seconds < 2.0)
+    }
+
+    /** Says how long a proxy took on average, in milliseconds, and how often it was up, in percent. */
+    fun parseProxyScrapeFeed(body: String): List<ProxyCandidate> = JSONObject(body).getJSONArray("proxies").objects().mapNotNull { entry ->
+        val quick = entry.optDouble("average_timeout", 9_999.0) < 1_500.0 || entry.optDouble("uptime", 0.0) >= 60.0
+        candidate(entry.optString("protocol"), entry.optString("ip"), entry.optInt("port"), PROXYSCRAPE_LABEL, quick)
+    }
+
+    private fun JSONArray.objects(): List<JSONObject> = (0 until length()).mapNotNull(::optJSONObject)
+
+    private fun candidate(kind: String, host: String, port: Int, source: String, quick: Boolean): ProxyCandidate? {
+        val protocol = kind.lowercase(Locale.US)
+        if (protocol !in USABLE || !isPublicAddress(host) || port !in 1..65535) return null
+        return ProxyCandidate("$protocol://$host:$port", protocol, host, port, anonymity = "unknown", source = source, score = if (quick) QUICK else 1)
     }
 
     /**
@@ -178,6 +226,16 @@ class ProxyListClient(
     companion object {
         const val PROXIFLY_LABEL = "Proxifly"
         const val IPLOCATE_LABEL = "IPLocate"
+        const val DATABAY_LABEL = "Databay"
+        const val HIDEIP_LABEL = "hideip.me"
+        const val OPENPROXY_LABEL = "OpenProxyList"
+        const val MONOSANS_LABEL = "Monosans"
+        const val PROXYSCRAPE_LABEL = "ProxyScrape"
+
+        private const val MIRROR_AFTER_MS = 2_500L
+
+        /** Score of a proxy that a list calls quick or reliable. */
+        const val QUICK = 2
         private val PROTOCOLS = listOf("https", "http", "socks5", "socks4")
         private val USABLE = PROTOCOLS.toSet()
         private const val KEEP_NS = 10L * 60L * 1_000_000_000L

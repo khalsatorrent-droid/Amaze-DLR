@@ -6,7 +6,7 @@
 
 <p align="center">
   A polished, Material 3 Android downloader that opens <strong>up to 32 connections while each one adds speed</strong>:<br/>
-  direct from your device, and through free Proxifly and IPLocate proxies where they are faster, or without proxies if you like.
+  direct from your device, and through free proxies where they are faster, or without proxies if you like.
 </p>
 
 <p align="center">
@@ -26,7 +26,7 @@ Most "turbo downloader" apps quietly mix slow proxies into every connection, hid
 
 | Principle | What you get |
 |---|---|
-| **As many lanes as help** | A download starts with 8–16 direct lanes and opens more, up to 32, while each one really adds speed. Lanes switch to speed-tested free proxies from [proxifly/free-proxy-list](https://github.com/proxifly/free-proxy-list) and [iplocate/free-proxy-list](https://github.com/iplocate/free-proxy-list) where those are faster. Proxies can be switched off for all downloads or for one. |
+| **As many lanes as help** | A download starts with 8–16 direct lanes and opens more, up to 32, while each one really adds speed. Lanes switch to speed-tested free proxies from [seven live lists](#proxy-pool) where those are faster. Proxies can be switched off for all downloads or for one. |
 | **A strict ≥ 1 Mbps proxy gate by default** | A proxy only earns a lane after a `Range` speed test against the **actual file URL** returns HTTP `206`, the correct byte range, all bytes, and a speed of at least **1.0 Mbps** for a download part. The gate is configurable from **500 Kbps (0.5 Mbps) to 10.0 Mbps** in 0.5 Mbps steps; the 500 Kbps floor is an explicit opt-in if 1 Mbps yields too few free proxies. |
 | **No fake speed** | Proxies below the gate are rejected immediately. Fallback lanes are direct connections and are always shown in amber as **Direct fallback** — never disguised as proxies. |
 | **Written straight into the final file** | Every part is written at its final byte offset with positional file writes. No `.part` copies, no merge step. On Android 10+ the file lands in `Downloads/AmazeDLR` via MediaStore while pending. |
@@ -42,8 +42,8 @@ Most "turbo downloader" apps quietly mix slow proxies into every connection, hid
 │  AMAZE DLR · 8–16 LANES                                                  │
 │                                                                          │
 │  Lane 01   DIRECT          origin server, always direct                  │
-│  Lane 02   SOCKS5 / HTTP   Proxifly / IPLocate, measured ≥ gate on URL   │
-│  Lane 03   SOCKS5 / HTTP   Proxifly / IPLocate, measured ≥ gate on URL   │
+│  Lane 02   SOCKS5 / HTTP   from the free lists, measured ≥ gate on URL   │
+│  Lane 03   SOCKS5 / HTTP   from the free lists, measured ≥ gate on URL   │
 │  …         …                                                             │
 │  Lane N    DIRECT FALLBACK (only if direct fallback is enabled)          │
 │            clearly labelled amber — used when free lists come up short   │
@@ -52,11 +52,11 @@ Most "turbo downloader" apps quietly mix slow proxies into every connection, hid
 
 1. **Probe once, directly.** A one-byte `Range: bytes=0-0` request finds the final URL, file name, MIME type, total size and whether the server supports ranges. Redirects are followed.
 2. **Multipart only when it is safe.** The file must be at least 1 MiB, have a known size and answer `206 Partial Content`. Small files, unknown-size streams and servers without range support use a resumable single stream.
-3. **Read the free proxy lists.** Live HTTP, HTTPS, SOCKS5 and SOCKS4 lists come from [Proxifly](https://github.com/proxifly/free-proxy-list) and [IPLocate](https://github.com/iplocate/free-proxy-list), each from GitHub raw with a jsDelivr fallback. Private addresses in the lists are ignored. Proxies that worked in the last day go first, fastest first. Every kind of proxy gets a share of the tests, and the share shifts towards the lists that work best.
-4. **Knock, check, measure.** The app knocks at 100 addresses at a time without sending anything. Those that answer get up to 10 seconds to fetch one byte of your file, because busy proxies start slowly and are often fine afterwards. Then they fetch a real missing part of the file, so the test moves the download forward, and must reach the gate (default **1.0 Mbps**; 500 Kbps is an explicit opt-in floor).
+3. **Read the free proxy lists.** Live HTTP, HTTPS, SOCKS5 and SOCKS4 lists come from [seven projects](#proxy-pool), nearly all from GitHub with a jsDelivr fallback. Private addresses in the lists are ignored. Proxies that worked in the last day go first, those that last before those that are merely fast. Then come the ones that several lists name: in a test of 7,300 addresses, 0.5% of those on one list were good, and 8 to 11% of those on four. HTTPS proxies from Proxifly do best of all and go first. Every kind of proxy gets a share of the tests, and the share shifts towards what works best and is remembered for the next search.
+4. **Knock, check, measure.** The app knocks at 100 addresses at a time without sending anything. Those that answer get up to 7 seconds to fetch one byte of your file, because busy proxies start slowly and are often fine afterwards. Then they fetch a real missing part of the file, so the test moves the download forward, and must reach the gate (default **1.0 Mbps**; 500 Kbps is an explicit opt-in floor).
 5. **Start at once.** The download does not wait for the search. All lanes download directly, and proxies take lanes over as they are found.
 6. **Open as many direct lanes as help.** Many servers limit each connection. The app doubles the number of lanes, measures, and goes on up to 32 while each new one adds speed; otherwise it closes them again and tries later. A proxy must beat the direct lane it replaces, so a server without limits is not slowed down by proxies, and a server that limits each address gets as many as possible.
-7. **Replace what fails.** When a proxy breaks, goes silent for 3 seconds, or falls far below its own best or the required speed, its lane takes the next one, preferably from another network. One that had been useful rests for a while and comes back. Three good proxies for every proxy lane are kept at hand, and remembered for the next download. While lanes run below 4 Mbps, the app also looks for faster proxies and lets them take the slowest places.
+7. **Replace what fails.** When a proxy breaks, goes silent for 3 seconds, or falls far below its own best or the required speed, its lane takes the next one, preferably from another network. One that had been useful rests for a while and comes back. Three good proxies for every proxy lane are kept at hand and asked again every 45 seconds, so a lane does not get one that has died meanwhile. They are remembered for the next download. While lanes run below 4 Mbps, the app also looks for faster proxies and lets them take the slowest places.
 8. **Respect the server.** When a server refuses more connections or asks to wait, the app remembers how many it accepted, stays at that number and waits as asked, up to two minutes, before it tries more.
 9. **Lose nothing.** Lanes start far apart in the file and run on from part to part over the same connection. If a connection breaks, only the missing bytes of that part are fetched again. Near the end, idle lanes take over part of the slowest remaining work.
 
@@ -114,7 +114,7 @@ If you need guaranteed proxy throughput, free public proxies are the wrong tool 
 
 ### Downloading
 - **Adaptive multi-lane engine** that starts with 8–16 connections and opens up to 32 while each adds speed.
-- **Direct origin lane** plus Proxifly/IPLocate-backed proxy lanes and clearly labelled direct fallback lanes.
+- **Direct origin lane** plus proxy lanes and clearly labelled direct fallback lanes.
 - **Speed gate** configurable from 500 Kbps (0.5 Mbps) to 10.0 Mbps in 0.5 Mbps steps (default **1.0 Mbps**). The 500 Kbps floor is an explicit opt-in, and settings saved by v1.0.0 migrate their old 2.0 Mbps default to 1.0 Mbps.
 - **In-place writes** into the final file; no temporary copies or merge step.
 - **Queue**: 1–10 downloads at a time, the rest wait in line. **Start later** at a chosen time, also after a restart of the phone.
@@ -164,17 +164,21 @@ Paste, share or open a link and choose files. The site is asked again at every s
 - **Takes over downloads** from any page, with the browser's login, browser type and referring page, and asks for name and size first.
 - **Finds media**: a small script watches what the page and the players embedded in it load, so videos are found even when their address says nothing. Each is listed with quality, length and size.
 - **All files on a page** in one list, sorted by kind. Files that a page makes itself can be saved, too.
-- **Blocks ads and pop-ups** with a built-in list and the [StevenBlack hosts list](https://github.com/StevenBlack/hosts), refreshed weekly. Both can be switched off.
+- **Blocks ads and trackers** with the lists of [uBlock Origin](https://github.com/uBlockOrigin/uAssets) and [EasyList](https://easylist.to), refreshed every three days: requests, leftover boxes, video ads that the lists cover, and windows that turn out to be ads. Can be switched off, also for one site.
+- **Pages are not told.** A blocked request gets a harmless answer instead of an error, and hidden boxes report the size they would have had. None of the 35 tricks on the [test page](scripts/ad-test.html) notices the blocker. A site can still find new ways.
+- **Hide anything yourself:** tap a part of a page and it stays away. **Cookie banners** can be hidden, too.
+- **Clean links:** tracking marks such as `utm_source` are left out when you copy or share a link.
 - **Tabs, private tabs, bookmarks, history**, search engines, find in page, desktop version, save as PDF, full screen video.
 - **Private tabs** have their own cookies and storage, which are deleted with the last private tab. This needs a current Android System WebView.
 - **Logins stay safe**: cookies are sent only to the site they belong to, and a download with a login on an `http://` link does not use proxies at all.
 - Pages cannot use camera, microphone or location, and pages with an invalid certificate are not opened.
 
 ### Proxy pool
-- **Live Proxifly + IPLocate feeds** for HTTP, SOCKS5 and SOCKS4; no proxies bundled or hard-coded.
+- **Seven live lists** for HTTP, SOCKS5 and SOCKS4: [Proxifly](https://github.com/proxifly/free-proxy-list), [IPLocate](https://github.com/iplocate/free-proxy-list), [Monosans](https://github.com/monosans/proxy-list), [ProxyScrape](https://proxyscrape.com/free-proxy-list), [Databay](https://github.com/databay-labs/free-proxy-list), [hideip.me](https://github.com/zloi-user/hideip.me) and [OpenProxyList](https://github.com/roosterkid/openproxylist). No proxies are bundled or hard-coded.
 - **256 KiB real-file Range test** requiring HTTP 206, correct range start, every byte and the configured speed gate (1.0 Mbps default, 500 Kbps opt-in floor).
-- **Continuous scanning**, 100 knocks, 24 checks and 6 speed tests at a time, with live tested/found progress.
-- **Automatic replacement** of failed proxies during a download, with spares from other networks.
+- **Continuous scanning**, up to 100 knocks, 32 checks and 8 speed tests at a time, with live tested/found progress.
+- **Automatic replacement** of failed proxies during a download, with spares from other networks that are checked every 45 seconds.
+- **Proxies that last are preferred.** Of 100 good ones followed in a test, 23 still worked after four minutes, and 52 never again. Those that keep working for ten minutes usually go on, so they count three times their speed. One that broke rests for five minutes and may return.
 - **Warm-pool re-testing**.
 - **Persistent warm pool** (up to 80 entries, kept for 24 hours) in internal app storage.
 - **Tamper check for `http://` links**: a proxy whose bytes differ from the real file is rejected.
@@ -202,7 +206,7 @@ Paste, share or open a link and choose files. The site is asked again at every s
 | **Downloads** | Watch combined speed, search, sort and filter, choose several with a long press, pause/resume all, open the new-download sheet, expand any card to inspect every lane and chunk count. |
 | **New download** | Paste or type a direct URL, pick a test link, confirm how many lanes and which gate will apply, then start. |
 | **Browser** | Open sites, log in, and tap downloads there. Press and hold links and pictures for more. |
-| **Proxies** | Run a fresh scan against Proxifly and IPLocate, watch live tested/found counters, inspect validated proxies and open either source list. |
+| **Proxies** | Run a fresh scan of the live lists, watch live tested/found counters and inspect validated proxies. |
 | **Settings** | Share or clear the log, choose 8–16 lanes, 0.5–10 Mbps gate (1.0 Mbps default, 500 Kbps opt-in floor), 100–3000 candidates per scan, direct fallback, Wi-Fi-only, and Dark/Light/System theme. |
 
 A typical test drive:
@@ -285,7 +289,8 @@ Amaze-DLR/
 │     │  │  │                PartBoard.kt  ProxyFinder.kt  HttpPartTransport.kt  LanePlanner.kt
 │     │  │  │                DownloadControl.kt  DownloadService.kt  DownloadNotifier.kt
 │     │  │  ├─ browser/     Browser.kt  BrowserTab.kt  BrowserStore.kt
-│     │  │  │                HostBlocker.kt  MediaFinder.kt  PageWatcher.kt  WebAddress.kt
+│     │  │  │                AdFilter.kt  StandIns.kt  PageHelp.kt  MediaFinder.kt
+│     │  │  │                PageWatcher.kt  WebAddress.kt
 │     │  │  ├─ stream/      StreamFetcher.kt  HlsPlaylist.kt  DashManifest.kt  MediaJoiner.kt …
 │     │  │  ├─ sites/       Site.kt  VideoSites.kt  YtDlp.kt  YouTube.kt  Mega.kt  GoogleDrive.kt  TeraBox.kt  FileKey.kt
 │     │  │  ├─ torrent/     Torrents.kt  TorrentEngine.kt  TorrentSession.kt
@@ -362,7 +367,7 @@ The repository does not contain a signing key. A local `./gradlew :app:assembleR
 | Persistence | Kotlinx Serialization 1.11.0 (JSON files + SharedPreferences) |
 | Build | AGP 9.1.1, Gradle 9.4.1, version catalog |
 | SDK | `minSdk 26`, `compileSdk 37` (minor 0), `targetSdk 37` |
-| Tests | JUnit 4 — URL/file-name parsing, Range parsing, chunk math, proxy-gate defaults/sanitisation/migration, Proxifly + IPLocate feed parsing, candidate ordering, subnet-diverse selection, lane planning, simulated scans, and real-socket tests against local mock proxies |
+| Tests | JUnit 4 — URL/file-name parsing, Range parsing, chunk math, proxy-gate defaults/sanitisation/migration, proxy list parsing, ad filter rules, candidate ordering, subnet-diverse selection, lane planning, simulated scans, and real-socket tests against local mock proxies |
 
 ---
 
@@ -381,7 +386,7 @@ The repository does not contain a signing key. A local `./gradlew :app:assembleR
 - **No accounts, analytics, ads or tracking.** The browser keeps bookmarks, history and cookies on the phone only.
 - App data stays on-device: download records, settings and the warm proxy pool are stored in internal app storage. Backups are disabled.
 - Files are saved publicly to `Downloads/AmazeDLR` on Android 10+; on Android 8–9 they go to the app-specific external `Android/data/com.khalsatorrent.amazedlr/files/Download/AmazeDLR` folder.
-- **Proxy caution:** a proxy lane carries your HTTP request (and for plain `http://` URLs, the response bytes) through a third-party server from Proxifly's or IPLocate's public list. Only use it for content you are comfortable fetching that way. Lane 1 is always direct, and proxies only join after passing the gate. They can be switched off in Settings or for a single download. Prefer HTTPS links. No proxy binary or private proxy service is bundled.
+- **Proxy caution:** a proxy lane carries your HTTP request (and for plain `http://` URLs, the response bytes) through a third-party server from a public list. Only use it for content you are comfortable fetching that way. Lane 1 is always direct, and proxies only join after passing the gate. They can be switched off in Settings or for a single download. Prefer HTTPS links. No proxy binary or private proxy service is bundled.
 - **Clear-text traffic** is enabled in the manifest because many legitimate direct links are plain `http://`; HTTPS is used automatically whenever the link supports it.
 
 ---
@@ -403,7 +408,7 @@ Settings → **Log** keeps a record of every search and lane: which proxies pass
 - **Phones with an Intel processor** cannot use the released app since 1.8.1.
 - **Google logins** are often refused inside other apps, so files on Google Drive that are only shared with you may not work.
 - **TeraBox** changes its site often and sometimes asks to prove that a person is there. Then open the link in the app's browser and use the buttons there.
-- **No proxy authentication.** The Proxifly and IPLocate free feeds are unauthenticated; authenticated proxies are not supported.
+- **No proxy authentication.** The free lists hold only open proxies; authenticated proxies are not supported.
 - **Free-proxy throughput is not guaranteed.** The default 1.0 Mbps gate may legitimately yield zero qualifying proxies; the 500 Kbps floor is available as an explicit opt-in, and direct fallback is the transparent alternative.
 - **Android deletes unfinished files after a week.** Apps cannot change that for the Downloads folder. A download that was paused for longer starts again from the beginning.
 - **Android 8–9 files are app-specific** and removed when the app is uninstalled. Android 10+ public Downloads copies survive uninstall.
@@ -420,6 +425,6 @@ Copyright © 2026 khalsatorrent-droid
 
 Amaze DLR is free software under the **GNU General Public License, version 3 or later**. See [LICENSE](LICENSE). You may use, share and change it; whoever shares a changed version has to share its source code under the same license. Versions up to 1.4.0 were released under the MIT license and stay available under it.
 
-The license changed because the app reads YouTube with the [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor) by Team NewPipe, which is licensed under the GPL-3.0-or-later. Other video sites are read by [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense), which runs through [youtubedl-android](https://github.com/yausername/youtubedl-android) (GPL-3.0). Boost and the way yt-dlp is kept up to date follow [Maglev](https://github.com/Kaos599/Maglev) (GPL-3.0). Torrents use [libtorrent](https://libtorrent.org) (BSD) through [libtorrent4j](https://github.com/aldenml/libtorrent4j) (MIT).
+The license changed because the app reads YouTube with the [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor) by Team NewPipe, which is licensed under the GPL-3.0-or-later. Other video sites are read by [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense), which runs through [youtubedl-android](https://github.com/yausername/youtubedl-android) (GPL-3.0). Boost and the way yt-dlp is kept up to date follow [Maglev](https://github.com/Kaos599/Maglev) (GPL-3.0). The browser's ad blocking reads the lists of [uBlock Origin](https://github.com/uBlockOrigin/uAssets) and [EasyList](https://easylist.to) (GPL-3.0), which are downloaded and not part of the app. Torrents use [libtorrent](https://libtorrent.org) (BSD) through [libtorrent4j](https://github.com/aldenml/libtorrent4j) (MIT).
 
-Amaze DLR is an independent project. The Proxifly and IPLocate lists are third-party public resources fetched live at runtime; this repository does not redistribute proxy entries. Inspiration credit: [Tachibana's downloader](https://f-droid.org/packages/com.tachibana.downloader/) for its Material download-manager UX.
+Amaze DLR is an independent project. The proxy lists are third-party public resources fetched live at runtime; this repository does not redistribute proxy entries. Inspiration credit: [Tachibana's downloader](https://f-droid.org/packages/com.tachibana.downloader/) for its Material download-manager UX.

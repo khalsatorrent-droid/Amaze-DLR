@@ -97,7 +97,7 @@ fun ProxiesScreen(
                     color = palette.textPrimary
                 )
                 Text(
-                    text = "Proxifly + IPLocate live feeds, speed-tested before every use",
+                    text = "From seven live lists, speed-tested before every use",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.textSecondary,
                     maxLines = 1,
@@ -173,8 +173,8 @@ fun ProxiesScreen(
                     Spacer(Modifier.height(Spacing.md))
                     InfoRow(
                         icon = Icons.Rounded.CloudQueue,
-                        title = "1 · Live Proxifly + IPLocate feeds",
-                        subtitle = "Proxifly contributes HTTP, HTTPS, SOCKS5 and SOCKS4 entries with anonymity ratings; IPLocate adds a larger HTTP, SOCKS5 and SOCKS4 pool refreshed every 30 minutes. Each scan tries every kind of proxy and quickly shifts towards the lists that are working best right now.",
+                        title = "1 · Seven live lists",
+                        subtitle = "Proxies that several independent lists name go first, because they work far more often. Each scan also tries the other kinds, shifts towards those that work best right now, and remembers that for the next scan.",
                         tint = palette.accent
                     )
                     Spacer(Modifier.height(Spacing.md))
@@ -188,7 +188,7 @@ fun ProxiesScreen(
                     InfoRow(
                         icon = Icons.Rounded.Shield,
                         title = "3 · Freshness and diversity",
-                        subtitle = "Proxies are remembered for a day with the speed they really delivered, and tried first. Slow ones make room for faster ones during a download. Lanes are spread across different /16 subnets so one flaky host cannot take down several lanes at once.",
+                        subtitle = "Most free proxies stop working within minutes. So the ones in reserve are asked again every 45 seconds during a download, and those that have lasted longest are preferred. Lanes are spread across different networks, so one flaky host cannot take down several lanes at once.",
                         tint = palette.violet
                     )
                     Spacer(Modifier.height(Spacing.md))
@@ -199,22 +199,12 @@ fun ProxiesScreen(
                         tint = palette.warning
                     )
                     Spacer(Modifier.height(Spacing.md))
-                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                        SecondaryButton(
-                            text = "Proxifly list",
-                            onClick = { openUrl(Links.PROXIFLY_SOURCE) },
-                            icon = Icons.AutoMirrored.Rounded.OpenInNew,
-                            modifier = Modifier.weight(1f),
-                            horizontalPadding = Spacing.sm
-                        )
-                        SecondaryButton(
-                            text = "IPLocate list",
-                            onClick = { openUrl(Links.IPLOCATE_SOURCE) },
-                            icon = Icons.AutoMirrored.Rounded.OpenInNew,
-                            modifier = Modifier.weight(1f),
-                            horizontalPadding = Spacing.sm
-                        )
-                    }
+                    SecondaryButton(
+                        text = "See the proxy lists",
+                        onClick = { openUrl(Links.PROXY_LISTS) },
+                        icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }
@@ -245,7 +235,7 @@ private fun ScannerHeroCard(
     } else if (foundCount > 0) {
         "$foundCount validated prox${if (foundCount == 1) "y" else "ies"} ready. Each one clears the ${Format.formatMbps(gate)} gate and is re-tested before a download uses it."
     } else {
-        "Pull free proxies from Proxifly and IPLocate and keep only the ones that sustain ${Format.formatMbps(gate)} on a real file."
+        "Pull free proxies from seven live lists and keep only the ones that sustain ${Format.formatMbps(gate)} on a real file."
     }
 
     AmazeCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Spacing.lg)) {

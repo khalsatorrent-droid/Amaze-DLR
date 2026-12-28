@@ -38,6 +38,21 @@ object WebAddress {
             .substringAfterLast('@').let { if (it.startsWith("[")) it.substringBefore(']') + "]" else it.substringBefore(':') }
             .lowercase()
 
+    private val tracking = Regex("^(utm_\\w+|fbclid|gclid|gclsrc|dclid|gbraid|wbraid|msclkid|yclid|twclid|ttclid|igshid|igsh|mc_cid|mc_eid|mkt_tok|_hsenc|_hsmi|vero_id|oly_anon_id|oly_enc_id|srsltid|_openstat|si)$", RegexOption.IGNORE_CASE)
+
+    /** Without the parts that only tell a site who passed the link on. */
+    fun clean(url: String): String {
+        val query = url.substringBefore('#').substringAfter('?', "")
+        if (query.isEmpty()) return url
+        val kept = query.split('&').filterNot { part ->
+            val name = part.substringBefore('=')
+            // "si" is only this on YouTube and Spotify.
+            tracking.matches(name) && (!name.equals("si", ignoreCase = true) || hostOf(url).let { it.endsWith("youtube.com") || it == "youtu.be" || it.endsWith("spotify.com") })
+        }.joinToString("&")
+        if (kept == query) return url
+        return url.substringBefore('?') + (if (kept.isEmpty()) "" else "?$kept") + (if ('#' in url) "#" + url.substringAfter('#') else "")
+    }
+
     /** For display: without scheme, "www." and a lone slash at the end. */
     fun pretty(url: String): String = url.replace(scheme, "").removePrefix("www.").removeSuffix("/")
 }

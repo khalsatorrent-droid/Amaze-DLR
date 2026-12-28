@@ -337,7 +337,7 @@ fun SettingsScreen(
             if (showScan) item(key = "scan") {
                 SettingsCard(title = "Candidates per scan", icon = Icons.Rounded.CloudQueue, tint = palette.warning) {
                     Text(
-                        text = "Up to ${settings.scanLimit} entries from Proxifly and IPLocate are tried, 100 at a time. Scanning stops as soon as there are three good proxies for each proxy lane, and never takes longer than 45 seconds.",
+                        text = "Up to ${settings.scanLimit} entries from seven live lists are tried, 100 at a time. Scanning stops as soon as there are three good proxies for each proxy lane, and never takes longer than 45 seconds.",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textSecondary
                     )
@@ -757,8 +757,8 @@ fun SettingsScreen(
                         Spacer(Modifier.height(Spacing.md))
                         InfoRow(
                             icon = Icons.Rounded.CloudQueue,
-                            title = "Free proxies by Proxifly + IPLocate",
-                            subtitle = "HTTP, SOCKS5 and SOCKS4 feeds come live from proxifly/free-proxy-list and iplocate/free-proxy-list; nothing is bundled with the app.",
+                            title = "Free proxies from seven live lists",
+                            subtitle = "Proxifly, IPLocate, Monosans, ProxyScrape, Databay, hideip.me and OpenProxyList. They are fetched when needed; nothing is bundled with the app.",
                             tint = palette.download
                         )
                         Spacer(Modifier.height(Spacing.md))
@@ -769,22 +769,12 @@ fun SettingsScreen(
                             tint = palette.violet
                         )
                         Spacer(Modifier.height(Spacing.lg))
-                        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                            SecondaryButton(
-                                text = "Proxifly list",
-                                onClick = { openUrl(Links.PROXIFLY_SOURCE) },
-                                icon = Icons.AutoMirrored.Rounded.OpenInNew,
-                                modifier = Modifier.weight(1f),
-                                horizontalPadding = Spacing.sm
-                            )
-                            SecondaryButton(
-                                text = "IPLocate list",
-                                onClick = { openUrl(Links.IPLOCATE_SOURCE) },
-                                icon = Icons.AutoMirrored.Rounded.OpenInNew,
-                                modifier = Modifier.weight(1f),
-                                horizontalPadding = Spacing.sm
-                            )
-                        }
+                        SecondaryButton(
+                            text = "See the proxy lists",
+                            onClick = { openUrl(Links.PROXY_LISTS) },
+                            icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                         Spacer(Modifier.height(Spacing.sm))
                         SecondaryButton(
                             text = "Project repo",

@@ -19,6 +19,8 @@ import android.webkit.GeolocationPermissions
 import android.webkit.HttpAuthHandler
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.ServiceWorkerClient
+import android.webkit.ServiceWorkerController
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -33,7 +35,11 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.ProfileStore
+import androidx.webkit.ServiceWorkerControllerCompat
+import androidx.webkit.UserAgentMetadata
+import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.khalsatorrent.amazedlr.core.AppSettings
@@ -56,15 +62,19 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 /**
  * The browser behind the screen: tabs, pages and what happens on them. It lives as long as
  * the app's view model, so pages survive switching to another part of the app.
  *
- * Pages get no access to the app: they can only report media addresses (see [PageWatcher]).
+ * Pages get no access to the app. A script of the app in each page reports media addresses
+ * (see [PageWatcher]) and hides ads with what [PageHelp] tells it; pages do not see either.
  * There is no file access, and camera, microphone and location are refused. Main thread
  * only, except where noted.
  */
@@ -72,7 +82,9 @@ class Browser(
     context: Context,
     val store: BrowserStore,
     private val settings: () -> AppSettings,
-    private val say: (String) -> Unit
+    private val say: (String) -> Unit,
+    /** Says something and offers to do something about it. */
+    private val offerTo: (text: String, action: String, then: () -> Unit) -> Unit
 ) {
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
@@ -98,8 +110,24 @@ class Browser(
     /** Set by the screen; opens the system's file picker for uploads. */
     var chooseFiles: ((WebChromeClient.FileChooserParams, ValueCallback<Array<Uri>>) -> Boolean)? = null
 
+    /** Knows the worst ad networks until the lists have been read. */
     @Volatile
-    var blocker: HostBlocker = HostBlocker()
+    var filter: AdFilter = AdFilter()
+        private set
+    private val listsRead = CountDownLatch(1)
+    private val standIns = StandIns { name -> app.assets.open(name).bufferedReader().use { it.readText() } }
+
+    /** Null when there are no lists yet. */
+    fun useFilter(next: AdFilter?) {
+        if (next != null) filter = next
+        listsRead.countDown()
+    }
+
+    /** For other threads than the main one: a page that opens with the app waits a moment for the lists. */
+    private fun readyFilter(): AdFilter {
+        listsRead.await(LISTS_WAIT_MS, TimeUnit.MILLISECONDS)
+        return filter
+    }
 
     /** Private tabs need cookies of their own, which older versions of WebView do not offer. */
     val privateTabsAvailable: Boolean by lazy { WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) }
@@ -113,11 +141,40 @@ class Browser(
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) $chrome Safari/537.36"
     }
 
+    /** What new versions of Chrome send next to the name of the browser. */
+    private var phoneMetadata: UserAgentMetadata? = null
+
+    private fun WebSettings.introduce(desktop: Boolean) {
+        userAgentString = if (desktop) desktopAgent else phoneAgent
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) return
+        runCatching {
+            val own = phoneMetadata ?: WebSettingsCompat.getUserAgentMetadata(this).also { phoneMetadata = it }
+            val brands = own.brandVersionList.map { if (it.brand == "Android WebView") UserAgentMetadata.BrandVersion.Builder(it).setBrand("Google Chrome").build() else it }
+            val next = UserAgentMetadata.Builder(own).setBrandVersionList(brands).setMobile(!desktop)
+            if (desktop) next.setPlatform("Linux").setPlatformVersion("").setModel("").setArchitecture("x86")
+            WebSettingsCompat.setUserAgentMetadata(this, next.build())
+        }
+    }
+
     init {
         val saved = store.data.value
         saved.tabs.forEach { tabs.add(BrowserTab(ids.incrementAndGet(), private = false, it.url, it.title)) }
         if (tabs.isEmpty()) tabs.add(BrowserTab(ids.incrementAndGet(), private = false))
         currentIndex = saved.currentTab.coerceIn(0, tabs.lastIndex)
+        watch(ServiceWorkerController.getInstance())
+    }
+
+    /** Sites also load things while no page of theirs is open. */
+    private fun watch(workers: ServiceWorkerController) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+            runCatching { ServiceWorkerControllerCompat.getInstance().serviceWorkerWebSettings.requestedWithHeaderOriginAllowList = emptySet() }
+        }
+        workers.setServiceWorkerClient(object : ServiceWorkerClient() {
+            override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? {
+                val page = WebAddress.hostOf(request.requestHeaders["Referer"].orEmpty())
+                return if (page.isEmpty() || !blocksOn(page)) null else insteadOfAd(request, page)
+            }
+        })
     }
 
     // ---------------------------------------------------------------- the screen comes and goes
@@ -138,6 +195,7 @@ class Browser(
     fun destroy() {
         scope.cancel()
         tabs.forEach(::dropPage)
+        arriving.keys.forEach(::dropPage)
         forgetPrivateData()
     }
 
@@ -170,6 +228,7 @@ class Browser(
     }
 
     fun close(tab: BrowserTab) {
+        if (arriving.remove(tab) != null) return dropPage(tab)
         val index = tabs.indexOf(tab)
         if (index < 0) return
         dropPage(tab)
@@ -193,6 +252,8 @@ class Browser(
     private fun dropPage(tab: BrowserTab) {
         val page = tab.web ?: return
         tab.web = null
+        tab.frames.clear()
+        tab.picked = null
         (page.parent as? android.view.ViewGroup)?.removeView(page)
         page.stopLoading()
         page.destroy()
@@ -216,6 +277,8 @@ class Browser(
         val url = WebAddress.from(input, SearchEngine.of(settings().searchEngine)) ?: return
         val tab = current
         val fresh = tab.web == null
+        stopPicking()
+        tab.wanted = true
         tab.url = url
         tab.host = WebAddress.hostOf(url)
         val page = pageOf(tab)
@@ -235,6 +298,7 @@ class Browser(
         val page = tab.web
         return when {
             fullScreen != null -> true.also { leaveFullScreen() }
+            picking -> true.also { stopPicking() }
             tab.isStart -> false
             page != null && page.canGoBack() -> true.also { page.goBack() }
             tab.popup && tabs.size > 1 -> true.also { close(tab) }
@@ -265,7 +329,7 @@ class Browser(
         val tab = current
         tab.desktop = !tab.desktop
         val page = tab.web ?: return
-        page.settings.userAgentString = if (tab.desktop) desktopAgent else phoneAgent
+        page.settings.introduce(tab.desktop)
         page.reload()
     }
 
@@ -298,6 +362,94 @@ class Browser(
     fun adsAllowedHere(): Boolean = adsAllowed(current.host)
 
     private fun adsAllowed(host: String) = host.removePrefix("www.") in store.data.value.adsAllowed
+
+    /** Any thread. */
+    private fun blocksOn(host: String) = settings().blockAds && !adsAllowed(host)
+
+    // ---------------------------------------------------------------- hiding something by hand
+
+    /** The user is choosing something on the page. */
+    var picking by mutableStateOf(false)
+        private set
+    val canPick: Boolean get() = current.frames.isNotEmpty() && blocksOn(current.host)
+
+    fun startPicking() {
+        val page = current.frames.firstOrNull() ?: return
+        current.picked = null
+        picking = true
+        page.postMessage(PICK_START)
+    }
+
+    /** Takes what is around the chosen part as well. */
+    fun growPicked() {
+        current.frames.firstOrNull()?.postMessage(PICK_MORE)
+    }
+
+    fun stopPicking() {
+        if (!picking) return
+        picking = false
+        current.picked = null
+        current.frames.firstOrNull()?.postMessage(PICK_END)
+    }
+
+    fun hidePicked() {
+        val tab = current
+        val selector = tab.picked?.selector ?: return
+        val site = tab.host.removePrefix("www.")
+        tab.frames.firstOrNull()?.postMessage(JSONObject().put("pick", "hide").put("selector", selector).toString())
+        picking = false
+        tab.picked = null
+        store.change { it.copy(hidden = it.hidden + (site to (it.hidden[site].orEmpty() + selector).distinct().takeLast(200))) }
+        offerTo("Hidden, also next time", "Undo") {
+            store.change { data -> data.copy(hidden = data.hidden.with(site, data.hidden[site].orEmpty() - selector)) }
+            tab.web?.reload()
+        }
+    }
+
+    fun hiddenHere(): Int = store.data.value.hidden[current.host.removePrefix("www.")]?.size ?: 0
+
+    fun showHidden() {
+        val site = current.host.removePrefix("www.")
+        store.change { it.copy(hidden = it.hidden - site) }
+        current.web?.reload()
+    }
+
+    private fun Map<String, List<String>>.with(site: String, rules: List<String>) = if (rules.isEmpty()) this - site else this + (site to rules)
+
+    /** Answers the script in the pages. Called on a thread of the page, never with anything a page can choose freely. */
+    private val help = PageHelp(
+        filter = ::readyFilter,
+        blocksOn = ::blocksOn,
+        hidden = { host -> store.data.value.hidden[host.removePrefix("www.")].orEmpty() }
+    )
+    private val channel = PageHelp.randomName()
+    private val bridge = PageHelp.randomName()
+    private val pageScript: String by lazy {
+        fun read(name: String) = app.assets.open("browser/$name").bufferedReader().use { it.readText() }
+        read("page.js").replace("/*PROGRAMS*/", read("programs.js")).replace("%CHANNEL%", channel).replace("%BRIDGE%", bridge)
+    }
+
+    /** Something harmless for a request that is an ad, or null when it is none. Any thread. */
+    private fun insteadOfAd(request: WebResourceRequest, page: String): WebResourceResponse? {
+        val url = request.url.toString()
+        val headers = request.requestHeaders.orEmpty()
+        val loads = Loads.of(url, request.method, headers)
+        val hit = readyFilter().check(url, loads, page, request.method) ?: return null
+        val reply = standIns.reply(url, loads, hit.standIn)
+        val referer = headers["Referer"].orEmpty()
+        val origin = headers["Origin"] ?: if (referer.contains("://")) referer.substringBefore("://") + "://" + referer.substringAfter("://").substringBefore('/') else "*"
+        val answer = LinkedHashMap<String, String>()
+        // Without these a page of another site gets an error instead of the answer.
+        answer["Access-Control-Allow-Origin"] = origin
+        if (origin != "*") answer["Access-Control-Allow-Credentials"] = "true"
+        headers["Access-Control-Request-Headers"]?.let { answer["Access-Control-Allow-Headers"] = it }
+        answer["Access-Control-Allow-Methods"] = "GET, POST, PUT, OPTIONS"
+        answer["Cross-Origin-Resource-Policy"] = "cross-origin"
+        answer["Timing-Allow-Origin"] = "*"
+        answer["Cache-Control"] = "private, max-age=600"
+        val text = reply.mime.startsWith("text/") || reply.mime.startsWith("application/")
+        return WebResourceResponse(reply.mime, if (text) "utf-8" else null, 200, "OK", answer, ByteArrayInputStream(reply.data))
+    }
 
     fun clearData(history: Boolean, siteData: Boolean) {
         if (history) store.change { it.copy(history = emptyList()) }
@@ -426,7 +578,11 @@ class Browser(
     @SuppressLint("SetJavaScriptEnabled")
     private fun createPage(tab: BrowserTab): WebView = WebView(holder).apply {
         // Before anything else: it decides where cookies and storage of this page go.
-        if (tab.private) WebViewCompat.setProfile(this, ProfileStore.getInstance().getOrCreateProfile(PRIVATE_PROFILE).name)
+        if (tab.private) {
+            val profile = ProfileStore.getInstance().getOrCreateProfile(PRIVATE_PROFILE)
+            WebViewCompat.setProfile(this, profile.name)
+            runCatching { watch(profile.serviceWorkerController) }
+        }
         settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -439,25 +595,40 @@ class Browser(
             allowFileAccess = false
             allowContentAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            userAgentString = if (tab.desktop) desktopAgent else phoneAgent
+            introduce(tab.desktop)
+            // Otherwise every site is told the name of this app.
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) WebSettingsCompat.setRequestedWithHeaderOriginAllowList(this, emptySet())
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            WebViewCompat.addWebMessageListener(this, PageWatcher.CHANNEL, setOf("*")) { _, message, origin, isMainFrame, _ ->
+            WebViewCompat.addWebMessageListener(this, channel, setOf("*")) { _, message, origin, isMainFrame, frame ->
                 val text = message.data.orEmpty()
-                PageWatcher.readPiece(text)?.let(::onPiece) ?: PageWatcher.read(text)?.let { onReport(tab, it, origin, isMainFrame) }
+                val piece = PageWatcher.readPiece(text)
+                val picked = if (isMainFrame) PageWatcher.readPicked(text) else null
+                when {
+                    text == "hello" -> {
+                        if (isMainFrame) tab.frames.clear()
+                        if (tab.frames.size < MAX_FRAMES) tab.frames.add(frame)
+                    }
+                    piece != null -> onPiece(piece, frame)
+                    picked != null -> if (picking && tab === current) tab.picked = picked
+                    else -> PageWatcher.read(text)?.let { onReport(tab, it, origin, isMainFrame) }
+                }
             }
-            WebViewCompat.addDocumentStartJavaScript(this, PageWatcher.SCRIPT, setOf("*"))
+            addJavascriptInterface(help, bridge)
+            WebViewCompat.addDocumentStartJavaScript(this, pageScript, setOf("*"))
         }
         webViewClient = PageEvents(tab)
         webChromeClient = WindowEvents(tab)
         setFindListener { index, total, _ -> tab.found = (if (total == 0) 0 else index + 1) to total }
         setDownloadListener { url, _, disposition, mime, length ->
+            tab.nextHost = ""
             when {
                 url.startsWith("blob:") || url.startsWith("data:") -> {
                     val ticket = UUID.randomUUID().toString()
-                    tickets += ticket
-                    evaluateJavascript(PageWatcher.askFor(url, ticket), null)
-                    say("Saving the file…")
+                    tickets[ticket] = null
+                    val question = JSONObject().put("save", url).put("ticket", ticket).toString()
+                    tab.frames.forEach { it.postMessage(question) }
+                    say(if (tab.frames.isEmpty()) "The page did not hand out this file" else "Saving the file…")
                 }
                 mime == "application/x-bittorrent" || Format.parseContentDisposition(disposition)?.endsWith(".torrent", ignoreCase = true) == true ||
                     url.substringBefore('?').endsWith(".torrent", ignoreCase = true) -> loadTorrent(tab, url)
@@ -476,16 +647,28 @@ class Browser(
         setOnLongClickListener { onLongPress(this) }
     }
 
-    /** Files that pages were asked for. Everything else a page sends is ignored. */
-    private val tickets = HashSet<String>()
+    /** Files that pages were asked for, and which frame hands them out. Everything else a page sends is ignored. */
+    private val tickets = HashMap<String, JavaScriptReplyProxy?>()
 
     /** Set by the screen; stores a file that a page has made itself. */
     var savePiece: ((PageWatcher.Piece) -> Unit)? = null
 
-    private fun onPiece(piece: PageWatcher.Piece) {
+    private fun onPiece(piece: PageWatcher.Piece, frame: JavaScriptReplyProxy) {
         if (piece.ticket !in tickets) return
-        if (piece.failed || piece.offset + piece.data.size >= piece.size) tickets.remove(piece.ticket)
-        if (piece.failed) say("The page did not hand out this file") else savePiece?.invoke(piece)
+        val owner = tickets[piece.ticket]
+        if (piece.failed) {
+            // Every frame was asked, so another one may still have it.
+            if (owner == null || owner === frame) main.postDelayed({
+                if (piece.ticket in tickets && tickets[piece.ticket] === owner) {
+                    tickets.remove(piece.ticket)
+                    say("The page did not hand out this file")
+                }
+            }, if (owner == null) 2_000L else 0L)
+            return
+        }
+        if (owner == null && piece.offset == 0L) tickets[piece.ticket] = frame else if (owner !== frame) return
+        if (piece.offset + piece.data.size >= piece.size) tickets.remove(piece.ticket)
+        savePiece?.invoke(piece)
     }
 
     /** A .torrent file only describes what to download, so it is opened instead of saved. */
@@ -530,13 +713,16 @@ class Browser(
         /** Runs on a network thread. */
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             val url = request.url.toString()
-            if (!request.isForMainFrame && this@Browser.settings().blockAds &&
-                blocker.blocks(request.url.host.orEmpty()) && !adsAllowed(tab.host)
-            ) {
-                main.post { tab.blocked++ }
-                return WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+            if (request.isForMainFrame) {
+                tab.nextHost = request.url.host.orEmpty()
+                return null
             }
-            if (!request.isForMainFrame && request.method == "GET" && MediaFinder.kindOf(url) != null) {
+            val top = tab.nextHost.ifEmpty { tab.host }
+            if (blocksOn(top)) insteadOfAd(request, WebAddress.hostOf(request.requestHeaders["Referer"].orEmpty()).ifEmpty { top })?.let {
+                main.post { tab.blocked++ }
+                return it
+            }
+            if (request.method == "GET" && MediaFinder.kindOf(url) != null) {
                 val referer = request.requestHeaders["Referer"]
                 if (referer != null && tab.referers.size < 500) tab.referers[url] = referer
                 main.post {
@@ -550,11 +736,26 @@ class Browser(
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val address = request.url
             if (address.scheme == "http" || address.scheme == "https") {
-                if (tab.popup && request.isForMainFrame && this@Browser.settings().blockAds && blocker.blocks(address.host.orEmpty())) {
-                    main.post { close(tab) }
-                    return true
+                if (!request.isForMainFrame) return false
+                val empty = tab.popup && view.copyBackForwardList().size == 0
+                val from = if (empty) tab.opener else tab.host
+                if (tab.wanted || !blocksOn(from) || !filter.isAdPage(address.toString(), from)) {
+                    if (tab in arriving) main.post { arrive(tab) }
+                    return false
                 }
-                return false
+                if (tab.popup && (empty || tab in arriving)) {
+                    main.post {
+                        (arriving[tab] ?: tabs.firstOrNull { it.host == from })?.let { it.blocked++ }
+                        close(tab)
+                    }
+                } else {
+                    tab.blocked++
+                    offerTo("Stopped this page from opening an ad", "Open anyway") {
+                        tab.wanted = true
+                        tab.web?.loadUrl(address.toString())
+                    }
+                }
+                return true
             }
             if (address.scheme == "magnet") {
                 // Often opened by a script or in a window of its own, so a tap is not required.
@@ -569,8 +770,11 @@ class Browser(
         }
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+            if (picking && tab === current) stopPicking()
+            if (url != "about:blank") main.post { arrive(tab) }
             tab.url = url
             tab.host = WebAddress.hostOf(url)
+            tab.nextHost = ""
             tab.blocked = 0
             tab.icon = favicon
             tab.forgetMedia()
@@ -586,6 +790,7 @@ class Browser(
 
         override fun onPageFinished(view: WebView, url: String) {
             tab.progress = 1f
+            tab.wanted = false
             tab.canGoForward = view.canGoForward()
             if (url == "about:blank") return
             tab.title = view.title.orEmpty()
@@ -605,7 +810,12 @@ class Browser(
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
             // The page crashed or Android needed the memory: load it again when it is shown.
-            tabs.filter { it.web === view }.forEach { it.web = null }
+            arriving.keys.filter { it.web === view }.forEach { arriving.remove(it) }
+            tabs.filter { it.web === view }.forEach {
+                it.web = null
+                it.frames.clear()
+            }
+            picking = false
             (view.parent as? android.view.ViewGroup)?.removeView(view)
             view.destroy()
             crashes++
@@ -647,13 +857,19 @@ class Browser(
                 say("Pop-up blocked")
                 return false
             }
-            val opened = BrowserTab(ids.incrementAndGet(), tab.private).apply { popup = true; url = "about:blank" }
+            val opened = BrowserTab(ids.incrementAndGet(), tab.private).apply {
+                popup = true
+                wanted = false
+                url = "about:blank"
+                opener = tab.host
+            }
             val page = createPage(opened)
             opened.web = page
-            tabs.add(tabs.indexOf(tab) + 1, opened)
-            select(tabs.indexOf(opened))
+            arriving[opened] = tab
             (resultMsg.obj as WebView.WebViewTransport).webView = page
             resultMsg.sendToTarget()
+            // Where it leads is known in a moment, and then an ad is closed without being seen.
+            if (blocksOn(tab.host)) main.postDelayed({ arrive(opened) }, 1_000L) else arrive(opened)
             return true
         }
 
@@ -679,6 +895,15 @@ class Browser(
             callback.invoke(origin, false, false)
     }
 
+    /** Windows that pages have opened and that are not shown yet, with the tab they come from. */
+    private val arriving = LinkedHashMap<BrowserTab, BrowserTab>()
+
+    private fun arrive(opened: BrowserTab) {
+        val from = arriving.remove(opened) ?: return
+        tabs.add(tabs.indexOf(from) + 1, opened)
+        select(tabs.indexOf(opened))
+    }
+
     fun leaveFullScreen() {
         val video = fullScreen ?: return
         fullScreen = null
@@ -688,6 +913,13 @@ class Browser(
     private companion object {
         const val PRIVATE_PROFILE = "amaze-private"
         const val MAX_MEDIA = 60
+        const val MAX_FRAMES = 60
+
+        /** Reading the lists takes about this long on a slow phone. */
+        const val LISTS_WAIT_MS = 2_500L
+        const val PICK_START = "{\"pick\":\"start\"}"
+        const val PICK_MORE = "{\"pick\":\"more\"}"
+        const val PICK_END = "{\"pick\":\"end\"}"
 
         /** Links, and pictures that are more than an icon. */
         const val FIND_FILES = "(function(){var r=[];document.querySelectorAll('a[href]').forEach(function(a){r.push([a.href,0])});" +

@@ -32,6 +32,19 @@ class ProxyLabTest {
     private val clientTls = HandshakeCertificates.Builder().addTrustedCertificate(certificate.certificate).build()
     private val cleanup = ArrayList<AutoCloseable>()
 
+    @Test
+    fun whenTheTestServerIsDownAnotherOneTakesOver() {
+        MockWebServer().use { down ->
+            MockWebServer().use { up ->
+                repeat(2) { down.enqueue(MockResponse().setResponseCode(503)) }
+                up.enqueue(MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes 0-0/5").setBody("x"))
+                val tests = listOf(PoolTest(down.url("/a").toString(), 1L), PoolTest(up.url("/b").toString(), 5L))
+                assertEquals(5L, runBlocking { ProxyScanner.poolTest(tests) }.size)
+                assertEquals("nobody answers", 1L, runBlocking { ProxyScanner.poolTest(tests.take(1)) }.size)
+            }
+        }
+    }
+
     @After
     fun tearDown() = cleanup.asReversed().forEach { runCatching { it.close() } }
 

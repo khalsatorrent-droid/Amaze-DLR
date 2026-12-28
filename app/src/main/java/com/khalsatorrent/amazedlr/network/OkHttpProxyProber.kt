@@ -137,7 +137,9 @@ class OkHttpProxyProber(
     private companion object {
         const val MAX_THREADS = 128
         const val FIRST_BYTE_ALLOWANCE_MS = 3_000L
-        const val KNOCK_MS = 2_000L
+
+        /** Of the proxies that work, 98% answer within 1.4 seconds. */
+        const val KNOCK_MS = 1_500L
 
         /** A new connection gets this long to pick up speed. */
         const val HOPELESS_AFTER_MS = 2_000L

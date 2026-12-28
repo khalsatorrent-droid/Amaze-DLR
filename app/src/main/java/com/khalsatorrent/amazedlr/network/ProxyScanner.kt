@@ -18,6 +18,8 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Request
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.min
 
@@ -25,19 +27,21 @@ import kotlin.math.min
 data class ScanTuning(
     /** Addresses knocked at at once. Most free proxies never answer, so this sets the pace. */
     val knockers: Int = 100,
-    /** One-byte checks in flight, for those that answered. */
-    val checkers: Int = 24,
+    /** One-byte checks in flight, for those that answered. Most take seconds, waiting for the proxy. */
+    val checkers: Int = 32,
     /** Speed tests in flight. Kept low so tests do not compete for the phone's own bandwidth. */
-    val speedTesters: Int = 6,
+    val speedTesters: Int = 8,
     /** One search never takes longer than this. */
     val timeBudgetMs: Long = 45_000L
 ) {
     companion object {
         /** The first search of a download runs at full speed; replacements are looked for quietly. */
         fun background(round: Int): ScanTuning =
-            if (round == 0) ScanTuning() else ScanTuning(knockers = 60, checkers = 12, speedTesters = 3)
+            if (round == 0) ScanTuning() else ScanTuning(knockers = 60, checkers = 16, speedTesters = 3)
     }
 }
+
+class PoolTest(val url: String, val size: Long)
 
 /** What a search looks for. */
 data class ScanRequest(
@@ -108,7 +112,7 @@ class ProxyScanner(
         private val gate = ProxyGate.sanitize(request.gateMbps)
         private val needed = maxOf(gate, request.neededMbps)
         private val startedAt = nowMs()
-        private val queue = CandidateQueue(seed()) { proxy ->
+        private val queue = CandidateQueue(seed(), book.experience()) { proxy ->
             proxy.url in request.skip || book.isBusy(proxy.url) || book.rests(proxy.url, request.server) ||
                 (proxy.protocol == "https" && !target.isHttps)
         }
@@ -154,6 +158,7 @@ class ProxyScanner(
             withTimeoutOrNull(tuning.timeBudgetMs) { enough.await() }
             watcher.cancelAndJoin()
             work.cancelAndJoin()
+            book.learn(queue)
             publish(active = false)
             AppLog.log {
                 val why = reasons.entries.sortedByDescending { it.value }.take(12).joinToString { "${it.key}=${it.value}" }
@@ -164,7 +169,9 @@ class ProxyScanner(
 
         private suspend fun pipeline(answered: Channel<Usable>) = coroutineScope {
             launch { loadFeeds() }
-            val checked = Channel<Usable>(Channel.UNLIMITED)
+            // Short on purpose: while enough wait for their speed test, checks and knocks pause. Otherwise
+            // hundreds of them take the bandwidth away from the tests, and good proxies look slow.
+            val checked = Channel<Usable>(CHECKED_BUFFER)
             val knocks = List(tuning.knockers) { launch { knockLoop(answered) } }
             val checks = List(tuning.checkers) { launch { checkLoop(answered, checked) } }
             repeat(tuning.speedTesters) { launch { measureLoop(checked) } }
@@ -225,12 +232,14 @@ class ProxyScanner(
                         book.answered()
                         // Its speed is known from real work not long ago: no need to measure again.
                         val fresh = item.known && System.currentTimeMillis() - candidate.lastTestedAt < SPEED_IS_FRESH_MS
-                        if (fresh) accept(candidate) else checked.trySend(item)
+                        if (fresh) accept(book.alive(candidate.url) ?: candidate) else checked.send(item)
                     }
                     is ProxyCheck.Rejected -> {
                         if (check.reason.startsWith("HTTP ")) {
                             book.refused(candidate.url, request.server)
                             noteRefusal(check.reason)
+                        } else if (check.reason == Failures.WRONG_CERTIFICATE) {
+                            book.hostile(candidate.url)
                         } else {
                             book.dead(candidate.url)
                         }
@@ -276,10 +285,7 @@ class ProxyScanner(
                         book.worked(proxy, speed)
                         reject(candidate, "not fast enough here", quality = 1)
                     }
-                    else -> {
-                        book.worked(proxy, speed)
-                        accept(proxy)
-                    }
+                    else -> accept(book.worked(proxy, speed).let { proxy.copy(workedSince = it.workedSince, workedUntil = it.workedUntil) })
                 }
             }
         }
@@ -350,11 +356,24 @@ class ProxyScanner(
         const val TEST_BYTES = 524_288L
         private const val TICK_MS = 200L
         private const val ANSWERED_BUFFER = 64
+        private const val CHECKED_BUFFER = 8
         private const val SPEED_IS_FRESH_MS = 10 * 60_000L
         private const val ADDRESS_BOUND_AFTER = 8
         private val ADDRESS_BOUND_CODES = setOf(401, 403, 404, 410)
-        const val POOL_TEST_URL = "https://proof.ovh.net/files/100Mb.dat"
-        const val POOL_TEST_SIZE = 104_857_600L
+
+        /** Files for speed tests without a download. The next one is used when a server does not answer. */
+        private val POOL_TESTS = listOf(
+            PoolTest("https://proof.ovh.net/files/100Mb.dat", 104_857_600L),
+            PoolTest("https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.tar.xz", 147_906_904L)
+        )
+
+        suspend fun poolTest(tests: List<PoolTest> = POOL_TESTS): PoolTest {
+            val client = NetworkClients.directProbeClient().newBuilder().callTimeout(4, TimeUnit.SECONDS).build()
+            return tests.firstOrNull { test ->
+                val request = Request.Builder().url(test.url).header("User-Agent", NetworkClients.USER_AGENT).header("Range", "bytes=0-0").build()
+                client.newCall(request).executeCancellable(Dispatchers.IO) { it.code == 206 }.getOrDefault(false)
+            } ?: tests.first()
+        }
 
         fun target(url: String, fileSize: Long, partBytes: Long) = ProbeTarget(
             url = url,

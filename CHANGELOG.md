@@ -4,6 +4,25 @@ Write what is new under "Unreleased". The Release workflow turns it into the not
 
 ## Unreleased
 
+## 1.11.0
+
+**Ads stay away, and pages do not notice.**
+
+- **New ad blocker in the browser**, with the lists of uBlock Origin and EasyList. It blocks many more ads and trackers, removes the empty boxes they leave, and closes windows that turn out to be ads before you see them.
+- **Pages are not told that ads are blocked.** Blocked requests get a harmless answer instead of an error. On a test page with 35 known tricks, none finds the blocker; 17 did in 1.10.0. Some sites may still find a way.
+- **Hide something on this page:** tap a part of a page in the browser menu's new mode, and it stays away. "Show what you hid here" brings it back.
+- **Hide cookie banners** in the browser settings.
+- **A page that is replaced by an ad** is stopped, with "Open anyway" in case it was meant.
+- **Copied and shared links** no longer carry tracking marks such as `utm_source`.
+
+**Proxies are found faster and break less often.**
+
+- **Seven lists instead of two.** Proxies that several lists name are tried first, because they work far more often.
+- **Quicker search:** the most promising kinds go first, dead ones are given up sooner, speed tests get the bandwidth they need, and the app remembers which kinds worked last time.
+- **The reserve is kept fresh:** most free proxies stop working within minutes, so the waiting ones are asked again every 45 seconds. A download no longer gets one that died meanwhile.
+- **Searching no longer depends on one server:** when the one used for speed tests is down, another takes over.
+- **Proxies that last** are preferred to those that are only fast for a moment. One that breaks after good work gets another chance later.
+
 ## 1.10.0
 
 **Find and tidy up your downloads.**

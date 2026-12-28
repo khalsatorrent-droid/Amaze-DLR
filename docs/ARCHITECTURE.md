@@ -7,10 +7,10 @@ This document describes how Amaze DLR keeps **network transport**, **download sc
 | Layer | Package | Owns | Must not contain |
 |---|---|---|---|
 | **Core** | `core/` | Serializable models (`DownloadItem`, `LaneInfo`, `ProxyCandidate`, `ProxyScanState`, `AppSettings`), formatting/chunk math (`Format`), the proxy speed-gate rule and settings migration (`ProxyGate`), shared links (`Links`), cancellation contract (`TransferGuard`) | Android networking, file I/O, Compose |
-| **Network** | `network/` | OkHttp clients (`NetworkClients`), connectivity (`NetworkMonitor`), metadata probe (`DirectProbe`), validated byte-range streams (`HttpRangeReader`, `RangeSession`), Proxifly + IPLocate feed parsing (`ProxyListClient`), proxy speed testing (`ProxyScanner`) | File writes, chunk queues, download state, Compose |
+| **Network** | `network/` | OkHttp clients (`NetworkClients`), connectivity (`NetworkMonitor`), metadata probe (`DirectProbe`), validated byte-range streams (`HttpRangeReader`, `RangeSession`), free proxy lists (`ProxyListClient`), proxy speed testing (`ProxyScanner`), filter list download (`FilterLists`) | File writes, chunk queues, download state, Compose |
 | **Storage** | `storage/` | Final-file destination (`StorageManager`, `StorageHandle`), JSON record stores (`DownloadStore`, `SettingsStore`, `ProxyPoolStore`) | OkHttp, scheduling, Compose |
 | **Scheduling / domain** | `download/` | Queue and state ownership (`DownloadManager`), chunk scheduling (`DownloadEngine`), lane allocation (`LanePlanner`), pause/cancel handle (`DownloadControl`), foreground service (`DownloadService`), notifications (`DownloadNotifier`) | Raw OkHttp `Call`/`Request` construction, raw `FileChannel`/`File` persistence, Compose |
-| **Browser** | `browser/` | Tabs and WebViews (`Browser`, `BrowserTab`), bookmarks and history (`BrowserStore`), ad blocking (`HostBlocker`), media detection (`MediaFinder`), address parsing (`WebAddress`). It hands a `DownloadRequest` with the login headers to the UI | Downloading, scheduling, Compose |
+| **Browser** | `browser/` | Tabs and WebViews (`Browser`, `BrowserTab`), bookmarks and history (`BrowserStore`), ad blocking (`AdFilter`, `StandIns`, `PageHelp` and the scripts in `assets/browser`), media detection (`MediaFinder`), address parsing (`WebAddress`). It hands a `DownloadRequest` with the login headers to the UI | Downloading, scheduling, Compose |
 | **Streams** | `stream/` | HLS and DASH parsing (`HlsPlaylist`, `DashManifest`), loading and decrypting parts (`StreamFetcher`), joining picture and sound (`MediaJoiner`) | Download state, Compose |
 | **Sites** | `sites/` | Readers for sites whose links lead to a page instead of a file (`Site`, `VideoSites`, `YouTube`, `Mega`, `GoogleDrive`, `TeraBox`) and decryption while writing (`FileKey`). They are asked again at every start, because the addresses expire | Download state, Compose |
 | **Torrents** | `torrent/` | The shared torrent session (`TorrentSession`), magnet links and .torrent files (`Torrents`, a `Site`), one torrent download (`TorrentEngine`) | Download state, Compose |
@@ -83,7 +83,7 @@ class StorageHandle internal constructor(...) : Closeable {
 
 `SettingsStore.load()` migrates v1.0.0 settings through `ProxyGate.migrateLegacy`: schema 1 (or a missing `settings_schema`) with the legacy 2.0 Mbps default becomes the 1.0 Mbps default. Schemas before 3 with the old default of 600 candidates per scan get the new default of 1,500. `save()` writes the current schema, so deliberate choices made afterward persist. `ProxyGate.sanitize` snaps the gate to 0.5 Mbps steps and clamps it to the 0.5–10.0 Mbps range.
 
-`ProxyListClient` records each candidate's `source` label (`Proxifly` or `IPLocate`). The warm-pool JSON may contain entries saved before this field existed; `ignoreUnknownKeys` plus the default value decodes them as `Proxifly`.
+`ProxyListClient` records each candidate's `source` label, the name of the list. The warm-pool JSON may contain entries saved before this field existed; `ignoreUnknownKeys` plus the default value decodes them as `Proxifly`.
 
 ## 3. Scheduling model
 
@@ -199,16 +199,19 @@ One shared base client owns the connection pool (64 idle, 60 s) and dispatcher (
 | `directDownloadClient` | 15 s / 20 s / none | none | on connection failure |
 | `directProbeClient` | 15 s / 15 s / 25 s | none | on connection failure |
 | `listClient` | 15 s / 30 s / 45 s | none | on connection failure |
-| `proxyTestClient` | 4 s / 6 s / 10 s | candidate | off |
+| `proxyTestClient` | 4 s / 6 s / 7 s | candidate | off |
 | `proxyDownloadClient` | 5 s / 8 s / none | candidate | off |
 
 All clients use HTTP/1.1, because HTTP/2 would squeeze every direct lane into one connection.
 
 ### 4.2 Free-proxy feeds (`ProxyListClient`)
 
-- Fetches Proxifly and IPLocate in parallel, one task per protocol and source (eight feeds):
+- Fetches seven independent lists in parallel, one task per file. Proxies on several of them work far more often, so breadth is worth more than length:
   - **Proxifly:** `proxies/protocols/{http,socks5,socks4}/data.json` from `raw.githubusercontent.com/proxifly/free-proxy-list/main/...`, falling back to `cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/...`. JSON entries carry protocol, host, port, anonymity, score and geolocation.
   - **IPLocate:** `protocols/{http,socks5,socks4}.txt` from `raw.githubusercontent.com/iplocate/free-proxy-list/main/...`, falling back to `cdn.jsdelivr.net/gh/iplocate/free-proxy-list@main/...`. Plain-text `host:port` lines, refreshed upstream every 30 minutes; entries are labelled `IPLocate` with anonymity `anonymous` because the list provides no per-proxy rating.
+  - **Databay, hideip.me, OpenProxyList:** plain text, one file per protocol. hideip.me adds the country.
+  - **Monosans, ProxyScrape:** one JSON file each. They tell how quick or how often up a proxy was; the good ones get the score `QUICK`.
+- When the first server has not answered after 2.5 seconds, the mirror is asked as well and the first answer counts.
 - A failed source/feed is ignored while another feed succeeds; if every feed fails, `lists()` throws so the scanner reports `Feed unavailable`.
 - Skips invalid entries and private or reserved addresses, so a list can never point the phone at its own router.
 - Emits each list as soon as it arrives and keeps it in memory for 10 minutes.
@@ -224,11 +227,13 @@ All clients use HTTP/1.1, because HTTP/2 would squeeze every direct lane into on
 | `OkHttpProxyProber` | The requests |
 | `SampleProber` (download) | Measures on missing parts of the file instead of throwaway data |
 
-**`ProxyBook`** remembers up to 300 working proxies for a day with a running average of the speed they really delivered. One that has worked before is forgotten only after three failures in a row, resting 5 minutes after the first two. A dead proxy rests 30 minutes, a slow one 15, and one that a server refused rests 20 minutes for that server only. Dead ones are only believed once something else has answered, since without a network everything looks dead. A proxy at work is reserved, so two downloads never share it.
+**`ProxyBook`** remembers up to 300 working proxies for a day with a running average of the speed they really delivered. One that has worked before is forgotten only after three failures in a row, resting 5 minutes after the first two. A dead proxy rests 30 minutes, a slow one 15, and one that a server refused rests 20 minutes for that server only. Dead ones are only believed once something else has answered, since without a network everything looks dead. A proxy at work is reserved, so two downloads never share it. `worth` ranks them by speed, counted up to three times for those that have worked for ten minutes and half or less for those that failed last time. One that shows a wrong certificate is not asked again for a day.
 
-**`CandidateQueue`** groups candidates by protocol, by list, and by whether they use port 80 or 443 (mostly ordinary web servers). Groups are picked at random, weighted by the square of their estimated success rate, which follows the results of the current search. Hosts are capped at 2 ports and /24 networks at 4 addresses.
+**`ProxyFinder`** (download) asks the proxies in its reserve again when they have not worked for 45 seconds, and drops the dead ones. When none answers it may be the phone's own network, so then only the second failure counts.
 
-**`ProxyScanner`** keeps all state on a single-threaded dispatcher. 100 knocks (2 s), 24 checks (`bytes=0-0`, up to 10 s) and 6 speed tests run at a time; knocking pauses while 64 proxies wait for their check. Known proxies whose speed is fresh skip the speed test. The gate applies to `ProxyGate.deliveredMbps`: the speed of one download part including the wait for its first byte. `SpeedMeter` lets the second half of a test count when it was faster, because a new connection needs time to reach full speed. A search ends when enough proxies pass, when `shouldStop()` turns true, when candidates run out, or after 45 seconds. When an https server turns away eight working proxies without accepting one, the link is taken to be bound to the phone's address.
+**`CandidateQueue`** groups candidates by protocol, by how many lists they are on (or which, for one), by whether a list calls them quick, and by whether they use port 80 or 443 (mostly ordinary web servers). Groups are picked at random, weighted by the square of their estimated success rate. It starts from measured shares and follows the results of the current search and, at half weight, the ones before it (`ProxyBook.experience`). Hosts are capped at 2 ports and /24 networks at 4 addresses.
+
+**`ProxyScanner`** keeps all state on a single-threaded dispatcher. 100 knocks (1.5 s), 32 checks (`bytes=0-0`, up to 7 s) and 8 speed tests run at a time. Knocking pauses while 64 proxies wait for their check, and checking while 8 wait for their speed test, because the earlier steps would otherwise take the bandwidth away from the tests. Known proxies whose speed is fresh skip the speed test. The gate applies to `ProxyGate.deliveredMbps`: the speed of one download part including the wait for its first byte. `SpeedMeter` lets the second half of a test count when it was faster, because a new connection needs time to reach full speed. A search ends when enough proxies pass, when `shouldStop()` turns true, when candidates run out, or after 45 seconds. A search without a download tests with a public file; when its server does not answer within 4 seconds, another one is used (`poolTest`). When an https server turns away eight working proxies without accepting one, the link is taken to be bound to the phone's address.
 
 **HTTPS proxies (`TlsProxy.kt`).** Android's TLS may write directly to the file descriptor below it, so OkHttp gets a plain local socket whose bytes two threads pass through the TLS connection to the proxy. The proxy's own certificate is not checked. The TLS connection to the file server runs inside and is checked as always; therefore these proxies are only used for https links.
 
@@ -242,6 +247,14 @@ Sends `Range: bytes=0-0` followed redirects. Metadata precedence:
 - MIME: sanitized `Content-Type` → extension lookup.
 - Size/Range support: `206` + numeric `Content-Range` total → range-capable; otherwise `200` with `Content-Length` → non-range-capable. `206` without a numeric total is treated as non-range-capable for scheduling safety.
 
+### 4.5 Ad blocking (`browser/`)
+
+- `FilterLists` downloads the lists of uBlock Origin and EasyList every three days. `AdFilter` reads them (about 175,000 rules) and answers three questions: is this request blocked, what is hidden on this page, and which small programs does it need.
+- **No page may notice.** A blocked request gets status 200 and a stand-in (`StandIns`, `assets/browser/stand-ins`) that offers the same functions as the real script and does nothing. Hiding uses a style sheet that the page cannot see, and measuring a hidden box returns the size it would have had. The names of the bridge are random and removed from `window`. `page.js` holds this part, `programs.js` the programs that lists call by name (`##+js(...)`).
+- Hosts that only count visitors are blocked as requests, but a link through them still opens.
+- A window opened by a page stays hidden until its address is known, and is closed unseen when it is an ad.
+- Older versions of Android System WebView send the app's name with every request (`X-Requested-With`). This says nothing about ad blocking, and newer versions leave it out.
+- `scripts/ad-test.html` tries 35 known ways to find a blocker. `PART=ads py scripts/app-check.py` runs it on an emulator.
 ## 5. Storage layer details
 
 ### 5.1 Android 10+ (API 29+): MediaStore
@@ -285,7 +298,7 @@ Settings    : SharedPreferences "amaze_settings" → keys "settings_json" + "set
 - `MainActivity` collects `settings` for theme selection and applies the matching `AmazeDlrTheme` (dark / light / system). `AmazeApp` renders the flat background, a custom four-tab bottom bar, snackbar host, and the modal new-download sheet.
 - `AmazeViewModel` is the only bridge between Compose and `DownloadManager`/`DownloadIntents`. It converts command results and open/share errors into a buffered `Channel<String>` consumed as snackbars.
 - Screens are stateless with respect to persistence: they receive immutable `DownloadItem`/`AppSettings`/`ProxyScanState` values and emit callbacks.
-- UI files import only `core` models/formatting/links, `ui` primitives and `ui`/`download` entry points through the ViewModel. They do not import `network`, `storage`, OkHttp, `DownloadEngine`, or `HttpRangeReader`. Shared outbound links live in `core/Links.kt` so the UI never needs a network class just to open the Proxifly, IPLocate or project page.
+- UI files import only `core` models/formatting/links, `ui` primitives and `ui`/`download` entry points through the ViewModel. They do not import `network`, `storage`, OkHttp, `DownloadEngine`, or `HttpRangeReader`. Shared outbound links live in `core/Links.kt` so the UI never needs a network class just to open the project page.
 
 ### Visual system
 
@@ -307,7 +320,8 @@ Unit tests avoid Android framework classes and cover pure logic:
 
 - `core/FormatTest` — URL extraction/validation, file-name sanitization, `Content-Disposition` and `Content-Range` parsing, MIME/extension mapping, human-readable formatting (including 500 Kbps / 1.0 Mbps gate labels), adaptive chunk math/coverage, file-kind classification, host parsing.
 - `core/ProxyGateTest` — 1.0 Mbps default and 0.5 Mbps opt-in floor, slider step coverage, half-step snapping and clamping, NaN/infinite guards, settings migration that preserves explicit choices, and the delivered-speed rule.
-- `network/ProxyListClientTest` — IPLocate plain-text parsing and junk rejection.
+- `network/ProxyListClientTest` — plain-text list parsing and junk rejection.
+- `AdFilterTest` — filter rules, exceptions, stand-ins and hiding; with `FILTER_LISTS=<folder>` also against the real lists.
 - `network/ProxyBookTest` — remembered speeds, resting, reservations.
 - `network/FailuresTest` — short failure reasons that never contain links or addresses.
 - `download/PartBoardTest` — byte ranges are assigned exactly once under random failures, take-overs and splits.

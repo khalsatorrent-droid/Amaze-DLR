@@ -91,6 +91,7 @@ import com.khalsatorrent.amazedlr.core.DownloadRequest
 import com.khalsatorrent.amazedlr.sites.Sites
 import com.khalsatorrent.amazedlr.ui.components.CircleIconButton
 import com.khalsatorrent.amazedlr.ui.components.PrimaryButton
+import com.khalsatorrent.amazedlr.ui.components.SecondaryButton
 import com.khalsatorrent.amazedlr.ui.theme.LocalAmazePalette
 import com.khalsatorrent.amazedlr.ui.theme.Radius
 import com.khalsatorrent.amazedlr.ui.theme.Spacing
@@ -147,6 +148,8 @@ fun BrowserScreen(
                 browser.find("")
                 finding = false
             })
+        } else if (browser.picking) {
+            PickBar(tab, onGrow = browser::growPicked, onHide = browser::hidePicked, onClose = browser::stopPicking)
         } else {
             AddressBar(
                 tab = tab,
@@ -459,6 +462,42 @@ private fun FindBar(tab: BrowserTab, onFind: (String) -> Unit, onNext: (Boolean)
         CircleIconButton(
             icon = Icons.Rounded.Close,
             contentDescription = "Close search",
+            onClick = onClose,
+            size = 38.dp,
+            tint = palette.textSecondary,
+            background = Color.Transparent,
+            borderColor = Color.Transparent
+        )
+    }
+}
+
+/** Takes the place of the address while the user chooses what to hide. */
+@Composable
+private fun PickBar(tab: BrowserTab, onGrow: () -> Unit, onHide: () -> Unit, onClose: () -> Unit) {
+    val palette = LocalAmazePalette.current
+    val picked = tab.picked
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 54.dp)
+            .padding(start = Spacing.md, end = Spacing.xs, top = Spacing.xs, bottom = Spacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+    ) {
+        Text(
+            text = if (picked == null) "Tap what you want to hide" else "Hide the marked part?",
+            style = MaterialTheme.typography.bodyMedium,
+            color = palette.textPrimary,
+            maxLines = 2,
+            modifier = Modifier.weight(1f)
+        )
+        if (picked != null) {
+            if (picked.canGrow) SecondaryButton("Bigger", onGrow, height = 44.dp, horizontalPadding = Spacing.md)
+            PrimaryButton("Hide", onHide, height = 44.dp, horizontalPadding = Spacing.md)
+        }
+        CircleIconButton(
+            icon = Icons.Rounded.Close,
+            contentDescription = "Stop choosing",
             onClick = onClose,
             size = 38.dp,
             tint = palette.textSecondary,

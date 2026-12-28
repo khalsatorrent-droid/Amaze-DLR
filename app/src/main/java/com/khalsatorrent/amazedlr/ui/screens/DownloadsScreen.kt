@@ -711,7 +711,7 @@ private fun EmptyDownloadsState(
             InfoRow(
                 icon = Icons.Rounded.CloudQueue,
                 title = "Proxies have to earn a lane",
-                subtitle = "Live Proxifly and IPLocate lists are speed-tested against this exact file. Only proxies that pass the gate join.",
+                subtitle = "Proxies from seven live lists are speed-tested against this exact file. Only proxies that pass the gate join.",
                 tint = palette.download
             )
             Spacer(Modifier.height(Spacing.md))

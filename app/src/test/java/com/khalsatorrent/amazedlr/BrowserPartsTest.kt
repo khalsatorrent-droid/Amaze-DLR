@@ -1,6 +1,5 @@
 package com.khalsatorrent.amazedlr
 
-import com.khalsatorrent.amazedlr.browser.HostBlocker
 import com.khalsatorrent.amazedlr.browser.MediaFinder
 import com.khalsatorrent.amazedlr.browser.MediaKind
 import com.khalsatorrent.amazedlr.browser.SearchEngine
@@ -31,13 +30,13 @@ class BrowserPartsTest {
     }
 
     @Test
-    fun blockingCoversSubdomainsButNotLookAlikes() {
-        val lines = "# comment\n0.0.0.0 ads.example # note\n127.0.0.1\ttracker.test\nplain.example\n0.0.0.0 0.0.0.0\n::1 localhost\n"
-        val blocker = HostBlocker(HostBlocker.parse(lines.lineSequence()))
-        for (host in listOf("ads.example", "a.b.ads.example", "TRACKER.test", "plain.example", "x.doubleclick.net")) assertTrue(host, blocker.blocks(host))
-        for (host in listOf("example", "notads.example", "ads.example.org", "localhost", "")) assertFalse(host, blocker.blocks(host))
+    fun linksArePassedOnWithoutTracking() {
+        assertEquals("https://a.example/x?id=7", WebAddress.clean("https://a.example/x?utm_source=mail&id=7&fbclid=abc"))
+        assertEquals("https://a.example/x#part", WebAddress.clean("https://a.example/x?gclid=1#part"))
+        assertEquals("https://youtu.be/abc", WebAddress.clean("https://youtu.be/abc?si=share"))
+        assertEquals("https://a.example/x?si=1&a=%20b", WebAddress.clean("https://a.example/x?si=1&a=%20b"))
+        assertEquals("https://a.example/", WebAddress.clean("https://a.example/"))
     }
-
     @Test
     fun mediaIsRecognised_andNamedAfterThePageWhenTheFileNameSaysNothing() {
         assertEquals(MediaKind.VIDEO, MediaFinder.kindOf("https://a.example/v/clip.MP4?token=1"))

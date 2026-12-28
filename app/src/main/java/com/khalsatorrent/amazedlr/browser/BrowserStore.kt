@@ -21,6 +21,9 @@ data class BrowserData(
     val currentTab: Int = 0,
     /** Sites where ads are allowed. */
     val adsAllowed: Set<String> = emptySet(),
+    /** What the user chose to hide, by site. */
+    val hidden: Map<String, List<String>> = emptyMap(),
+    /** When the filter lists were last fetched. */
     val blockListAt: Long = 0L
 )
 
@@ -28,7 +31,14 @@ data class BrowserData(
 class BrowserStore(context: Context) {
     private val dir = File(context.applicationContext.filesDir, "browser").apply { mkdirs() }
     private val file = File(dir, "browser.json")
-    val blockList = File(dir, "blocklist.txt")
+
+    /** Where the filter lists are. */
+    val lists = File(dir, "lists").apply { mkdirs() }
+
+    init {
+        File(dir, "blocklist.txt").delete() // from before version 1.11
+    }
+
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val writer = Executors.newSingleThreadExecutor { Thread(it, "amaze-browser-store").apply { isDaemon = true } }
 

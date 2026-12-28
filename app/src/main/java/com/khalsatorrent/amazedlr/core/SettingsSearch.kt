@@ -42,7 +42,7 @@ object SettingsSearch {
         ),
         SettingsSection.SCAN_DEPTH to listOf(
             "lanes and proxies", "proxy", "proxies", "lanes", "candidates per scan",
-            "scan depth", "proxifly", "iplocate", "scan", "candidates"
+            "scan depth", "proxy lists", "scan", "candidates"
         ),
         SettingsSection.LANE_BEHAVIOR to listOf(
             "lanes and proxies", "proxy", "proxies", "lanes", "lane behavior",
@@ -75,7 +75,7 @@ object SettingsSearch {
         ),
         SettingsSection.ABOUT to listOf(
             "about", "version", "update", "updates", "github", "license", "project repo",
-            "proxifly", "iplocate", "yt-dlp", "video reader", "reset", "defaults"
+            "free lists", "yt-dlp", "video reader", "reset", "defaults"
         )
     )
 

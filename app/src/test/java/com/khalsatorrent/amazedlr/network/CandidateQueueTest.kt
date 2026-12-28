@@ -54,6 +54,42 @@ class CandidateQueueTest {
     }
 
     @Test
+    fun theMoreListsAProxyIsOn_theSoonerItIsTried() {
+        val queue = CandidateQueue(seed = 7L)
+        val all = many(2000, "socks5", "Proxifly", 10)
+        queue.offer(all)
+        for (list in listOf("IPLocate", "Databay", "Monosans")) queue.offer(all.take(100).map { it.copy(source = list) })
+        queue.offer(all.take(100).map { it.copy(source = "Monosans") }) // the same list again proves nothing
+        val often = all.take(100).map { it.url }.toSet()
+        assertTrue(queue.drain(120).count { it.url in often } > 80)
+    }
+
+    @Test
+    fun proxiesReachedOverTlsComeFirst_untilTheyDisappoint() {
+        val queue = CandidateQueue(seed = 5L)
+        queue.offer(many(3000, "socks4", "Databay", 10))
+        queue.offer(many(600, "https", "Proxifly", 60))
+        assertTrue(queue.drain(30).count { it.protocol == "https" } > 20)
+        repeat(200) { queue.report(queue.next()!!, quality = 0) }
+        assertTrue(queue.drain(50).count { it.protocol == "https" } < 45)
+    }
+
+    @Test
+    fun remembersWhatWorkedInEarlierSearches() {
+        fun offered(before: Map<String, CandidateQueue.Rate>) = CandidateQueue(seed = 9L, before).apply {
+            offer(many(3000, "socks5", "Proxifly", 10))
+            offer(many(3000, "http", "IPLocate", 20))
+        }
+        val first = offered(emptyMap())
+        repeat(300) {
+            val next = first.next()!!
+            first.report(next, quality = if (next.protocol == "http" && it % 10 == 0) 2 else 0)
+        }
+        val http = offered(first.results()).drain(200).count { it.protocol == "http" }
+        assertTrue("only $http of 200", http > 130)
+    }
+
+    @Test
     fun capsHostsWithManyPortsAndCrowdedNetworks() {
         val queue = CandidateQueue(seed = 2L)
         queue.offer((1..60).map { candidate("3.21.247.154", port = 1000 + it) })

@@ -3,10 +3,14 @@ package com.khalsatorrent.amazedlr.download
 import com.khalsatorrent.amazedlr.core.ProxyCandidate
 import com.khalsatorrent.amazedlr.network.ProxyBook
 import com.khalsatorrent.amazedlr.network.ScanOutcome
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -18,7 +22,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  * keeps looking for faster ones and lets them take the slowest places.
  *
  * Free proxies often tire after some seconds and recover. Those rest for a while and come
- * back, while one of the reserve takes over.
+ * back, while one of the reserve takes over. Three in four stop working within minutes, half
+ * of them for good. So the reserve is asked again and again whether it still works, and no
+ * lane gets a dead one. A useful one that broke may be found again, once [ProxyBook] lets it.
  */
 class ProxyFinder(
     private val lanes: Int,
@@ -30,6 +36,8 @@ class ProxyFinder(
     val enabled: Boolean = true,
     /** What the user wants, which may change at any time. */
     private val allowed: () -> Boolean = { true },
+    /** Whether a proxy still works. */
+    private val verify: suspend (ProxyCandidate) -> Boolean = { true },
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L }
 ) : ProxySupply {
     class Request(
@@ -47,6 +55,10 @@ class ProxyFinder(
     /** Proxies at work, with the speed they deliver right now. */
     private val working = HashMap<String, ProxyCandidate>()
     private val used = HashSet<String>()
+
+    /** When each proxy in the reserve last worked, and those that did not answer once. */
+    private val seenAt = HashMap<String, Long>()
+    private val doubtful = HashSet<String>()
 
     /** Tired proxies, and how often each has tired. */
     private class Resting(val proxy: ProxyCandidate, val until: Long)
@@ -96,6 +108,43 @@ class ProxyFinder(
 
     suspend fun run() {
         if (!enabled) return
+        coroutineScope {
+            val checking = launch { keepFresh() }
+            fill()
+            checking.cancel()
+        }
+    }
+
+    private suspend fun keepFresh() {
+        while (true) {
+            delay(tuning.reviewMs / 2)
+            if (!wanted) continue
+            val now = nowMs()
+            val old = synchronized(lock) { ready.filter { now - (seenAt[it.url] ?: 0L) > tuning.freshMs }.take(CHECKS_AT_ONCE) }
+            if (old.isEmpty()) continue
+            val gone = coroutineScope { old.map { proxy -> async { proxy.takeIf { !verify(it) } } }.awaitAll() }.filterNotNull()
+            // When none answers, it may be the phone's own network: then only the second time counts.
+            val sure = gone.size < old.size
+            synchronized(lock) {
+                for (proxy in old) if (proxy !in gone) {
+                    seenAt[proxy.url] = nowMs()
+                    doubtful.remove(proxy.url)
+                    val place = ready.indexOf(proxy)
+                    val news = book.alive(proxy.url)
+                    if (place >= 0 && news != null) ready[place] = proxy.copy(workedSince = news.workedSince, workedUntil = news.workedUntil)
+                }
+            }
+            for (proxy in gone) {
+                val drop = synchronized(lock) {
+                    ((sure || !doubtful.add(proxy.url)) && ready.remove(proxy)).also { if (it) used.remove(proxy.url) }
+                }
+                if (drop) book.broke(proxy.url)
+            }
+            if (gone.isNotEmpty()) changed()
+        }
+    }
+
+    private suspend fun fill() {
         var round = 0
         var emptyRounds = 0
         try {
@@ -147,18 +196,19 @@ class ProxyFinder(
         if (book.isBusy(proxy.url)) return false
         synchronized(lock) {
             used.add(proxy.url)
+            seenAt[proxy.url] = nowMs()
             ready.add(proxy)
         }
         changed()
         return true
     }
 
-    /** The fastest proxy ready, preferring a network that no other lane uses. */
+    /** The best proxy ready, preferring one that is not in doubt and a network that no other lane uses. */
     override fun take(): ProxyCandidate? = synchronized(lock) {
         if (!wanted) return null
         wake()
         val networks = working.values.mapTo(HashSet()) { networkOf(it) }
-        val best = ready.filter(::fastEnough).sortedWith(compareBy({ networkOf(it) in networks }, { -it.speedMbps }))
+        val best = ready.filter(::fastEnough).sortedWith(compareBy({ it.url in doubtful }, { networkOf(it) in networks }, { -ProxyBook.worth(it) }))
         // Another download may have taken one meanwhile.
         best.firstOrNull { ready.remove(it); book.reserve(it.url) }?.also { working[it.url] = it }
     }.also { if (it != null) changed() }
@@ -167,6 +217,7 @@ class ProxyFinder(
         synchronized(lock) {
             val before = working[proxy.url] ?: return
             working[proxy.url] = before.copy(speedMbps = before.speedMbps * 0.5 + mbps * 0.5)
+            seenAt[proxy.url] = nowMs()
         }
         book.worked(proxy, mbps)
     }
@@ -205,7 +256,10 @@ class ProxyFinder(
     }
 
     override fun retire(proxy: ProxyCandidate, reason: String, bytes: Long) {
-        synchronized(lock) { working.remove(proxy.url) }
+        synchronized(lock) {
+            working.remove(proxy.url)
+            if (bytes >= tuning.usefulBytes) used.remove(proxy.url)
+        }
         book.broke(proxy.url)
         book.release(proxy.url)
         onRetired(proxy, reason, bytes)
@@ -232,6 +286,7 @@ class ProxyFinder(
     private companion object {
         /** A proxy has to be this much faster to take another one's place. */
         const val BETTER = 1.3
+        const val CHECKS_AT_ONCE = 6
     }
 }
 
@@ -250,5 +305,7 @@ data class FinderTuning(
     val wantedMbps: Double = 4.0,
     val improveCount: Int = 2,
     val improvePauseMs: Long = 20_000L,
-    val reviewMs: Long = 10_000L
+    val reviewMs: Long = 10_000L,
+    /** A proxy in the reserve is asked again after this time. */
+    val freshMs: Long = 45_000L
 )

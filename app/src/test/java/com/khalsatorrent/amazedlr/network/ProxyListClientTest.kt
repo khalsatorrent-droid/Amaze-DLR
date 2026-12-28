@@ -40,6 +40,13 @@ class ProxyListClientTest {
     }
 
     @Test
+    fun parseCountryFeed_readsTheCountry() {
+        val list = ProxyListClient().parseCountryFeed("5.6.7.8:3128:Germany\n10.0.0.1:80:Home\nnonsense\n9.9.9.9:1080\n", "http", "hideip.me")
+        assertEquals(listOf("5.6.7.8" to "Germany", "9.9.9.9" to null), list.map { it.host to it.country })
+        assertTrue(list.all { it.source == "hideip.me" })
+    }
+
+    @Test
     fun parsePlainFeed_neverTakesPrivateAddresses() {
         val body = listOf("192.168.1.1", "10.0.0.7", "172.16.0.1", "127.0.0.1", "169.254.1.1", "100.64.0.1", "0.0.0.0", "224.0.0.1", "8.8.8.8")
             .joinToString("\n") { "$it:8080" }

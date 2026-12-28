@@ -54,6 +54,18 @@ class ProxyBookTest {
     }
 
     @Test
+    fun proxiesThatLastComeBeforeFasterOnes() {
+        book.worked(proxy("lasting"), 2.0)
+        repeat(3) { minutes(4); book.alive(proxy("lasting").url) }
+        book.worked(proxy("fast"), 4.0)
+        assertEquals(listOf("lasting", "fast"), book.candidates("x").map { it.host })
+        book.broke(proxy("lasting").url)
+        minutes(6)
+        assertEquals("known, but its good record is gone", listOf("fast", "lasting"), book.candidates("x").map { it.host })
+        assertEquals(listOf("fast"), book.working().map { it.host })
+    }
+
+    @Test
     fun aGoodProxyIsForgottenOnlyAfterFailingAgainAndAgain() {
         fun fails() { book.dead(proxy("a").url); book.answered() }
         book.worked(proxy("a"), 2.0)

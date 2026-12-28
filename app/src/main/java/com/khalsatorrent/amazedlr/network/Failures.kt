@@ -23,6 +23,7 @@ class FatalTransferException(message: String) : IOException(message)
 
 /** Short, groupable reasons without addresses or links, for the log and the lane display. */
 object Failures {
+    const val WRONG_CERTIFICATE = "wrong certificate"
     private val links = Regex("""https?://\S+""")
     private val addresses = Regex("""/?\d{1,3}(\.\d{1,3}){3}(:\d+)?""")
     private val connectCode = Regex("""CONNECT: (\d{3})""")
@@ -37,7 +38,7 @@ object Failures {
             error is UnknownHostException -> "unknown host"
             error is ConnectException -> if (message.contains("refused", true)) "connection refused" else "could not connect"
             error is SSLException ->
-                if (generateSequence<Throwable>(error) { it.cause }.any { it is CertificateException }) "wrong certificate" else "TLS failed"
+                if (generateSequence<Throwable>(error) { it.cause }.any { it is CertificateException }) WRONG_CERTIFICATE else "TLS failed"
             error is EOFException || message.contains("unexpected end of stream") -> "connection closed"
             message.contains("reset", true) || message.contains("broken pipe", true) -> "connection reset"
             connectCode.containsMatchIn(message) -> "proxy answered ${connectCode.find(message)!!.groupValues[1]}"

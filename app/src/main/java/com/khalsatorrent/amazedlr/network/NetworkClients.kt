@@ -93,7 +93,8 @@ object NetworkClients {
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(6, TimeUnit.SECONDS)
         .writeTimeout(6, TimeUnit.SECONDS)
-        .callTimeout(10, TimeUnit.SECONDS)
+        // Nine of ten good ones need less than 6 seconds.
+        .callTimeout(7, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false)
         .build()
 

@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.History
@@ -58,7 +59,9 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -201,7 +204,7 @@ internal fun BrowserPanels(
                         QuickAction(Icons.AutoMirrored.Rounded.ArrowForward, "Forward", tab.canGoForward) { browser.forward(); close() }
                         QuickAction(if (tab.progress < 1f) Icons.Rounded.Close else Icons.Rounded.Refresh, if (tab.progress < 1f) "Stop" else "Reload") { browser.reload(); close() }
                         QuickAction(if (saved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, if (saved) "Saved" else "Save") { browser.store.toggleBookmark(tab.url, tab.name) }
-                        QuickAction(Icons.Rounded.Share, "Share") { share(context, tab.url); close() }
+                        QuickAction(Icons.Rounded.Share, "Share") { share(context, WebAddress.clean(tab.url)); close() }
                         QuickAction(Icons.Rounded.Home, "Start") { browser.goToStart(); close() }
                     }
                     Spacer(Modifier.height(Spacing.sm))
@@ -220,8 +223,11 @@ internal fun BrowserPanels(
                         MenuRow(Icons.Rounded.Shield, "Block ads on this site", detail = if (tab.blocked > 0) "${tab.blocked} blocked on this page" else null, checked = !browser.adsAllowedHere()) {
                             browser.toggleAdsForSite(); close()
                         }
+                        if (browser.canPick) MenuRow(Icons.Rounded.TouchApp, "Hide something on this page", detail = "Tap it, and it stays away") { close(); browser.startPicking() }
+                        val count = browser.hiddenHere()
+                        if (count > 0) MenuRow(Icons.Rounded.Visibility, "Show what you hid here", detail = "$count hidden on this site") { browser.showHidden(); close() }
                     }
-                    MenuRow(Icons.Rounded.ContentCopy, "Copy link") { copy(context, tab.url); close() }
+                    MenuRow(Icons.Rounded.ContentCopy, "Copy link") { copy(context, WebAddress.clean(tab.url)); close() }
                     MenuRow(Icons.Rounded.PictureAsPdf, "Print or save as PDF") { close(); browser.print() }
                 }
                 MenuRow(Icons.Rounded.Tune, "Browser settings") { show(BrowserPanel.SETTINGS) }
@@ -308,8 +314,14 @@ internal fun BrowserPanels(
                     }
                 }
                 Spacer(Modifier.height(Spacing.sm))
-                MenuRow(Icons.Rounded.Shield, "Block ads and trackers", detail = "${"%,d".format(browser.blocker.size)} known hosts, updated weekly", checked = settings.blockAds) {
+                val listsFrom = data.blockListAt.takeIf { it > 0L }?.let { ", updated " + Format.formatDate(it) }.orEmpty()
+                MenuRow(Icons.Rounded.Shield, "Block ads and trackers", detail = "${"%,d".format(browser.filter.size)} rules$listsFrom", checked = settings.blockAds) {
                     onSettingsChange(settings.copy(blockAds = !settings.blockAds))
+                }
+                if (settings.blockAds) {
+                    MenuRow(Icons.Rounded.Cookie, "Hide cookie banners", detail = "Closes most \"We use cookies\" messages. A few sites may need them.", checked = settings.hideCookieNotices) {
+                        onSettingsChange(settings.copy(hideCookieNotices = !settings.hideCookieNotices))
+                    }
                 }
                 MenuRow(Icons.AutoMirrored.Rounded.OpenInNew, "Block pop-ups", checked = settings.blockPopups) { onSettingsChange(settings.copy(blockPopups = !settings.blockPopups)) }
                 Spacer(Modifier.height(Spacing.md))
@@ -396,8 +408,8 @@ internal fun BrowserPrompts(browser: Browser, onDownload: (DownloadRequest) -> U
                 MenuRow(Icons.Rounded.Add, "Open in new tab") { browser.newTab(link, browser.current.private); close() }
                 MenuRow(Icons.AutoMirrored.Rounded.OpenInNew, "Open in background") { browser.newTab(link, browser.current.private, show = false); close() }
                 MenuRow(Icons.Rounded.Download, "Download link") { browser.offer(browser.current, link) }
-                MenuRow(Icons.Rounded.ContentCopy, "Copy link") { copy(context, link); close() }
-                MenuRow(Icons.Rounded.Share, "Share link") { share(context, link); close() }
+                MenuRow(Icons.Rounded.ContentCopy, "Copy link") { copy(context, WebAddress.clean(link)); close() }
+                MenuRow(Icons.Rounded.Share, "Share link") { share(context, WebAddress.clean(link)); close() }
             }
             prompt.image?.let { image -> MenuRow(Icons.Rounded.Image, "Download picture") { browser.offer(browser.current, image) } }
             if (link == null && prompt.image == null) Hint("Nothing to do with this link")

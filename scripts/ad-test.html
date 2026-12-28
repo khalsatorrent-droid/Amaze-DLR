@@ -1,0 +1,116 @@
+<!doctype html>
+<!-- What pages do to find out whether ads are blocked. scripts/app-check.py serves it and reads the answers. -->
+<html>
+<head>
+<title>Ad test</title>
+<meta name="viewport" content="width=device-width">
+<script>var windowAtStart = Object.getOwnPropertyNames(window);</script>
+<script src="/ads.js"></script>
+<style>.adsbox { min-height: 20px } #slot { height: 250px; width: 300px } #real { height: 100px }</style>
+</head>
+<body style="font-size:20px">
+<h1>Ad test</h1>
+<p id="state">Working…</p>
+<div id="content">The article itself.</div>
+<!-- Things a person should not see. -->
+<div id="slot"><ins class="adsbygoogle" id="ins" style="display:block;width:300px;height:250px;background:#c00" data-ad-client="ca-pub-1" data-ad-slot="1">AD SLOT</ins></div>
+<div class="ad-banner-container" id="real" style="background:#c00"><a href="/second">ADVERTISEMENT</a></div>
+<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js" onload="tagLoad='loaded'" onerror="tagLoad='error'"></script>
+<script>(adsbygoogle = window.adsbygoogle || []).push({});</script>
+<script async src="https://securepubads.g.doubleclick.net/tag/js/gpt.js" onload="gptLoad='loaded'" onerror="gptLoad='error'"></script>
+<script async src="https://www.google-analytics.com/analytics.js" onload="gaLoad='loaded'" onerror="gaLoad='error'"></script>
+<script src="/lib/fab.js"></script>
+<script src="/lib/bab.js"></script>
+<script>
+var results = [];
+function note(name, clean, detail) { results.push({name: name, clean: !!clean, detail: String(detail).slice(0, 300)}); }
+function later(ms) { return new Promise(function (go) { setTimeout(go, ms); }); }
+function native(f, name) {
+  var text = Function.prototype.toString.call(f);
+  return text === 'function ' + name + '() { [native code] }' && String(f) === text && f.name === name && !('prototype' in f);
+}
+function measure(el) {
+  var s = getComputedStyle(el), r = el.getBoundingClientRect();
+  return {h: el.offsetHeight, w: el.offsetWidth, ch: el.clientHeight, p: !!el.offsetParent, d: s.display, v: s.getPropertyValue('visibility'), d2: s.getPropertyValue('display'), rh: Math.round(r.height), n: el.getClientRects().length};
+}
+function shown(m) { return m.h > 0 && m.w > 0 && m.ch > 0 && m.p && m.d !== 'none' && m.d2 !== 'none' && m.v === 'visible' && m.rh > 0 && m.n > 0; }
+function bait(names, style, tag) {
+  var el = document.createElement(tag || 'div');
+  el.className = names; el.innerHTML = '&nbsp;'; el.setAttribute('style', style || '');
+  document.body.appendChild(el);
+  return el;
+}
+async function run() {
+  await new Promise(function (go) { document.readyState === 'complete' ? go() : addEventListener('load', go); });
+  // Elements with names that every ad blocker hides.
+  var baits = {
+    'bait adsbox': bait('adsbox'),
+    'bait many names': bait('ad ads adsbox doubleclick ad-placement ad-placeholder adbadge BannerAd'),
+    'bait 1px away': bait('pub_300x250 pub_300x250m pub_728x90 text-ad textAd text_ad text_ads text-ads text-ad-links', 'width:1px!important;height:1px!important;position:absolute!important;left:-10000px!important;top:-1000px!important;'),
+    'bait in the lists': bait('ad_banner adban Textads ad-block-container ad-300x250', 'height:20px;width:20px'),
+    'bait ad-banner': bait('ad-banner banner_ad sponsored-ad', 'position:absolute;left:-999px;height:10px;width:10px'),
+    'bait ins': bait('adsbygoogle', 'display:block;height:5px;width:5px', 'ins')
+  };
+  await later(1500);
+  for (var name in baits) { var m = measure(baits[name]); note(name, shown(m), JSON.stringify(m)); }
+  var real = measure(document.getElementById('real')); note('own ad box measured', shown(real) && real.h === 100, JSON.stringify(real));
+  var ins = measure(document.getElementById('ins')); note('adsense box measured', shown(ins), JSON.stringify(ins));
+  note('checkVisibility', !document.getElementById('real').checkVisibility || document.getElementById('real').checkVisibility(), 'own ad box');
+  // Requests.
+  note('adsense script', window.tagLoad === 'loaded', window.tagLoad);
+  note('adsense answered', window.adsbygoogle && window.adsbygoogle.loaded === true, 'loaded=' + (window.adsbygoogle && window.adsbygoogle.loaded));
+  note('adsense marked the box', document.getElementById('ins').getAttribute('data-adsbygoogle-status') === 'done', document.getElementById('ins').outerHTML);
+  note('gpt script', window.gptLoad === 'loaded' && window.googletag && googletag.apiReady === true, window.gptLoad);
+  note('analytics script', window.gaLoad === 'loaded', window.gaLoad);
+  note('own ads.js ran', window.canRunAds === true, window.canRunAds);
+  for (var mode of ['no-cors', 'cors']) {
+    try {
+      var r = await fetch('https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js', {mode: mode});
+      var text = mode === 'cors' ? await r.text() : '-';
+      note('fetch ' + mode, mode === 'cors' ? r.ok && r.status === 200 && text.length > 0 : r.type === 'opaque', r.type + ' ' + r.status + ' ' + text.length);
+    } catch (e) { note('fetch ' + mode, false, e); }
+  }
+  await new Promise(function (go) {
+    var x = new XMLHttpRequest(); x.open('GET', 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js');
+    x.onloadend = function () { note('xhr', x.status === 200, x.status + ' ' + x.responseText.length); go(); }; x.send();
+  });
+  await new Promise(function (go) {
+    var i = new Image(); i.onload = function () { note('ad picture', true, i.naturalWidth + 'x' + i.naturalHeight); go(); }; i.onerror = function () { note('ad picture', false, 'error'); go(); };
+    i.src = 'https://ad.doubleclick.net/ddm/ad/x.gif?' + Math.random(); });
+  // Traces of the app itself.
+  var frame = document.createElement('iframe'); document.body.appendChild(frame);
+  var fresh = Object.getOwnPropertyNames(frame.contentWindow), odd = windowAtStart.filter(function (n) { return fresh.indexOf(n) < 0 && !/^\d+$|^windowAtStart$/.test(n); });
+  note('no strange names', !odd.length, odd.join(','));
+  var all = windowAtStart.concat(fresh).filter(function (n) { return /amaze|adblock|scriptlet/i.test(n); });
+  note('no app names', !all.length, all.join(','));
+  note('frame has no strange names', !fresh.filter(function (n) { return !(n in window); }).length, fresh.filter(function (n) { return !(n in window); }).join(','));
+  var spot = Object.getOwnPropertyDescriptor;
+  note('fetch is native', native(fetch, 'fetch'), Function.prototype.toString.call(fetch).slice(0, 90));
+  note('xhr is native', native(XMLHttpRequest.prototype.send, 'send') && native(XMLHttpRequest.prototype.open, 'open'), String(XMLHttpRequest.prototype.send).slice(0, 90));
+  note('click is native', native(HTMLElement.prototype.click, 'click'), String(HTMLElement.prototype.click).slice(0, 90));
+  note('createObjectURL is native', native(URL.createObjectURL, 'createObjectURL'), String(URL.createObjectURL).slice(0, 90));
+  note('getComputedStyle is native', native(getComputedStyle, 'getComputedStyle'), String(getComputedStyle).slice(0, 90));
+  note('offsetHeight is native', Function.prototype.toString.call(spot(HTMLElement.prototype, 'offsetHeight').get) === 'function get offsetHeight() { [native code] }', String(spot(HTMLElement.prototype, 'offsetHeight').get).slice(0, 90));
+  note('toString is native', native(Function.prototype.toString, 'toString'), String(Function.prototype.toString).slice(0, 90));
+  note('other frame agrees', /\[native code\]/.test(frame.contentWindow.Function.prototype.toString.call(fetch)) && /\[native code\]/.test(frame.contentWindow.Function.prototype.toString.call(Function.prototype.toString)), frame.contentWindow.Function.prototype.toString.call(fetch).slice(0, 90));
+  var error = ''; try { Object.create(Function.prototype.toString).toString(); } catch (e) { error = e.name; }
+  note('toString complains as usual', error === 'TypeError', error);
+  note('no strange styles', !document.adoptedStyleSheets.length && !document.querySelector('style:not(head > style)'), document.adoptedStyleSheets.length + ' adopted');
+  var head = await (await fetch('/headers')).json();
+  note('not named a WebView', !/webview|; wv/i.test(JSON.stringify(head)) && !/webview/i.test(JSON.stringify(navigator.userAgentData || {})), (head['sec-ch-ua'] || '') + ' | ' + JSON.stringify(navigator.userAgentData || {}));
+  // Well known detectors.
+  for (var lib of ['FuckAdBlock', 'BlockAdBlock']) await new Promise(function (go) {
+    if (!window[lib]) return go(); // served only when somebody has put them there
+    var one = new window[lib]({checkOnLoad: false, resetOnEnd: true, loopCheckTime: 50, loopMaxNumber: 5});
+    one.onDetected(function () { note(lib, false, 'detected'); go(); }).onNotDetected(function () { note(lib, true, 'not detected'); go(); });
+    one.check(false);
+  });
+  var bad = results.filter(function (r) { return !r.clean; });
+  document.title = head['X-Requested-With'] ? 'Requests name ' + head['X-Requested-With'] : 'Ad test';
+  document.getElementById('state').textContent = bad.length ? bad.length + ' of ' + results.length + ' tricks noticed the blocker' : 'No trick noticed the blocker';
+  await fetch('/report', {method: 'POST', body: JSON.stringify(results)});
+}
+run().catch(function (e) { note('test page', false, e && e.stack || e); document.getElementById('state').textContent = 'broken'; fetch('/report', {method: 'POST', body: JSON.stringify(results)}); });
+</script>
+</body>
+</html>

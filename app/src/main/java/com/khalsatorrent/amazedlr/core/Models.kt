@@ -147,7 +147,10 @@ data class ProxyCandidate(
     val latencyMs: Long = 0,
     val lastTestedAt: Long = 0,
     /** Failed re-tests since this proxy last passed; it leaves the pool after two. */
-    val failures: Int = 0
+    val failures: Int = 0,
+    /** From when to when it has worked whenever it was asked. Those that last are rare and worth more than fast ones. */
+    val workedSince: Long = 0,
+    val workedUntil: Long = 0
 ) {
     val displayHost: String
         get() = "$host:$port"
@@ -163,7 +166,7 @@ data class ProxyScanState(
     val target: Int = 0,
     val elapsedMs: Long = 0,
     val message: String? = null,
-    val source: String = "Proxifly + IPLocate",
+    val source: String = "Free proxy lists",
     val finishedAt: Long? = null
 ) {
     val bestSpeedMbps: Double
@@ -194,6 +197,8 @@ data class AppSettings(
     val logging: Boolean = true,
     val searchEngine: String = "google",
     val blockAds: Boolean = true,
+    /** Uses two more filter lists, against "We use cookies" banners. */
+    val hideCookieNotices: Boolean = false,
     val blockPopups: Boolean = true,
     /** Downloads running at the same time. */
     val maxActive: Int = 3,

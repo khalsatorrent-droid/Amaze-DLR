@@ -10,9 +10,9 @@ import android.os.Build
 import android.view.textclassifier.TextClassifier
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.khalsatorrent.amazedlr.browser.AdFilter
 import com.khalsatorrent.amazedlr.browser.Browser
 import com.khalsatorrent.amazedlr.browser.BrowserStore
-import com.khalsatorrent.amazedlr.browser.HostBlocker
 import com.khalsatorrent.amazedlr.browser.PageWatcher
 import com.khalsatorrent.amazedlr.core.AppLog
 import com.khalsatorrent.amazedlr.core.AppSettings
@@ -23,8 +23,8 @@ import com.khalsatorrent.amazedlr.core.DownloadRequest
 import com.khalsatorrent.amazedlr.core.Format
 import com.khalsatorrent.amazedlr.download.DownloadAlarms
 import com.khalsatorrent.amazedlr.download.DownloadManager
-import com.khalsatorrent.amazedlr.network.BlockListClient
 import com.khalsatorrent.amazedlr.network.DirectProbe
+import com.khalsatorrent.amazedlr.network.FilterLists
 import com.khalsatorrent.amazedlr.platform.DownloadIntents
 import com.khalsatorrent.amazedlr.sites.Site
 import com.khalsatorrent.amazedlr.sites.SiteLoginNeeded
@@ -38,6 +38,9 @@ import com.khalsatorrent.amazedlr.ui.screens.DownloadActions
 import com.khalsatorrent.amazedlr.update.Updater
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -105,8 +108,11 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     val browser by lazy {
-        Browser(application, BrowserStore(application), { settings.value }, { say(it) }).also { browser ->
-            loadBlockList(browser)
+        Browser(
+            application, BrowserStore(application), { settings.value }, { say(it) },
+            { text, action, then -> _messages.trySend(Notice(text, action, then)) }
+        ).also { browser ->
+            loadFilterLists(browser)
             browser.savePiece = { piece -> savePiece(piece, browser.current.url) }
         }
     }
@@ -125,18 +131,27 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
         manager.startDue()
     }
 
-    /** Uses the saved list at once and fetches a new one when it is older than a week. */
-    private fun loadBlockList(browser: Browser) {
+    /** Uses the saved filter lists at once and fetches new ones when they are some days old. */
+    private fun loadFilterLists(browser: Browser) {
         browserUsed = true
+        val folder = browser.store.lists
         viewModelScope.launch(Dispatchers.IO) {
-            val file = browser.store.blockList
-            fun load() = runCatching { file.useLines { HostBlocker(it) } }.getOrNull()?.let { browser.blocker = it }
-            if (file.exists()) load()
-            if (System.currentTimeMillis() - browser.store.data.value.blockListAt < BLOCK_LIST_MAX_AGE_MS && file.exists()) return@launch
-            val names = BlockListClient.fetch() ?: return@launch
-            runCatching { file.writeText(names.joinToString("\n")) }.onSuccess {
-                browser.store.change { it.copy(blockListAt = System.currentTimeMillis()) }
+            settings.map { it.hideCookieNotices }.distinctUntilChanged().collectLatest { withCookieNotices ->
+                val wanted = FilterLists.wanted(withCookieNotices)
+                fun load() {
+                    val (trackers, ads) = wanted.filter { FilterLists.fileOf(folder, it).exists() }.partition(FilterLists::isAboutTrackers)
+                    if (ads.isEmpty()) return browser.useFilter(null)
+                    fun lines(list: String) = AdFilter.Lines { each -> FilterLists.fileOf(folder, list).forEachLine(action = each) }
+                    browser.useFilter(runCatching { AdFilter(ads.map(::lines), trackers.map(::lines)) }.getOrNull())
+                }
                 load()
+                val old = System.currentTimeMillis() - browser.store.data.value.blockListAt > LISTS_MAX_AGE_MS
+                val needed = wanted.filter { old || !FilterLists.fileOf(folder, it).exists() }
+                if (needed.isEmpty()) return@collectLatest
+                val fetched = needed.count { FilterLists.fetch(it, folder) }
+                // When one is missing, the next start tries again.
+                if (fetched == needed.size) browser.store.change { it.copy(blockListAt = System.currentTimeMillis()) }
+                if (fetched > 0) load()
             }
         }
     }
@@ -523,6 +538,6 @@ class AmazeViewModel(application: Application) : AndroidViewModel(application) {
         /** Label of links copied in this app, which are not offered back. */
         const val OWN_CLIP = "Amaze DLR"
         const val LAST_COPIED = "last_copied"
-        const val BLOCK_LIST_MAX_AGE_MS = 7L * 24 * 3_600_000L
+        const val LISTS_MAX_AGE_MS = 3L * 24 * 3_600_000L
     }
 }

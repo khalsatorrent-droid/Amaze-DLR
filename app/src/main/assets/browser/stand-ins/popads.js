@@ -1,0 +1,1 @@
+window.PopAds = window.popns = {};
