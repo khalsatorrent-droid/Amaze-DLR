@@ -38,6 +38,13 @@ class SettingsSearchTest {
     }
 
     @Test
+    fun powerSavingFindsBoost() {
+        for (query in listOf("power saving", "battery saver")) {
+            assertEquals(setOf(SettingsSection.BOOST), SettingsSearch.visibleSections(query, useProxies = true))
+        }
+    }
+
+    @Test
     fun networkFindsBoostAndDownloadHours() {
         val shown = SettingsSearch.visibleSections("network", useProxies = false)
         assertEquals(setOf(SettingsSection.BOOST, SettingsSection.DOWNLOAD_HOURS), shown)

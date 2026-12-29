@@ -398,11 +398,7 @@ fun SettingsScreen(
                 SettingsCard(title = "Boost", icon = Icons.Rounded.Bolt, tint = palette.accent) {
                     ToggleRow(
                         title = "Wi-Fi and mobile data together",
-                        subtitle = if (BoostLimit.isUnlimited(settings.boostLimitMb)) {
-                            "Mobile data adds to Wi-Fi for more speed and has no cap. Boost still pauses while roaming, on a VPN, and with Data Saver or battery saver on. It uses mobile data and battery."
-                        } else {
-                            "Mobile data adds to Wi-Fi for more speed. Boost stops at your limit, while roaming, on a VPN and with Data Saver on. It uses mobile data and battery."
-                        },
+                        subtitle = BoostLimit.intro(settings.boostLimitMb, settings.boostInBatterySaver),
                         checked = settings.boost,
                         onChange = { onSettingsChange(settings.copy(boost = it)) }
                     )
@@ -457,6 +453,15 @@ fun SettingsScreen(
                             text = BoostLimit.note(settings.boostLimitMb, settings.boostMonthly),
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.textSecondary
+                        )
+                        Spacer(Modifier.height(Spacing.md))
+                        DividerLine(palette)
+                        Spacer(Modifier.height(Spacing.sm))
+                        ToggleRow(
+                            title = "Also with battery saver on",
+                            subtitle = "Keeps Boost going in power saving mode. The battery drains faster.",
+                            checked = settings.boostInBatterySaver,
+                            onChange = { onSettingsChange(settings.copy(boostInBatterySaver = it)) }
                         )
                         val statusLines = boostText.trim().lines().filter { it.isNotBlank() }
                         if (statusLines.isNotEmpty()) {

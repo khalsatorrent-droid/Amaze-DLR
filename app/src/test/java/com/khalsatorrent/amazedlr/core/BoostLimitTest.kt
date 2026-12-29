@@ -39,6 +39,18 @@ class BoostLimitTest {
     }
 
     @Test
+    fun theIntroNamesOnlyWhatReallyPausesBoost() {
+        assertEquals(
+            "Mobile data adds to Wi-Fi for more speed. Boost pauses at your limit, while roaming, on a VPN, with Data Saver on and with battery saver on. It uses mobile data and battery.",
+            BoostLimit.intro(1024, inBatterySaver = false)
+        )
+        assertEquals(
+            "Mobile data adds to Wi-Fi for more speed. Boost pauses while roaming, on a VPN and with Data Saver on. It uses mobile data and battery.",
+            BoostLimit.intro(0, inBatterySaver = true)
+        )
+    }
+
+    @Test
     fun usageLineSaysUnlimitedInsteadOfOmittingTheLimit() {
         val unlimited = BoostLimit.usage(150L * 1024 * 1024, 0, monthly = false)
         assertTrue(unlimited, unlimited.contains("150.0 MB"))

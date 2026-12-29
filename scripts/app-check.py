@@ -269,7 +269,7 @@ def mobile_state():
 
 
 def boost():
-    """Wi-Fi and mobile data together. The emulator has both."""
+    """Wi-Fi and mobile data together, with battery saver on. The emulator has both."""
     print("   networks: " + " ".join(re.findall(r"type: \w+", adb("shell", "dumpsys", "connectivity", "networks")))[:200])
     tap("^Settings$")
     scroll_to("Wi-Fi and mobile data together")
@@ -279,6 +279,12 @@ def boost():
     time.sleep(1)
     see("Mobile data limit")
     see("Starts with the next download|Using Wi-Fi")
+    adb("shell", "dumpsys", "battery", "unplug")  # there is no battery saver while the phone charges
+    adb("shell", "cmd", "power", "set-mode", "1")
+    see("Paused by battery saver")
+    shot("boost-battery-saver")
+    tap("Also with battery saver on")
+    see("Starts with the next download")
     shot("boost")
     Slow.most = 0
     began = time.time()
@@ -295,6 +301,10 @@ def boost():
     print("   " + "\n   ".join(line[:220] for line in log[-14:]))
     if not any("uses mobile data" in line for line in log):
         failures.append("mobile data was not used")
+    if adb("shell", "settings", "get", "global", "low_power").strip() != "1":
+        failures.append("battery saver was not on during the download")
+    adb("shell", "cmd", "power", "set-mode", "0")
+    adb("shell", "dumpsys", "battery", "reset")
     tap("^Settings$")
     scroll_to("Used today|used today")
     see("Used today|used today")

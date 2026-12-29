@@ -4,6 +4,11 @@ Write what is new under "Unreleased". The Release workflow turns it into the not
 
 ## Unreleased
 
+## 1.11.1
+
+- **Boost with battery saver on:** a new switch in Settings under Boost keeps mobile data and Wi-Fi together in power saving mode. It is off at first, because it uses more battery.
+- Boost now says whether battery saver or Data Saver is pausing it.
+
 ## 1.11.0
 
 **Ads stay away, and pages do not notice.**

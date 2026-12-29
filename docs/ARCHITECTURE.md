@@ -151,7 +151,7 @@ PROBING ── DirectProbe (direct, 1-byte Range) ──► metadata, Range supp
 **Boost (`MobileData`)** adds lanes over mobile data, starting with one next to the direct Wi-Fi lane and growing up to 12 per download when each adds speed, numbered after the usual ones.
 
 - `LaneScheduler` sees them through `MobileRoute` and keeps a `Group` for each way out: bytes, open connections, refusals, and how many the server has accepted. `tune` finds the right number of lanes for each group on its own, because a limit per address counts separately for Wi-Fi and mobile data.
-- `MobileData` asks Android for the mobile network when a download starts and gives it back 30 seconds after the last one. Its connections use that network's sockets and DNS. All of them end at once when Wi-Fi goes, a VPN or a saver starts, the phone roams or gets hot, or the user switches Boost off.
+- `MobileData` asks Android for the mobile network when a download starts and gives it back 30 seconds after the last one. Its connections use that network's sockets and DNS. All of them end at once when Wi-Fi goes, a VPN or Data Saver starts, battery saver starts (unless `boostInBatterySaver` is on), the phone roams or gets hot, or the user switches Boost off.
 - `MobileBudget` hands out the user's limit in pieces of 8 MB before they are used and adds 3% for what the network itself needs, so the limit cannot be passed by connections that are still running.
 - A link that is refused over mobile data (401, 403, 404, 410) before it brought a byte is tied to the Wi-Fi address; mobile data is then left out for this download.
 - The rules are modelled on the Boost mode of [Maglev](https://github.com/Kaos599/Maglev) (GPL-3.0).

@@ -185,6 +185,8 @@ data class AppSettings(
     val boost: Boolean = false,
     val boostLimitMb: Int = 1024,
     val boostMonthly: Boolean = false,
+    /** Boost normally pauses while Android's battery saver is on. */
+    val boostInBatterySaver: Boolean = false,
     /** Download only while the phone charges, or only between two times, in minutes after midnight. */
     val onlyCharging: Boolean = false,
     val onlyHours: Boolean = false,

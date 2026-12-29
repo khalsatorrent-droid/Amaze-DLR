@@ -18,6 +18,14 @@ object BoostLimit {
         else -> "${limitMb / 1024} GB"
     }
 
+    /** What Boost does and when it pauses. */
+    fun intro(limitMb: Int, inBatterySaver: Boolean): String {
+        val pauses = listOfNotNull(
+            "at your limit".takeUnless { isUnlimited(limitMb) }, "while roaming", "on a VPN", "with Data Saver on", "with battery saver on".takeUnless { inBatterySaver }
+        )
+        return "Mobile data adds to Wi-Fi for more speed. Boost pauses ${pauses.dropLast(1).joinToString(", ")} and ${pauses.last()}. It uses mobile data and battery."
+    }
+
     /** Sentence under the limit choices that explains what the current choice does. */
     fun note(limitMb: Int, monthly: Boolean): String = if (isUnlimited(limitMb)) {
         "No cap on mobile data. Boost keeps using it while mobile data is available and nothing else pauses it."

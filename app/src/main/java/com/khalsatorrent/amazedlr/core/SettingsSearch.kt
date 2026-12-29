@@ -51,7 +51,7 @@ object SettingsSearch {
         SettingsSection.BOOST to listOf(
             "network and boost", "network", "boost", "mobile data", "wi-fi and mobile",
             "wifi and mobile", "unlimited", "no cap", "data limit", "data cap", "data usage",
-            "limit resets", "per day", "per month"
+            "limit resets", "per day", "per month", "battery saver", "power saving mode"
         ),
         SettingsSection.DOWNLOAD_HOURS to listOf(
             "network and boost", "network", "when downloads run", "wi-fi only", "wifi only",

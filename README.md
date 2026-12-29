@@ -120,7 +120,7 @@ If you need guaranteed proxy throughput, free public proxies are the wrong tool 
 - **Queue**: 1–10 downloads at a time, the rest wait in line. **Start later** at a chosen time, also after a restart of the phone.
 - **Automatic new attempts** after errors (four, over about 15 minutes) and when the network or Wi-Fi is back. A refusal such as "not found" is final.
 - **Speed limit** for all downloads together.
-- **Boost** (off by default): uses Wi-Fi and mobile data at the same time, with a limit per day or per month that you set, or **Unlimited** for no cap. Only for files, and never while roaming, on a VPN, or with Data Saver or battery saver on.
+- **Boost** (off by default): uses Wi-Fi and mobile data at the same time, with a limit per day or per month that you set, or **Unlimited** for no cap. Only for files, and never while roaming, on a VPN, or with Data Saver on. It also pauses with battery saver on, unless you allow it there.
 - **Only while charging** and **download hours**, for example 11 pm to 6 am. Downloads wait by themselves and go on when the time has come; "Start now" in a waiting one ignores the rule.
 - **Checks before it starts**: enough free space, and before a paused download goes on, whether the file behind the link is still the same.
 - **Many links at once**, one per line or shared from another app, with number ranges such as `photo[01-20].jpg`.

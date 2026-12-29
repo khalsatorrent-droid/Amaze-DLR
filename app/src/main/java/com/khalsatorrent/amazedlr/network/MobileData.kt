@@ -40,7 +40,8 @@ enum class BoostState(val text: String) {
     LIMIT("Paused: your limit is reached"),
     NO_WIFI("Works while you are on Wi-Fi"),
     VPN("Paused while a VPN is on"),
-    SAVER("Paused by Data Saver or battery saver"),
+    BATTERY_SAVER("Paused by battery saver"),
+    DATA_SAVER("Paused by Data Saver"),
     HOT("Paused because the phone is hot")
 }
 
@@ -49,7 +50,8 @@ enum class BoostState(val text: String) {
  *
  * Its rules follow the Boost mode of Maglev (github.com/Kaos599/Maglev, GPL-3.0):
  * mobile data is only held while something downloads, never while roaming, on a VPN or
- * with a saver on, and every connection over it ends the moment one of these changes.
+ * with Data Saver on, and with battery saver only when the user allows it. Every connection
+ * over it ends the moment one of these changes.
  * A connection is on the list of those to end before it is opened, not after.
  */
 class MobileData(context: Context, private val scope: CoroutineScope, private val settings: () -> AppSettings) {
@@ -119,12 +121,17 @@ class MobileData(context: Context, private val scope: CoroutineScope, private va
     /** Works out whether mobile data may be used now, and asks for it or lets it go. */
     @Synchronized
     fun review() {
+        val saver = pausedBySaver(
+            batterySaver = power.isPowerSaveMode,
+            allowed = settings().boostInBatterySaver,
+            dataSaver = connectivity.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
+        )
         val why = when {
             !settings().boost -> BoostState.OFF
             isVpn() -> BoostState.VPN
             !onWifi() -> BoostState.NO_WIFI
             budget.exhausted -> BoostState.LIMIT
-            power.isPowerSaveMode || connectivity.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED -> BoostState.SAVER
+            saver != null -> saver
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && power.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE -> BoostState.HOT
             users <= 0 && releasing?.isActive != true -> BoostState.READY
             else -> null
@@ -219,6 +226,13 @@ class MobileData(context: Context, private val scope: CoroutineScope, private va
         private const val MAX_LANES = 12
         private const val RELEASE_AFTER_MS = 30_000L
         const val PROTOCOL = "mobile"
+
+        /** Battery saver is up to the user. Data Saver is there to stop just this, so it always counts. */
+        internal fun pausedBySaver(batterySaver: Boolean, allowed: Boolean, dataSaver: Boolean): BoostState? = when {
+            dataSaver -> BoostState.DATA_SAVER
+            batterySaver && !allowed -> BoostState.BATTERY_SAVER
+            else -> null
+        }
 
         /** Stands for mobile data wherever a proxy could stand. */
         val MOBILE = ProxyCandidate("mobile://data", PROTOCOL, "mobile data", 0)
