@@ -10,7 +10,6 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -31,9 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -57,8 +54,8 @@ import androidx.compose.material.icons.rounded.OndemandVideo
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
@@ -113,9 +110,12 @@ import com.khalsatorrent.amazedlr.browser.MediaLink
 import com.khalsatorrent.amazedlr.browser.SearchEngine
 import com.khalsatorrent.amazedlr.browser.WebAddress
 import com.khalsatorrent.amazedlr.core.AppSettings
+import com.khalsatorrent.amazedlr.core.Batch
+import com.khalsatorrent.amazedlr.core.DownloadItem
 import com.khalsatorrent.amazedlr.core.DownloadRequest
 import com.khalsatorrent.amazedlr.core.FileKind
 import com.khalsatorrent.amazedlr.core.Format
+import com.khalsatorrent.amazedlr.core.SwipeAction
 import com.khalsatorrent.amazedlr.download.DownloadControl
 import com.khalsatorrent.amazedlr.network.DirectProbe
 import com.khalsatorrent.amazedlr.stream.StreamFetcher
@@ -129,11 +129,11 @@ import com.khalsatorrent.amazedlr.ui.components.SheetHandle
 import com.khalsatorrent.amazedlr.ui.components.SheetShape
 import com.khalsatorrent.amazedlr.ui.components.amazeSwitchColors
 import com.khalsatorrent.amazedlr.ui.components.amazeTextFieldColors
-import com.khalsatorrent.amazedlr.ui.theme.AmazePalette
 import com.khalsatorrent.amazedlr.ui.theme.LocalAmazePalette
 import com.khalsatorrent.amazedlr.ui.theme.Radius
 import com.khalsatorrent.amazedlr.ui.theme.Spacing
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -141,12 +141,14 @@ internal fun BrowserPanels(
     browser: Browser,
     tab: BrowserTab,
     settings: AppSettings,
+    downloads: StateFlow<List<DownloadItem>>,
     onSettingsChange: (AppSettings) -> Unit,
     panel: BrowserPanel?,
     show: (BrowserPanel?) -> Unit,
     onFiles: (List<DownloadRequest>) -> Unit,
     onSite: (String) -> Unit,
-    onFind: () -> Unit
+    onFind: () -> Unit,
+    onBookmarks: () -> Unit
 ) {
     val context = LocalContext.current
     val palette = LocalAmazePalette.current
@@ -154,48 +156,6 @@ internal fun BrowserPanels(
     val close = { show(null) }
     when (panel) {
         null -> Unit
-        BrowserPanel.TABS -> Sheet("Tabs", close) {
-            LazyColumn(Modifier.heightIn(max = 420.dp)) {
-                itemsIndexed(browser.tabs, key = { _, item -> item.id }) { index, item ->
-                    TabRow(item, item === tab, onClick = { browser.select(index); close() }, onClose = { browser.close(item) })
-                }
-            }
-            Spacer(Modifier.height(Spacing.md))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
-            ) {
-                PrimaryButton(
-                    text = "New tab",
-                    onClick = { browser.newTab(); close() },
-                    icon = Icons.Rounded.Add,
-                    modifier = Modifier.weight(1f),
-                    height = 44.dp,
-                    horizontalPadding = Spacing.sm
-                )
-                SecondaryButton(
-                    text = "Private",
-                    onClick = { if (browser.newTab(private = true) != null) close() },
-                    icon = Icons.Rounded.VisibilityOff,
-                    modifier = Modifier.weight(1f),
-                    height = 44.dp,
-                    horizontalPadding = Spacing.sm
-                )
-                TextButton(
-                    onClick = { browser.closeAll(); close() },
-                    modifier = Modifier.heightIn(min = 44.dp),
-                    contentPadding = PaddingValues(horizontal = Spacing.sm, vertical = 0.dp)
-                ) {
-                    Text(
-                        text = "Close all",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = palette.textSecondary,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
         BrowserPanel.MENU -> Sheet(null, close) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 if (!tab.isStart) {
@@ -211,7 +171,7 @@ internal fun BrowserPanels(
                 }
                 MenuRow(Icons.Rounded.Add, "New tab") { browser.newTab(); close() }
                 MenuRow(Icons.Rounded.VisibilityOff, "New private tab") { if (browser.newTab(private = true) != null) close() }
-                MenuRow(Icons.Rounded.Bookmark, "Bookmarks") { show(BrowserPanel.BOOKMARKS) }
+                MenuRow(Icons.Rounded.Bookmark, "Bookmarks") { close(); onBookmarks() }
                 MenuRow(Icons.Rounded.History, "History") { show(BrowserPanel.HISTORY) }
                 if (!tab.isStart) {
                     MenuRow(Icons.Rounded.Movie, "Videos and music on this page") { browser.scanForMedia(); show(BrowserPanel.MEDIA) }
@@ -231,14 +191,6 @@ internal fun BrowserPanels(
                     MenuRow(Icons.Rounded.PictureAsPdf, "Print or save as PDF") { close(); browser.print() }
                 }
                 MenuRow(Icons.Rounded.Tune, "Browser settings") { show(BrowserPanel.SETTINGS) }
-            }
-        }
-        BrowserPanel.BOOKMARKS -> Sheet("Bookmarks", close) {
-            if (data.bookmarks.isEmpty()) Hint("No bookmarks yet. Open the menu on a page and tap Save.")
-            LazyColumn(Modifier.heightIn(max = 480.dp)) {
-                items(data.bookmarks.reversed(), key = { it.url }) { page ->
-                    PageRow(page, Icons.Rounded.Bookmark, onClick = { browser.open(page.url); close() }, onRemove = { browser.store.toggleBookmark(page.url, page.title) })
-                }
             }
         }
         BrowserPanel.HISTORY -> Sheet("History", close) {
@@ -262,7 +214,7 @@ internal fun BrowserPanels(
                 } else {
                     LazyColumn(Modifier.heightIn(max = 440.dp)) {
                         items(matches, key = { it.url }) { page ->
-                            PageRow(page, Icons.Rounded.History, onClick = { browser.open(page.url); close() }, onRemove = {
+                            PageRow(page, browser.icons, onClick = { browser.open(page.url); close() }, action = Icons.Rounded.Close to "Remove", onAction = {
                                 browser.store.change { all -> all.copy(history = all.history.filterNot { it.url == page.url }) }
                             })
                         }
@@ -292,8 +244,9 @@ internal fun BrowserPanels(
             }
         }
         BrowserPanel.FILES -> Sheet("Files on this page", close) {
-            PageFiles(browser, tab) { files ->
+            PageFiles(browser, tab, downloads) { files ->
                 onFiles(files.map { browser.request(tab, it.url, it.name) })
+                tab.chosen = emptySet()
                 close()
             }
         }
@@ -324,6 +277,9 @@ internal fun BrowserPanels(
                     }
                 }
                 MenuRow(Icons.AutoMirrored.Rounded.OpenInNew, "Block pop-ups", checked = settings.blockPopups) { onSettingsChange(settings.copy(blockPopups = !settings.blockPopups)) }
+                SwipeChoice("Swipe left on a page", SwipeAction.of(settings.swipeLeft, SwipeAction.BOOKMARKS)) { onSettingsChange(settings.copy(swipeLeft = it.key)) }
+                SwipeChoice("Swipe right on a page", SwipeAction.of(settings.swipeRight, SwipeAction.OVERVIEW)) { onSettingsChange(settings.copy(swipeRight = it.key)) }
+                Hint("Pages that use such swipes themselves, for pictures or maps, keep them.")
                 Spacer(Modifier.height(Spacing.md))
                 SecondaryButton("Clear history", { browser.clearData(history = true, siteData = false) }, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(Spacing.sm))
@@ -475,13 +431,15 @@ internal fun BrowserPrompts(browser: Browser, onDownload: (DownloadRequest) -> U
 
 /** Everything the page links to that is a file, to choose from by kind. */
 @Composable
-private fun PageFiles(browser: Browser, tab: BrowserTab, onDownload: (List<MediaLink>) -> Unit) {
+private fun ColumnScope.PageFiles(browser: Browser, tab: BrowserTab, downloads: StateFlow<List<DownloadItem>>, onDownload: (List<MediaLink>) -> Unit) {
     val palette = LocalAmazePalette.current
-    var files by remember { mutableStateOf<List<MediaLink>?>(null) }
     var kind by remember { mutableStateOf<FileKind?>(null) }
-    var chosen by remember { mutableStateOf(emptySet<String>()) }
-    LaunchedEffect(tab.id) { browser.filesOnPage(tab) { files = it } }
-    val all = files
+    var words by remember { mutableStateOf("") }
+    var base by remember { mutableStateOf("") }
+    val chosen = tab.chosen
+    val known = remember { downloads.value.flatMapTo(HashSet()) { listOfNotNull(it.url, it.resolvedUrl) } }
+    LaunchedEffect(tab.id) { browser.lookForFiles(tab) }
+    val all = tab.files
     if (all == null) {
         Hint("Looking…")
         return
@@ -498,22 +456,47 @@ private fun PageFiles(browser: Browser, tab: BrowserTab, onDownload: (List<Media
         FilterPill("All ${all.size}", kind == null, { kind = null })
         kinds.forEach { (value, count) -> FilterPill("${kindName(value)} $count", kind == value, { kind = value }) }
     }
-    val shown = all.filter { kind == null || Format.fileKind(it.name) == kind }
-    val allChosen = shown.all { it.url in chosen }
-    TextButton(
-        onClick = { chosen = if (allChosen) chosen - shown.map { it.url }.toSet() else chosen + shown.map { it.url } },
-        modifier = Modifier.heightIn(min = 44.dp),
-        contentPadding = PaddingValues(horizontal = Spacing.xs, vertical = 0.dp)
-    ) {
-        Text(
-            text = if (allChosen) "Choose none" else "Choose all",
-            style = MaterialTheme.typography.labelLarge,
-            color = palette.accent
+    if (all.size > 8) {
+        Spacer(Modifier.height(Spacing.sm))
+        OutlinedTextField(
+            value = words,
+            onValueChange = { words = it },
+            singleLine = true,
+            placeholder = { Text("Search these files") },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(Radius.md),
+            colors = amazeTextFieldColors()
         )
     }
-    LazyColumn(Modifier.heightIn(max = 400.dp)) {
+    val shown = all.filter { (kind == null || Format.fileKind(it.name) == kind) && (words.isBlank() || it.name.contains(words.trim(), ignoreCase = true)) }
+    // What is in the list of downloads already is only taken again when it is ticked by hand.
+    val fresh = shown.filter { it.url !in known }.map { it.url }
+    val allChosen = shown.any { it.url in chosen } && fresh.all { it in chosen }
+    Row {
+        TextButton(
+            onClick = { tab.chosen = if (allChosen) chosen - shown.map { it.url }.toSet() else chosen + fresh },
+            enabled = allChosen || fresh.isNotEmpty(),
+            modifier = Modifier.heightIn(min = 44.dp),
+            contentPadding = PaddingValues(horizontal = Spacing.xs, vertical = 0.dp)
+        ) {
+            Text(
+                text = if (allChosen) "Choose none" else if (fresh.size < shown.size && fresh.isNotEmpty()) "Choose all new" else "Choose all",
+                style = MaterialTheme.typography.labelLarge,
+                color = if (allChosen || fresh.isNotEmpty()) palette.accent else palette.textTertiary
+            )
+        }
+        Spacer(Modifier.weight(1f))
+        TextButton(
+            onClick = { browser.lookForFiles(tab) },
+            modifier = Modifier.heightIn(min = 44.dp),
+            contentPadding = PaddingValues(horizontal = Spacing.xs, vertical = 0.dp)
+        ) { Text("Look again", style = MaterialTheme.typography.labelLarge, color = palette.textSecondary) }
+    }
+    if (shown.isEmpty()) Hint("No file matches \"$words\".")
+    // The list gives way to the keyboard, not the name below it.
+    LazyColumn(Modifier.weight(1f, fill = false).heightIn(max = 340.dp)) {
         items(shown, key = { it.url }) { file ->
-            val pick = { chosen = if (file.url in chosen) chosen - file.url else chosen + file.url }
+            val pick = { tab.chosen = if (file.url in chosen) chosen - file.url else chosen + file.url }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -537,16 +520,32 @@ private fun PageFiles(browser: Browser, tab: BrowserTab, onDownload: (List<Media
                 Spacer(Modifier.width(Spacing.xs))
                 Column(Modifier.weight(1f)) {
                     Text(file.name, style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(WebAddress.hostOf(file.url), style = MaterialTheme.typography.labelSmall, color = palette.textTertiary, maxLines = 1)
+                    val here = file.url in known
+                    Text(if (here) "Already in your downloads" else WebAddress.hostOf(file.url), style = MaterialTheme.typography.labelSmall, color = if (here) palette.accent else palette.textTertiary, maxLines = 1)
                 }
             }
         }
     }
+    val wanted = all.filter { it.url in chosen }
+    val names = Batch.numbered(wanted.map { it.name }, base)
+    if (wanted.size > 1) {
+        Spacer(Modifier.height(Spacing.sm))
+        OutlinedTextField(
+            value = base,
+            onValueChange = { base = it },
+            singleLine = true,
+            label = { Text("One name for all (optional)") },
+            supportingText = { Text(names.take(2).joinToString(", ") + ", …", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(Radius.md),
+            colors = amazeTextFieldColors()
+        )
+    }
     Spacer(Modifier.height(Spacing.md))
     PrimaryButton(
-        text = "Download ${chosen.size} ${if (chosen.size == 1) "file" else "files"}",
-        onClick = { onDownload(all.filter { it.url in chosen }) },
-        enabled = chosen.isNotEmpty(),
+        text = "Download ${wanted.size} ${if (wanted.size == 1) "file" else "files"}",
+        onClick = { onDownload(wanted.mapIndexed { index, file -> file.copy(name = names[index]) }) },
+        enabled = wanted.isNotEmpty(),
         icon = Icons.Rounded.Download,
         modifier = Modifier.fillMaxWidth(),
         height = 48.dp
@@ -563,7 +562,7 @@ private fun kindName(kind: FileKind) = when (kind) {
     FileKind.OTHER -> "Other"
 }
 
-private fun describe(link: MediaLink, detail: MediaDetail?): String {
+internal fun describe(link: MediaLink, detail: MediaDetail?): String {
     detail?.problem?.let { return it }
     val seconds = detail?.seconds?.takeIf { it > 0 } ?: link.seconds
     val heights = detail?.heights.orEmpty()
@@ -755,7 +754,17 @@ private fun QuickAction(icon: ImageVector, text: String, enabled: Boolean = true
 }
 
 @Composable
-private fun ChoiceRow(icon: ImageVector, title: String, detail: String, enabled: Boolean, onClick: () -> Unit) {
+private fun SwipeChoice(title: String, chosen: SwipeAction, onChoose: (SwipeAction) -> Unit) {
+    Spacer(Modifier.height(Spacing.sm))
+    Text(title, style = MaterialTheme.typography.labelMedium, color = LocalAmazePalette.current.textSecondary)
+    Spacer(Modifier.height(Spacing.xs))
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+        SwipeAction.entries.forEach { FilterPill(it.label, it == chosen, { onChoose(it) }) }
+    }
+}
+
+@Composable
+internal fun ChoiceRow(icon: ImageVector, title: String, detail: String, enabled: Boolean, onClick: () -> Unit) {
     val palette = LocalAmazePalette.current
     Row(
         modifier = Modifier
@@ -797,68 +806,6 @@ private fun ChoiceRow(icon: ImageVector, title: String, detail: String, enabled:
                 modifier = Modifier.size(20.dp)
             )
         }
-    }
-}
-
-@Composable
-private fun TabRow(tab: BrowserTab, selected: Boolean, onClick: () -> Unit, onClose: () -> Unit) {
-    val palette = LocalAmazePalette.current
-    val shape = RoundedCornerShape(Radius.md)
-    val source = remember { MutableInteractionSource() }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 3.dp)
-            .heightIn(min = 56.dp)
-            .clip(shape)
-            .background(if (selected) palette.accent.copy(alpha = 0.12f) else palette.surfaceRaised)
-            .border(1.dp, if (selected) palette.accent.copy(alpha = 0.55f) else palette.border, shape)
-            .selectable(
-                selected = selected,
-                interactionSource = source,
-                indication = LocalIndication.current,
-                role = Role.Tab,
-                onClick = onClick
-            )
-            .padding(start = Spacing.md, end = Spacing.xs),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (tab.private) {
-            Icon(
-                imageVector = Icons.Rounded.VisibilityOff,
-                contentDescription = "Private",
-                tint = palette.violet,
-                modifier = Modifier.size(17.dp)
-            )
-            Spacer(Modifier.width(Spacing.sm))
-        }
-        Column(Modifier.weight(1f).padding(vertical = Spacing.sm)) {
-            Text(
-                text = tab.name,
-                style = MaterialTheme.typography.bodyMedium,
-                color = palette.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (!tab.isStart) {
-                Text(
-                    text = tab.host,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.textTertiary,
-                    maxLines = 1
-                )
-            }
-        }
-        CircleIconButton(
-            icon = Icons.Rounded.Close,
-            contentDescription = "Close tab",
-            onClick = onClose,
-            size = 34.dp,
-            tint = palette.textSecondary,
-            background = Color.Transparent,
-            borderColor = Color.Transparent,
-            iconSize = 18.dp
-        )
     }
 }
 

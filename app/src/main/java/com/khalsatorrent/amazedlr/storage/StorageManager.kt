@@ -160,9 +160,15 @@ class StorageManager(
         return DocumentsContract.createDocument(resolver, parent, DocumentsContract.Document.MIME_TYPE_DIR, name) ?: throw IOException("Folder not created")
     }
 
-    fun torrentFolder(item: DownloadItem): File = File(torrents(), item.id)
+    /**
+     * Where a torrent is collected. Not on the shared storage: opening files there the way the torrent library does
+     * crashes Android's own storage service on some versions, which takes this app with it. Until 1.11.1 it was there,
+     * and what was begun there goes on there.
+     */
+    fun torrentFolder(item: DownloadItem): File =
+        torrentFolders().map { File(it, item.id) }.let { places -> places.firstOrNull(File::isDirectory) ?: places.first() }
 
-    private fun torrents() = appContext.getExternalFilesDir("torrents") ?: File(appContext.filesDir, "torrent-files")
+    private fun torrentFolders() = listOfNotNull(File(appContext.filesDir, "torrent-files"), appContext.getExternalFilesDir("torrents"))
 
     /** Deletes one file by its address or path. */
     fun delete(address: String) {
@@ -257,7 +263,7 @@ class StorageManager(
      * the app in the moment a download is deleted.
      */
     fun removeLeftovers(listed: (id: String) -> Boolean) {
-        for (folder in streamFolders() + torrents()) {
+        for (folder in streamFolders() + torrentFolders()) {
             folder.listFiles()?.filter { it.isDirectory && !listed(it.name) }?.forEach { runCatching { it.deleteRecursively() } }
         }
     }

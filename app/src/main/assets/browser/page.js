@@ -208,6 +208,49 @@
     listen(window, 'load', scripts);
   })();
 
+  // ------------------------------------------------------------------ swipes
+  // A swipe to the side opens a panel of the app, but only when the page has no use for it itself.
+  if (isTop && window.TouchEvent) try { (function () {
+    function reader(owner, name) { return Function.prototype.call.bind(spot(owner, name).get); }
+    var touches = reader(TouchEvent.prototype, 'touches'), across = reader(Touch.prototype, 'clientX'), along = reader(Touch.prototype, 'clientY');
+    var prevented = reader(Event.prototype, 'defaultPrevented'), pathOf = Function.prototype.call.bind(Event.prototype.composedPath);
+    var full = reader(Element.prototype, 'scrollWidth'), width = reader(Element.prototype, 'clientWidth'), height = reader(Element.prototype, 'clientHeight');
+    var name = reader(Element.prototype, 'tagName'), kind = reader(Node.prototype, 'nodeType');
+    var styleOf = window.getComputedStyle.bind(window), view = window.visualViewport, zoom = view && reader(VisualViewport.prototype, 'scale');
+    var own = /^(INPUT|TEXTAREA|SELECT|CANVAS|VIDEO|AUDIO|IFRAME|OBJECT|EMBED)$/i, x = 0, y = 0, open = false;
+    function used(path) {
+      if (view && zoom(view) > 1.02) return true;
+      if (kind(path[0]) === 1 && closest(path[0], '[contenteditable]:not([contenteditable="false"]),[role="slider"],[draggable="true"]')) return true;
+      for (var i = 0; i < path.length && path[i] !== document; i++) {
+        var n = path[i];
+        if (kind(n) !== 1) continue;
+        var tag = name(n), style = styleOf(n), touch = style.touchAction, over = style.overflowX;
+        if (own.test(tag) || touch !== 'auto' && touch !== 'manipulation') return true;
+        if (tag === 'BODY' || tag === 'HTML' || over === 'visible') continue;
+        var more = full(n) - width(n);
+        // What is cut off beside a low box is most likely the next picture of a carousel.
+        if (over === 'auto' || over === 'scroll' ? more > 1 : more > width(n) * 0.2 && height(n) < window.innerHeight * 0.8) return true;
+      }
+      return false;
+    }
+    // Both run after the page's own listeners. When the page keeps an event to itself, nothing is said.
+    // A page can make such events up, and must not see an error then.
+    function quietly(work) { return function (e) { try { work(e); } catch (error) { open = false; } }; }
+    listen(window, 'touchstart', quietly(function (e) {
+      open = false;
+      var t = touches(e);
+      if (t.length !== 1 || prevented(e)) return;
+      x = across(t[0]); y = along(t[0]); open = true;
+    }), {passive: true});
+    listen(window, 'touchmove', quietly(function (e) {
+      if (!open) return;
+      var t = touches(e), dx = Math.abs(across(t[0]) - x), dy = Math.abs(along(t[0]) - y);
+      if (t.length === 1 && dx < 6 && dy < 6) return;
+      open = false;
+      if (t.length === 1 && dx > dy && !prevented(e) && !used(pathOf(e))) port.postMessage('swipe');
+    }), {passive: true});
+  })(); } catch (e) {}
+
   // ------------------------------------------------------------------ rules for this page
   var pick = null;
   if (!app) return;

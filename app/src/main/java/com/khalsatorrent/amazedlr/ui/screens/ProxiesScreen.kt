@@ -31,10 +31,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -45,12 +43,12 @@ import com.khalsatorrent.amazedlr.core.ProxyCandidate
 import com.khalsatorrent.amazedlr.core.ProxyScanState
 import com.khalsatorrent.amazedlr.ui.components.AmazeCard
 import com.khalsatorrent.amazedlr.ui.components.AmazeProgressBar
+import com.khalsatorrent.amazedlr.ui.components.FoldCard
 import com.khalsatorrent.amazedlr.ui.components.InfoRow
 import com.khalsatorrent.amazedlr.ui.components.PrimaryButton
 import com.khalsatorrent.amazedlr.ui.components.ProxyRadar
 import com.khalsatorrent.amazedlr.ui.components.SecondaryButton
 import com.khalsatorrent.amazedlr.ui.components.SectionTitle
-import com.khalsatorrent.amazedlr.ui.components.StatusPill
 import com.khalsatorrent.amazedlr.ui.theme.AmazePalette
 import com.khalsatorrent.amazedlr.ui.theme.LocalAmazePalette
 import com.khalsatorrent.amazedlr.ui.theme.Radius
@@ -63,6 +61,7 @@ fun ProxiesScreen(
     settings: AppSettings,
     scan: ProxyScanState,
     onScan: () -> Unit,
+    onUseProxies: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalAmazePalette.current
@@ -92,20 +91,18 @@ fun ProxiesScreen(
         ) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = "Proxy pool",
+                    text = "Proxies",
                     style = MaterialTheme.typography.headlineMedium,
                     color = palette.textPrimary
                 )
                 Text(
-                    text = "From seven live lists, speed-tested before every use",
+                    text = if (settings.useProxies) "Free ones, speed-tested before every use" else "Off. Downloads connect directly.",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(Modifier.width(Spacing.sm))
-            StatusPill("≥ ${Format.formatMbps(gate)} gate", palette.warning)
         }
 
         LazyColumn(
@@ -113,6 +110,15 @@ fun ProxiesScreen(
             verticalArrangement = Arrangement.spacedBy(Spacing.md),
             contentPadding = PaddingValues(bottom = 28.dp)
         ) {
+            if (!settings.useProxies) item(key = "off") {
+                AmazeCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Spacing.lg)) {
+                    Text("Proxies are switched off", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
+                    Spacer(Modifier.height(Spacing.xs))
+                    Text("They help with servers that slow down each address.", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    Spacer(Modifier.height(Spacing.md))
+                    SecondaryButton("Switch them on", onUseProxies, Modifier.fillMaxWidth())
+                }
+            }
             item(key = "scanner") {
                 ScannerHeroCard(
                     scan = scan,
@@ -122,80 +128,50 @@ fun ProxiesScreen(
                 )
             }
 
-            item(key = "stats") {
-                ScanStatsCard(
-                    foundCount = found.size,
-                    bestSpeed = bestSpeed,
-                    gate = gate,
-                    palette = palette
-                )
-            }
-
-            item(key = "validated_header") {
-                SectionTitle(
-                    title = "Validated proxies",
-                    subtitle = if (found.isEmpty()) {
-                        "Proxies appear here only after they pass the speed gate"
-                    } else {
-                        "Sorted by measured speed · cached up to 20 minutes, always re-tested"
-                    },
-                    modifier = Modifier.padding(top = Spacing.xs)
-                )
-            }
-
-            if (found.isEmpty()) {
-                item(key = "validated_empty") {
-                    EmptyProxyCard(
-                        scan = scan,
-                        gate = gate,
-                        onScan = onScan,
-                        palette = palette
+            if (found.isNotEmpty()) {
+                item(key = "validated_header") {
+                    SectionTitle(
+                        title = if (found.size == 1) "1 fast proxy" else "${found.size} fast proxies",
+                        subtitle = "The fastest reaches ${Format.formatMbps(bestSpeed)}. Each one is tested again before it is used.",
+                        modifier = Modifier.padding(top = Spacing.xs)
                     )
                 }
-            } else {
                 items(items = found, key = { it.url }) { proxy ->
                     ProxyCard(
                         proxy = proxy,
                         maxSpeed = maxSpeed,
-                        gate = gate,
                         palette = palette
                     )
                 }
             }
 
             item(key = "how") {
-                AmazeCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Spacing.lg)) {
-                    Text(
-                        text = "How the gate works",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = palette.textPrimary
-                    )
-                    Spacer(Modifier.height(Spacing.md))
+                FoldCard("How proxies are chosen") {
                     InfoRow(
                         icon = Icons.Rounded.CloudQueue,
-                        title = "1 · Seven live lists",
-                        subtitle = "Proxies that several independent lists name go first, because they work far more often. Each scan also tries the other kinds, shifts towards those that work best right now, and remembers that for the next scan.",
+                        title = "Seven live lists",
+                        subtitle = "Proxies that several lists name go first, because they work far more often.",
                         tint = palette.accent
                     )
                     Spacer(Modifier.height(Spacing.md))
                     InfoRow(
                         icon = Icons.Rounded.Bolt,
-                        title = "2 · Real Range speed test",
-                        subtitle = "The app knocks at 100 addresses at a time. Those that answer must then deliver a real part of your file at ${Format.formatMbps(gate)} or more. Test and download are one, so nothing is wasted.",
+                        title = "A speed test on your file",
+                        subtitle = "Each one has to deliver a real part of your file at ${Format.formatMbps(gate)} or more. That part is kept, so the test costs nothing.",
                         tint = palette.download
                     )
                     Spacer(Modifier.height(Spacing.md))
                     InfoRow(
                         icon = Icons.Rounded.Shield,
-                        title = "3 · Freshness and diversity",
-                        subtitle = "Most free proxies stop working within minutes. So the ones in reserve are asked again every 45 seconds during a download, and those that have lasted longest are preferred. Lanes are spread across different networks, so one flaky host cannot take down several lanes at once.",
+                        title = "Always fresh",
+                        subtitle = "Most free proxies stop within minutes. Those in reserve are asked again every 45 seconds, and the ones that last are preferred.",
                         tint = palette.violet
                     )
                     Spacer(Modifier.height(Spacing.md))
                     InfoRow(
                         icon = Icons.Rounded.CheckCircle,
-                        title = "4 · Honest fallback",
-                        subtitle = "Free proxies are volatile. When fewer than ${(settings.connections - 1)} qualify, unused lanes become amber direct-fallback lanes instead of pretending a slow proxy is fast.",
+                        title = "Never slower than direct",
+                        subtitle = "When too few proxies are fast enough, the lanes connect directly.",
                         tint = palette.warning
                     )
                     Spacer(Modifier.height(Spacing.md))
@@ -221,39 +197,26 @@ private fun ScannerHeroCard(
     val foundCount = scan.found.size
     val title = when {
         scan.active && scan.phase.isNotBlank() -> scan.phase
-        scan.phase == "Warm pool" -> "Warm pool on standby"
+        scan.phase == "Warm pool" -> "Fast proxies ready"
         scan.phase == "Ready" -> "Fast proxies ready"
-        scan.phase == "No fast proxies" -> "None passed the gate"
-        scan.phase == "Feed unavailable" -> "Proxy feeds unreachable"
+        scan.phase == "No fast proxies" -> "None were fast enough"
+        scan.phase == "Feed unavailable" -> "The lists cannot be reached"
         scan.phase == "Scan failed" -> "Scan failed"
         scan.found.isNotEmpty() -> "Fast proxies ready"
         scan.finishedAt != null -> "Scan complete"
         else -> "Find fast proxies"
     }
     val message = scan.message ?: if (scan.active) {
-        "Running parallel Range speed tests — any proxy below ${Format.formatMbps(gate)} is dropped the moment it fails."
+        "Testing many at once. Those below ${Format.formatMbps(gate)} are dropped."
     } else if (foundCount > 0) {
-        "$foundCount validated prox${if (foundCount == 1) "y" else "ies"} ready. Each one clears the ${Format.formatMbps(gate)} gate and is re-tested before a download uses it."
+        "$foundCount ready for the next download."
     } else {
-        "Pull free proxies from seven live lists and keep only the ones that sustain ${Format.formatMbps(gate)} on a real file."
+        "Looks through seven free lists and keeps those that reach ${Format.formatMbps(gate)}. Downloads also do this by themselves."
     }
 
     AmazeCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Spacing.lg)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "Proxy scanner",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = palette.textSecondary
-                    )
-                    Spacer(Modifier.width(Spacing.sm))
-                    StatusPill(
-                        text = if (scan.active) "Scanning" else if (foundCount > 0) "Ready" else "Idle",
-                        color = if (scan.active) palette.warning else if (foundCount > 0) palette.accent else palette.textSecondary
-                    )
-                }
-                Spacer(Modifier.height(Spacing.xs))
                 Text(
                     text = title,
                     style = MaterialTheme.typography.headlineSmall,
@@ -315,123 +278,9 @@ private fun ScannerHeroCard(
 }
 
 @Composable
-private fun ScanStatsCard(
-    foundCount: Int,
-    bestSpeed: Double,
-    gate: Double,
-    palette: AmazePalette
-) {
-    AmazeCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Spacing.md)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            ProxyStat(
-                value = foundCount.toString(),
-                label = "QUALIFYING",
-                color = palette.accent,
-                modifier = Modifier.weight(1f)
-            )
-            StatDivider(palette)
-            ProxyStat(
-                value = if (bestSpeed > 0.0) Format.formatMbps(bestSpeed) else "—",
-                label = "BEST MEASURED",
-                color = palette.download,
-                modifier = Modifier.weight(1.2f)
-            )
-            StatDivider(palette)
-            ProxyStat(
-                value = "≥ ${Format.formatMbps(gate)}",
-                label = "SPEED GATE",
-                color = palette.warning,
-                modifier = Modifier.weight(1f)
-            )
-        }
-    }
-}
-
-@Composable
-private fun ProxyStat(
-    value: String,
-    label: String,
-    color: Color,
-    modifier: Modifier = Modifier
-) {
-    val palette = LocalAmazePalette.current
-    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold).merge(TnumStyle),
-            color = color,
-            maxLines = 1
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, letterSpacing = 0.6.sp),
-            color = palette.textTertiary,
-            maxLines = 1,
-            textAlign = TextAlign.Center
-        )
-    }
-}
-
-@Composable
-private fun StatDivider(palette: AmazePalette) {
-    Box(
-        modifier = Modifier
-            .width(1.dp)
-            .height(28.dp)
-            .background(palette.border)
-    )
-}
-
-@Composable
-private fun EmptyProxyCard(
-    scan: ProxyScanState,
-    gate: Double,
-    onScan: () -> Unit,
-    palette: AmazePalette
-) {
-    AmazeCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Spacing.lg)) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            ProxyRadar(
-                modifier = Modifier.size(124.dp),
-                active = scan.active,
-                foundCount = 0
-            )
-            Spacer(Modifier.height(Spacing.sm))
-            Text(
-                text = if (scan.active) "Listening for fast proxies…" else "No qualifying proxies yet",
-                style = MaterialTheme.typography.titleMedium,
-                color = palette.textPrimary,
-                textAlign = TextAlign.Center
-            )
-            Spacer(Modifier.height(Spacing.xs))
-            Text(
-                text = scan.message ?: "Free proxies churn constantly and most cannot hold ${Format.formatMbps(gate)}. Amaze DLR never lowers the bar — amber direct-fallback lanes keep downloads moving when the free lists come up short.",
-                style = MaterialTheme.typography.bodySmall,
-                color = palette.textSecondary,
-                textAlign = TextAlign.Center
-            )
-            if (!scan.active) {
-                Spacer(Modifier.height(Spacing.md))
-                PrimaryButton(
-                    text = "Run a fresh scan",
-                    onClick = onScan,
-                    icon = Icons.Rounded.Refresh,
-                    height = 48.dp
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun ProxyCard(
     proxy: ProxyCandidate,
     maxSpeed: Double,
-    gate: Double,
     palette: AmazePalette
 ) {
     val protocolColor = when (proxy.protocol.lowercase()) {
@@ -504,12 +353,6 @@ private fun ProxyCard(
             height = 4.dp,
             color = protocolColor,
             trackColor = palette.track
-        )
-        Spacer(Modifier.height(Spacing.sm))
-        Text(
-            text = "Clears the ${Format.formatMbps(gate)} gate",
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-            color = palette.textTertiary
         )
     }
 }

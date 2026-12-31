@@ -1,17 +1,23 @@
 package com.khalsatorrent.amazedlr.browser
 
 import android.content.Context
+import java.io.File
+import java.util.concurrent.Executors
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import java.io.File
-import java.util.concurrent.Executors
 
 @Serializable
-data class SavedPage(val url: String, val title: String, val at: Long = System.currentTimeMillis())
+data class SavedPage(
+    val url: String,
+    val title: String,
+    val at: Long = System.currentTimeMillis(),
+    /** For bookmarks; empty when it is in none. */
+    val folder: String = ""
+)
 
 @Serializable
 data class BrowserData(
@@ -31,6 +37,8 @@ data class BrowserData(
 class BrowserStore(context: Context) {
     private val dir = File(context.applicationContext.filesDir, "browser").apply { mkdirs() }
     private val file = File(dir, "browser.json")
+
+    val icons = IconStore(File(dir, "icons"))
 
     /** Where the filter lists are. */
     val lists = File(dir, "lists").apply { mkdirs() }
@@ -66,10 +74,10 @@ class BrowserStore(context: Context) {
         data.copy(history = (listOf(SavedPage(url, title)) + rest).take(MAX_HISTORY))
     }
 
-    fun toggleBookmark(url: String, title: String): Boolean {
+    fun toggleBookmark(url: String, title: String, folder: String = ""): Boolean {
         val exists = data.value.bookmarks.any { it.url == url }
         change { data ->
-            data.copy(bookmarks = if (exists) data.bookmarks.filterNot { it.url == url } else data.bookmarks + SavedPage(url, title.ifBlank { WebAddress.pretty(url) }))
+            data.copy(bookmarks = if (exists) data.bookmarks.filterNot { it.url == url } else data.bookmarks + SavedPage(url, title.ifBlank { WebAddress.pretty(url) }, folder = folder))
         }
         return !exists
     }

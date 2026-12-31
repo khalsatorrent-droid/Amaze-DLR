@@ -202,6 +202,9 @@ data class AppSettings(
     /** Uses two more filter lists, against "We use cookies" banners. */
     val hideCookieNotices: Boolean = false,
     val blockPopups: Boolean = true,
+    /** What a swipe on a page opens, see [SwipeAction]. */
+    val swipeLeft: String = SwipeAction.BOOKMARKS.key,
+    val swipeRight: String = SwipeAction.OVERVIEW.key,
     /** Downloads running at the same time. */
     val maxActive: Int = 3,
     /** For all downloads together, 0 is unlimited. */

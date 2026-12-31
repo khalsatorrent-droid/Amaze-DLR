@@ -6,6 +6,7 @@ stands in for a website; the emulator reaches it at 10.0.2.2.
 """
 import base64, hashlib, http.server, io, json, os, random, re, subprocess, sys, threading, time, zipfile
 import xml.etree.ElementTree as ET
+import zlib
 
 PACKAGE = "com.khalsatorrent.amazedlr"
 SITE = "http://10.0.2.2:8123"
@@ -27,6 +28,15 @@ def torrent_file():
     text = lambda b: b"%d:%s" % (len(b), b)
     info = b"d6:lengthi%de4:name%s12:piece lengthi%de6:pieces%se" % (len(FILE), text(b"from-torrent.bin"), piece, text(hashes))
     return b"d4:info" + info + b"8:url-list" + text(f"{SITE}/seed/".encode()) + b"e"
+
+
+def picture(width, height, colour):
+    """A PNG with stripes, made by hand."""
+    chunk = lambda kind, data: len(data).to_bytes(4, "big") + kind + data + zlib.crc32(kind + data).to_bytes(4, "big")
+    light = bytes(min(255, c + 70) for c in colour)
+    rows = b"".join(b"\0" + (bytes(colour) if y // 20 % 2 else light) * width for y in range(height))
+    head = width.to_bytes(4, "big") + height.to_bytes(4, "big") + bytes([8, 2, 0, 0, 0])
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
 
 
 SLOW = random.Random(5).randbytes(60_000_000)
@@ -105,6 +115,23 @@ class Site(http.server.BaseHTTPRequestHandler):
             return self.reply(200, f"""<html><head><title>Windows</title><meta name=viewport content='width=device-width'></head><body style='font-size:24px'>
             <h1>Windows page</h1><p><button onclick="window.open('{ad}')">Ad window</button></p><p><button onclick="location='{ad}'">Ad instead</button></p>
             <p><button onclick="window.open('/second')">Real window</button></p><section class=around><div class=noisy style='background:#fc0;padding:20px'><b>Noisy box</b></div></section><p>Below the box</p></body></html>""".encode(), {"Content-Type": "text/html"})
+        if path == "/swipes":
+            photos = "".join(f"<img src='/photo/{n}.png' width=300 height=200>" for n in range(1, 5))
+            return self.reply(200, f"""<html><head><title>Swipe page</title><meta name=viewport content='width=device-width'><link rel=icon href='/icon.png'></head>
+            <body style='font-size:22px'><p style='padding:20px 0'>Plain text to read</p>
+            <div style='overflow-x:auto;white-space:nowrap;height:90px'><b>Scrolls aside</b><span style='display:inline-block;width:1500px'>&nbsp;</span></div>
+            <div style='touch-action:pan-y;background:#ddd;padding:24px 0'>Moved by a script</div>
+            <div id=kept style='background:#cde;padding:24px 0'>Keeps its touches</div>
+            <div style='overflow:hidden;white-space:nowrap;background:#edc;padding:24px 0'>Cut off aside<span style='display:inline-block;width:900px'>&nbsp;</span></div>
+            <p><a href='/books/one.pdf'>A book</a></p>{photos}<p style='height:1500px'>The long rest</p>
+            <script>document.getElementById('kept').addEventListener('touchmove', function (e) {{ e.preventDefault() }}, {{passive: false}});
+            window.onerror = function () {{ document.title = 'An error was seen' }};
+            window.dispatchEvent(new Event('touchstart')); window.dispatchEvent(new Event('touchmove'));</script></body></html>""".encode(), {"Content-Type": "text/html"})
+        if path == "/icon.png":
+            return self.reply(200, picture(64, 64, (20, 110, 160)), {"Content-Type": "image/png"})
+        if path.startswith("/photo/"):
+            number = int(re.search(r"\d+", path)[0])
+            return self.reply(200, picture(600, 400, (40 * number, 90, 200 - 40 * number)), {"Content-Type": "image/png"})
         if path == "/player":
             return self.reply(200, b"<html><head><title>Two films</title></head><body><h1>Film page</h1><iframe src='/embed' width=300 height=200></iframe></body></html>", {"Content-Type": "text/html"})
         if path == "/embed":
@@ -463,7 +490,8 @@ def lanes():
     adb("shell", "input", "keyevent", "BACK")
     time.sleep(1)
     tap("^Settings$")
-    see("Use proxies")
+    scroll_to("^Use proxies$")
+    see("^Use proxies$")
     shot("settings-lanes")
     began = time.time()
     send(SITE + "/slow/big.bin")
@@ -484,11 +512,18 @@ def lanes():
 
 
 def scroll_to(what):
-    for _ in range(9):
-        if find(what):
-            return
-        adb("shell", "input", "swipe", "500", "1700", "500", "700", "300")
-        time.sleep(1)
+    """Looks further down, and then further up: a screen opens where it was left."""
+    for start, end in (("1700", "700"), ("800", "1900")):
+        before = None
+        for _ in range(12):
+            if find(what):
+                return
+            seen = words()
+            if seen == before:
+                break
+            before = seen
+            adb("shell", "input", "swipe", "500", start, "500", end, "300")
+            time.sleep(1)
 
 
 def ads():
@@ -541,7 +576,138 @@ def ads():
             failures.append("the box is still shown" + (" the next time" if again else ""))
     tap("Browser menu")
     tap("Show what you hid here")
+    if not wait("Noisy box", 10):
+        # Android's list of what is on a page is sometimes older than the page.
+        go(site + "/windows")
     see("Noisy box")
+
+
+def swipe_on(what, way, dx=520, ms=180):
+    """Moves a finger to the side on something. The middle of the screen, away from Android's back gesture."""
+    node = find(what)
+    if not node:
+        failures.append("nothing to swipe on: " + what)
+        return
+    y = sum(map(int, re.findall(r"\d+", node["bounds"])[1::2])) // 2
+    adb("shell", "input", "swipe", str(540 - way * dx // 2), str(y), str(540 + way * dx // 2), str(y), str(ms))
+    time.sleep(1.3)
+
+
+def absent(what, why):
+    gone = not find(what)
+    print(("ok      " if gone else "WRONG   ") + why, flush=True)
+    if not gone:
+        failures.append(why)
+        shot("wrong")
+        adb("shell", "input", "keyevent", "BACK")
+        time.sleep(1)
+
+
+def swipes():
+    """Panels beside the page, and pages that keep a swipe for themselves."""
+    LEFT, RIGHT = -1, 1
+    tap("^Browser$")
+    see("Swipe left for bookmarks")
+    swipe_on("Browse and download", LEFT)
+    see("No bookmarks yet|Search bookmarks|^Bookmarks$")
+    adb("shell", "input", "keyevent", "BACK")
+    time.sleep(1)
+    see("Browse and download")
+
+    go(SITE + "/swipes")
+    see("Plain text to read", 40)
+    absent("An error was seen", "the page sees no error")
+    time.sleep(2)
+    for text, why in (("Scrolls aside", "a carousel keeps its swipe"), ("Moved by a script", "a slider keeps its swipe"),
+                      ("Keeps its touches", "a page that takes the touch keeps it"), ("Cut off aside", "a hidden carousel keeps its swipe")):
+        for way in (LEFT, RIGHT):
+            swipe_on(text, way)
+            absent("^Close the panel$", why)
+    adb("shell", "input", "swipe", "540", "1500", "500", "900", "200")
+    absent("^Close the panel$", "scrolling opens nothing")
+    adb("shell", "input", "swipe", "500", "700", "540", "1900", "200")
+    time.sleep(1)
+
+    swipe_on("Plain text to read", LEFT)
+    tap("^Save this page$")
+    see("This page is saved")
+    shot("bookmarks")
+    tap("^Change Swipe page$")
+    tap("^Folder$|^None$")
+    adb("shell", "input", "text", "Trips")
+    tap("^Save$")
+    tap("^Trips$")
+    see("^Swipe page$")
+    shot("folder")
+    adb("shell", "input", "keyevent", "BACK")
+    see("^Bookmarks$")
+    # Longer than the others: when the app is busy for a moment, "input" leaves out the rest of a short movement.
+    swipe_on("^Bookmarks$", RIGHT, ms=500)
+    absent("^Close the panel$", "the panel is pushed away with a finger")
+
+    swipe_on("Plain text to read", RIGHT)
+    see("^Overview$")
+    see("Save 4 pictures")
+    see("^1 tab$")
+    time.sleep(2)
+    shot("overview")
+    tap("All 5 files")
+    tap("^Choose all$")
+    tap("One name for all")
+    adb("shell", "input", "text", "Goa")
+    time.sleep(2)
+    see("^Download 5 files$")  # above the keyboard
+    shot("files")
+    adb("shell", "input", "keyevent", "BACK")
+    time.sleep(1)
+    tap("^Download 5 files$")
+    see("Download started: 5", 8)
+    adb("shell", "input", "keyevent", "BACK")
+    time.sleep(1)
+
+    tap("Browser menu")
+    tap("^New tab$")
+    see("^Trips$|^Swipe page$")  # a tile on the start page
+    shot("start-page")
+    go(SITE + "/second")
+    see("Second page here")
+    swipe_on("Web address", RIGHT, 400)
+    see("Plain text to read")
+    swipe_on("Web address", LEFT, 400)
+    see("Second page here")
+    swipe_on("Second page here", RIGHT)
+    see("^2 tabs$")
+    time.sleep(1)
+    shot("tabs")
+    tap("^Close tab$")
+    see("^1 tab$")
+    tap("^Undo$")
+    see("^2 tabs$")
+    adb("shell", "input", "keyevent", "BACK")
+    time.sleep(1)
+
+    tap("Web address")
+    adb("shell", "input", "text", "swi")
+    see("^Open tab$|^Bookmark$")
+    shot("suggestions")
+    tap("^Swipe page$")
+    see("Plain text to read")
+
+    tap("Browser menu")
+    scroll_to("Browser settings")
+    tap("Browser settings")
+    scroll_to("Swipe right on a page")
+    shot("swipe-settings")
+    tap("^Nothing$")
+    adb("shell", "input", "keyevent", "BACK")
+    time.sleep(1)
+    swipe_on("Plain text to read", LEFT)
+    absent("^Close the panel$", "a swipe that is switched off does nothing")
+    names = adb("shell", "ls", "/sdcard/Download/AmazeDLR/")
+    for name in ("Goa 01", "Goa 05"):
+        if name not in names:
+            failures.append("missing file: " + name)
+    print(names)
 
 
 def private_things():
@@ -739,6 +905,8 @@ def several():
     adb("shell", "input", "swipe", "500", "700", "500", "2000", "200")
     time.sleep(1)
 
+    tap("More for almond.pdf")
+    shot("finished-menu")
     tap("^Remove from list$")
     see("Taken off the list")
     shot("undo")
@@ -770,11 +938,17 @@ def lost_file():
     """The unfinished file disappears while its download is paused. What comes out must still be right."""
     send(SITE + "/slow/lost.bin")
     time.sleep(8)
-    # Android cannot list what is on a screen that never stands still, so this does what the button in the notification does.
-    print("   " + adb("shell", "su", "0", "am", "start-foreground-service", "-n", f"{PACKAGE}/.download.DownloadService", "-a", f"{PACKAGE}.action.PAUSE_ALL").strip())
-    time.sleep(2)
-    see("tap resume to continue")
-    before = words()
+    for _ in range(5):
+        # Android cannot list what is on a screen that never stands still, so this does what the button in the notification does.
+        print("   " + adb("shell", "su", "0", "am", "start-foreground-service", "-n", f"{PACKAGE}/.download.DownloadService", "-a", f"{PACKAGE}.action.PAUSE_ALL").strip())
+        time.sleep(2)
+        see("tap resume to continue")
+        before = words()
+        if re.search(r"[1-9]\d*%", before):
+            break
+        # A busy machine has hardly begun after that time.
+        tap("^Resume$")
+        time.sleep(12)
     print("   " + before[:300])
     shot("paused")
     parts = [n for n in adb("shell", "ls", "-a", "/sdcard/Download/AmazeDLR/").splitlines() if "lost.bin" in n]
@@ -914,6 +1088,7 @@ def no_proxies():
     if wait("Download the copied link", 3):
         tap("^No$")
     tap("^Settings$")
+    scroll_to("^Use proxies$")
     tap("^Use proxies$")
     tap("^Downloads$")
 
@@ -997,9 +1172,9 @@ def main():
 
 
 # Three parts, which run side by side on emulators of their own.
-EXTRA = {"1": [lanes, boost, streams, files], "2": [several, lost_file, charging, hours, private_things, other_sites, ads], "3": [video_sites, youtube],
+EXTRA = {"1": [lanes, boost, streams, files], "2": [several, lost_file, charging, hours, private_things, other_sites, ads, swipes], "3": [video_sites, youtube],
          # Before a release: what is new, on one emulator.
-         "release": [several, lost_file, lanes, boost, charging, hours, ads, video_sites]}
+         "release": [several, lost_file, lanes, boost, charging, hours, ads, swipes, video_sites]}
 
 if __name__ == "__main__":
     main()

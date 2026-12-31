@@ -1,11 +1,16 @@
 package com.khalsatorrent.amazedlr.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -39,6 +44,7 @@ import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
@@ -52,7 +58,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -108,6 +117,7 @@ fun AmazeCard(
     shape: Shape = RoundedCornerShape(Radius.lg),
     contentPadding: PaddingValues = PaddingValues(Spacing.lg),
     onClick: (() -> Unit)? = null,
+    onClickLabel: String? = null,
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null,
     borderColor: Color = LocalAmazePalette.current.border,
@@ -123,6 +133,7 @@ fun AmazeCard(
                 interactionSource = source,
                 indication = LocalIndication.current,
                 role = Role.Button,
+                onClickLabel = onClickLabel,
                 onLongClickLabel = onLongClickLabel,
                 onLongClick = onLongClick,
                 onClick = onClick
@@ -291,6 +302,32 @@ fun CircleIconButton(
                 tint = if (enabled) tint else palette.textTertiary,
                 modifier = Modifier.size(iconSize)
             )
+        }
+    }
+}
+
+/** A card that only shows its title until it is tapped, for explanations. */
+@Composable
+fun FoldCard(title: String, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val palette = LocalAmazePalette.current
+    var open by rememberSaveable { mutableStateOf(false) }
+    val turn by animateFloatAsState(if (open) 180f else 0f, tween(Motion.BASE, easing = Motion.EaseOut), label = "fold")
+    AmazeCard(
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = Spacing.lg, vertical = Spacing.md),
+        onClick = { open = !open },
+        onClickLabel = if (open) "Close" else "Open"
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = palette.textPrimary, modifier = Modifier.weight(1f))
+            Icon(Icons.Rounded.ExpandMore, null, tint = palette.textSecondary, modifier = Modifier.size(22.dp).graphicsLayer { rotationZ = turn })
+        }
+        AnimatedVisibility(
+            visible = open,
+            enter = expandVertically(tween(Motion.BASE, easing = Motion.EaseOut)) + fadeIn(tween(Motion.FAST)),
+            exit = shrinkVertically(tween(Motion.FAST, easing = Motion.EaseOut)) + fadeOut(tween(Motion.EXIT))
+        ) {
+            Column(Modifier.padding(top = Spacing.md), content = content)
         }
     }
 }

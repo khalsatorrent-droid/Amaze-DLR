@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.MutableContextWrapper
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
@@ -24,6 +25,7 @@ import android.webkit.ServiceWorkerController
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebIconDatabase
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -48,11 +50,16 @@ import com.khalsatorrent.amazedlr.core.FileKind
 import com.khalsatorrent.amazedlr.core.Format
 import com.khalsatorrent.amazedlr.core.TransferGuard
 import com.khalsatorrent.amazedlr.network.DirectProbe
+import com.khalsatorrent.amazedlr.sites.SiteWeb
 import com.khalsatorrent.amazedlr.stream.StreamFetcher
 import com.khalsatorrent.amazedlr.stream.StreamRefused
 import com.khalsatorrent.amazedlr.stream.TrackSource
-import com.khalsatorrent.amazedlr.sites.SiteWeb
 import com.khalsatorrent.amazedlr.torrent.Torrents
+import java.io.ByteArrayInputStream
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -63,11 +70,6 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayInputStream
-import java.util.UUID
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicLong
 
 /**
  * The browser behind the screen: tabs, pages and what happens on them. It lives as long as
@@ -92,6 +94,9 @@ class Browser(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val inspections = Semaphore(4)
 
+    val icons: IconStore get() = store.icons
+    val pictures = PagePictures(app)
+
     /** Pages need an activity for menus and dialogs, but must outlive it. */
     private val holder = MutableContextWrapper(app)
 
@@ -109,6 +114,12 @@ class Browser(
 
     /** Set by the screen; opens the system's file picker for uploads. */
     var chooseFiles: ((WebChromeClient.FileChooserParams, ValueCallback<Array<Uri>>) -> Boolean)? = null
+
+    /** Set by the screen; the page has no use for the movement of the finger that is on it. */
+    var onFreeSwipe: (() -> Unit)? = null
+
+    /** Something of the app is in front of the page. */
+    var covered = false
 
     /** Knows the worst ad networks until the lists have been read. */
     @Volatile
@@ -161,6 +172,9 @@ class Browser(
         saved.tabs.forEach { tabs.add(BrowserTab(ids.incrementAndGet(), private = false, it.url, it.title)) }
         if (tabs.isEmpty()) tabs.add(BrowserTab(ids.incrementAndGet(), private = false))
         currentIndex = saved.currentTab.coerceIn(0, tabs.lastIndex)
+        // Pages only tell their icons after this.
+        @Suppress("DEPRECATION")
+        runCatching { WebIconDatabase.getInstance().open(app.cacheDir.path) }
         watch(ServiceWorkerController.getInstance())
     }
 
@@ -202,7 +216,19 @@ class Browser(
     /** The view of [tab], created when it is first needed. */
     fun pageOf(tab: BrowserTab): WebView = tab.web ?: createPage(tab).also { page ->
         tab.web = page
-        if (!tab.isStart) page.loadUrl(tab.url)
+        val saved = tab.saved
+        tab.saved = null
+        if (!tab.isStart && (saved == null || page.restoreState(saved) == null)) page.loadUrl(tab.url)
+    }
+
+    /** Remembers how the page looks now, for the list of tabs. */
+    fun takePicture() {
+        val tab = current
+        val page = tab.web ?: return
+        val window = (holder.baseContext as? Activity)?.window ?: return
+        if (tab.isStart || covered || fullScreen != null) return
+        val address = tab.url
+        pictures.ofPage(window, page) { if (tab.url == address) tab.preview = it }
     }
 
     // ---------------------------------------------------------------- tabs
@@ -240,7 +266,31 @@ class Browser(
         saveTabs()
     }
 
-    fun closeAll() {
+    /** Closes [which] and offers to bring them back, except private ones. */
+    fun dismiss(which: List<BrowserTab>) {
+        val back = which.filterNot { it.private || it.isStart }.map { tab ->
+            val at = tabs.indexOf(tab)
+            val state = tab.web?.let { page -> Bundle().also { page.saveState(it) } } ?: tab.saved
+            at to BrowserTab(ids.incrementAndGet(), private = false, tab.url, tab.title).apply {
+                saved = state
+                icon = tab.icon
+                preview = tab.preview
+                desktop = tab.desktop
+            }
+        }.sortedBy { it.first }
+        if (which.size == tabs.size) closeAll() else which.forEach(::close)
+        if (back.isEmpty()) return
+        offerTo(if (back.size == 1) "Closed: ${back.first().second.name}" else "Closed ${back.size} tabs", "Undo") {
+            // The empty tab that took the place of the last one is not needed any more.
+            val filler = tabs.singleOrNull()?.takeIf { it.isStart && !it.private }
+            current.web?.onPause()
+            back.forEach { (at, tab) -> tabs.add(at.coerceIn(0, tabs.size), tab) }
+            filler?.let(tabs::remove)
+            select(tabs.indexOf(back.last().second))
+        }
+    }
+
+    private fun closeAll() {
         tabs.toList().forEach(::dropPage)
         tabs.clear()
         tabs.add(BrowserTab(ids.incrementAndGet(), private = false))
@@ -320,6 +370,8 @@ class Browser(
         tab.title = ""
         tab.host = ""
         tab.icon = null
+        tab.preview = null
+        tab.saved = null
         tab.progress = 1f
         tab.forgetMedia()
         saveTabs()
@@ -452,7 +504,10 @@ class Browser(
     }
 
     fun clearData(history: Boolean, siteData: Boolean) {
-        if (history) store.change { it.copy(history = emptyList()) }
+        if (history) {
+            store.change { it.copy(history = emptyList()) }
+            icons.keepOnly(store.data.value.bookmarks.map { it.url } + tabs.filterNot { it.private }.map { it.url })
+        }
         if (siteData) {
             CookieManager.getInstance().removeAllCookies(null)
             WebStorage.getInstance().deleteAllData()
@@ -510,8 +565,8 @@ class Browser(
     }
 
     /** Files the page links to or shows, in the order of the page. */
-    fun filesOnPage(tab: BrowserTab, answer: (List<MediaLink>) -> Unit) {
-        val page = tab.web ?: return answer(emptyList())
+    fun lookForFiles(tab: BrowserTab) {
+        val page = tab.web ?: return
         page.evaluateJavascript(FIND_FILES) { result ->
             val list = runCatching { JSONArray(result) }.getOrNull() ?: JSONArray()
             val files = (0 until list.length()).mapNotNull { index ->
@@ -522,7 +577,7 @@ class Browser(
                 val name = Format.sanitizeFileName(url.substringBefore('?').substringBefore('#').substringAfterLast('/'))
                 MediaLink(url, MediaKind.FILE, if (isPicture && Format.fileKind(name) == FileKind.OTHER) "$name.jpg" else name)
             }
-            answer(files.distinctBy { it.url })
+            tab.files = files.distinctBy { it.url }
         }
     }
 
@@ -605,6 +660,7 @@ class Browser(
                 val piece = PageWatcher.readPiece(text)
                 val picked = if (isMainFrame) PageWatcher.readPicked(text) else null
                 when {
+                    text == "swipe" -> if (isMainFrame && tab === current && !picking) onFreeSwipe?.invoke()
                     text == "hello" -> {
                         if (isMainFrame) tab.frames.clear()
                         if (tab.frames.size < MAX_FRAMES) tab.frames.add(frame)
@@ -797,6 +853,8 @@ class Browser(
             if (!tab.private && url.startsWith("http")) store.visited(url, tab.title)
             saveTabs()
             scanForMedia(tab)
+            // Pictures and fonts often come a little later.
+            main.postDelayed({ if (tab === current && tab.web === view) takePicture() }, 900L)
         }
 
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: android.net.http.SslError) {
@@ -850,6 +908,7 @@ class Browser(
 
         override fun onReceivedIcon(view: WebView, icon: Bitmap?) {
             tab.icon = icon
+            if (icon != null && !tab.private) view.url?.let { icons.put(it, icon) }
         }
 
         override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {

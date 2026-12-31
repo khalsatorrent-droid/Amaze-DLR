@@ -8,7 +8,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -44,24 +43,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.khalsatorrent.amazedlr.core.AppSettings
 import com.khalsatorrent.amazedlr.core.Batch
-import com.khalsatorrent.amazedlr.core.Format
-import com.khalsatorrent.amazedlr.ui.components.AmazeCard
 import com.khalsatorrent.amazedlr.ui.components.CircleIconButton
 import com.khalsatorrent.amazedlr.ui.components.FilterPill
 import com.khalsatorrent.amazedlr.ui.components.PrimaryButton
 import com.khalsatorrent.amazedlr.ui.components.SecondaryButton
 import com.khalsatorrent.amazedlr.ui.components.SheetHandle
 import com.khalsatorrent.amazedlr.ui.components.SheetShape
-import com.khalsatorrent.amazedlr.ui.components.StatusPill
 import com.khalsatorrent.amazedlr.ui.components.amazeTextFieldColors
 import com.khalsatorrent.amazedlr.ui.screens.pickTime
 import com.khalsatorrent.amazedlr.ui.theme.LocalAmazePalette
@@ -154,7 +147,7 @@ fun NewDownloadSheet(
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "One link per line. For numbered files write a range, like photo[01-20].jpg. For sites with a login use the browser.",
+                        text = "One link per line. For numbered files write photo[01-20].jpg.",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textSecondary
                     )
@@ -219,71 +212,23 @@ fun NewDownloadSheet(
             )
 
             Spacer(Modifier.height(Spacing.md))
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                FilterPill(text = "With proxies", selected = useProxies, onClick = { useProxies = true })
+                FilterPill(text = "Without proxies", selected = !useProxies, onClick = { useProxies = false })
+            }
+            Spacer(Modifier.height(Spacing.sm))
             Text(
-                text = "Quick test links",
-                style = MaterialTheme.typography.labelMedium,
+                text = buildString {
+                    append(
+                        if (!useProxies) "Only direct connections, up to 32 while each one adds speed."
+                        else if (settings.directFallback) "Direct connections, and free proxies where they are faster."
+                        else "One direct connection, and free proxies that pass the speed test."
+                    )
+                    if (settings.wifiOnly) append(" Waits for Wi-Fi.")
+                },
+                style = MaterialTheme.typography.bodySmall,
                 color = palette.textSecondary
             )
-            Spacer(Modifier.height(Spacing.xs))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
-            ) {
-                QUICK_LINKS.forEach { link ->
-                    FilterPill(
-                        text = link.label,
-                        selected = url.trim() == link.url,
-                        onClick = {
-                            url = link.url
-                            error = null
-                        }
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(Spacing.md))
-            AmazeCard(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(Spacing.md)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "This download will use",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = palette.textPrimary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(Modifier.width(Spacing.sm))
-                    StatusPill(
-                        text = if (settings.wifiOnly) "Wi-Fi only" else "Any network",
-                        color = if (settings.wifiOnly) palette.warning else palette.download
-                    )
-                }
-                Spacer(Modifier.height(Spacing.sm))
-                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    FilterPill(text = "With proxies", selected = useProxies, onClick = { useProxies = true })
-                    FilterPill(text = "Without proxies", selected = !useProxies, onClick = { useProxies = false })
-                }
-                Spacer(Modifier.height(Spacing.sm))
-                Text(
-                    text = buildString {
-                        if (!useProxies) {
-                            append("Only direct connections: ${settings.connections} at first, and up to 32 while each one adds speed.")
-                        } else if (settings.directFallback) {
-                            append("Direct connections, up to 32 while each one adds speed. Up to ${settings.connections - 1} of the lanes switch to free proxies that are faster than a direct one.")
-                        } else {
-                            append("One direct lane and up to ${settings.connections - 1} free proxies that pass the ${Format.formatMbps(settings.minProxySpeedMbps)} speed test on this link.")
-                        }
-                        if (settings.wifiOnly) {
-                            append(" Wi-Fi only is on, so on mobile data this waits until Wi-Fi connects.")
-                        }
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.textSecondary
-                )
-            }
 
             Spacer(Modifier.height(Spacing.lg))
             PrimaryButton(
@@ -310,14 +255,32 @@ fun NewDownloadSheet(
                     horizontalPadding = Spacing.sm
                 )
             }
-            Spacer(Modifier.height(Spacing.sm))
-            Text(
-                text = "Parts are written straight into the final file. No merge step.",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Normal, lineHeight = 15.sp),
-                color = palette.textTertiary,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth()
-            )
+            if (url.isBlank()) {
+                Spacer(Modifier.height(Spacing.md))
+                Text(
+                    text = "Or try it with a test file",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.textSecondary
+                )
+                Spacer(Modifier.height(Spacing.xs))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+                ) {
+                    QUICK_LINKS.forEach { link ->
+                        FilterPill(
+                            text = link.label,
+                            selected = url.trim() == link.url,
+                            onClick = {
+                                url = link.url
+                                error = null
+                            }
+                        )
+                    }
+                }
+            }
         }
     }
 }

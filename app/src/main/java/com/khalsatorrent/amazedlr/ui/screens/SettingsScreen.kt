@@ -91,7 +91,6 @@ import com.khalsatorrent.amazedlr.ui.components.FilterPill
 import com.khalsatorrent.amazedlr.ui.components.InfoRow
 import com.khalsatorrent.amazedlr.ui.components.PillSelector
 import com.khalsatorrent.amazedlr.ui.components.SecondaryButton
-import com.khalsatorrent.amazedlr.ui.components.StatusPill
 import com.khalsatorrent.amazedlr.ui.components.amazeSwitchColors
 import com.khalsatorrent.amazedlr.ui.components.amazeTextFieldColors
 import com.khalsatorrent.amazedlr.ui.theme.AmazePalette
@@ -172,7 +171,7 @@ fun SettingsScreen(
                     color = palette.textPrimary
                 )
                 Text(
-                    text = "Lanes, Boost, downloads and looks",
+                    text = "Downloads, Boost, looks and proxies",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.textSecondary
                 )
@@ -243,150 +242,75 @@ fun SettingsScreen(
                 }
             }
 
-            if (showLanesGroup) {
-                item(key = "group-lanes") { GroupHeader("Lanes and proxies") }
+            if (showDownloadsGroup) {
+                item(key = "group-downloads") { GroupHeader("Downloads") }
             }
 
-            if (showConnections) item(key = "lanes") {
-                SettingsCard(title = "Parallel lanes", icon = Icons.Rounded.Tune, tint = palette.accent) {
-                    Text(
-                        text = "How many a download starts with. More direct ones open by themselves, up to 32, while each adds speed.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textSecondary
-                    )
-                    Spacer(Modifier.height(Spacing.md))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "Starting lanes",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = palette.textPrimary,
-                            modifier = Modifier.weight(1f)
-                        )
-                        ValueBubble("${settings.connections} lanes", palette.accent)
-                    }
+            if (showDownloads) item(key = "downloads") {
+                SettingsCard(title = "At the same time", icon = Icons.Rounded.FolderOpen, tint = palette.accent) {
+                    Text("How many downloads run together", style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
                     Spacer(Modifier.height(Spacing.sm))
-                    LanePreview(count = settings.connections, useProxies = settings.useProxies, palette = palette)
+                    PillRow(listOf(1, 2, 3, 5, 10), settings.maxActive, { it.toString() }) { onSettingsChange(settings.copy(maxActive = it)) }
                     Spacer(Modifier.height(Spacing.xs))
-                    Slider(
-                        value = settings.connections.toFloat(),
-                        onValueChange = { raw ->
-                            val value = raw.roundToInt().coerceIn(8, 16)
-                            if (value != settings.connections) onSettingsChange(settings.copy(connections = value))
-                        },
-                        valueRange = 8f..16f,
-                        steps = 7,
-                        colors = sliderColors(palette)
-                    )
-                    ScaleLabels("8 lanes", "12", "16 lanes")
+                    Text("More downloads wait in line and start by themselves.", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    Spacer(Modifier.height(Spacing.md))
+                    DividerLine(palette)
+                    Spacer(Modifier.height(Spacing.md))
+                    Text("Speed limit for all downloads", style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
+                    Spacer(Modifier.height(Spacing.sm))
+                    PillRow(listOf(0, 256, 512, 1024, 2048, 5120, 10240), settings.speedLimitKb, {
+                        if (it == 0) "No limit" else if (it < 1024) "$it KB/s" else "${it / 1024} MB/s"
+                    }) { onSettingsChange(settings.copy(speedLimitKb = it)) }
                     Spacer(Modifier.height(Spacing.xs))
-                    Text(
-                        text = if (settings.useProxies) "Up to ${settings.connections - 1} of them use a proxy when it is faster than a direct connection. More lanes help most with servers that limit each address." else "All of them are direct.",
-                        style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp),
-                        color = palette.textTertiary
-                    )
+                    Text("Applies to all downloads together.", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
                     Spacer(Modifier.height(Spacing.md))
                     DividerLine(palette)
                     Spacer(Modifier.height(Spacing.sm))
                     ToggleRow(
-                        title = "Use proxies",
-                        subtitle = "Off downloads with direct connections only. You can also choose this for each download.",
-                        checked = settings.useProxies,
-                        onChange = { onSettingsChange(settings.copy(useProxies = it)) }
+                        title = "Try again automatically",
+                        subtitle = "After an error, up to four more attempts over about 15 minutes, and as soon as the network is back.",
+                        checked = settings.autoRetry,
+                        onChange = { onSettingsChange(settings.copy(autoRetry = it)) }
                     )
                 }
             }
 
-            if (showGate) item(key = "gate") {
-                SettingsCard(title = "Proxy speed gate", icon = Icons.Rounded.Speed, tint = palette.download) {
-                    Text(
-                        text = "A proxy only earns a lane if it returns a valid HTTP 206 Range response and sustains this speed for 256 KiB against the real file.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textSecondary
-                    )
-                    Spacer(Modifier.height(Spacing.md))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "Minimum proxy throughput",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = palette.textPrimary,
-                            modifier = Modifier.weight(1f)
+            if (showSaving) item(key = "saving") {
+                SettingsCard(title = "Saving and links", icon = Icons.Rounded.ContentCopy, tint = palette.download) {
+                    Text("Save to", style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
+                    Spacer(Modifier.height(2.dp))
+                    Text(folderName(settings.folder), style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+                    Spacer(Modifier.height(Spacing.sm))
+                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                        SecondaryButton(
+                            text = "Choose folder",
+                            onClick = { runCatching { folderPicker.launch(null) } },
+                            horizontalPadding = Spacing.md
                         )
-                        ValueBubble("≥ ${Format.formatMbps(settings.minProxySpeedMbps)}", palette.download)
+                        if (settings.folder != null) {
+                            SecondaryButton(
+                                text = "Use Downloads",
+                                onClick = { onSettingsChange(settings.copy(folder = null)) },
+                                horizontalPadding = Spacing.md
+                            )
+                        }
                     }
-                    Spacer(Modifier.height(Spacing.xs))
-                    Slider(
-                        value = settings.minProxySpeedMbps.toFloat(),
-                        onValueChange = { raw ->
-                            val value = ProxyGate.sanitize(raw.toDouble())
-                            if (value != settings.minProxySpeedMbps) onSettingsChange(settings.copy(minProxySpeedMbps = value))
-                        },
-                        valueRange = ProxyGate.MIN_MBPS.toFloat()..ProxyGate.MAX_MBPS.toFloat(),
-                        steps = 18,
-                        colors = sliderColors(palette)
-                    )
-                    ScaleLabels("500 Kbps", "5.0 Mbps", "10 Mbps")
-                    Spacer(Modifier.height(Spacing.xs))
-                    Text(
-                        text = "Default is 1.0 Mbps. The 500 Kbps floor is an explicit opt-in if 1 Mbps yields too few free proxies — the app never lowers the gate on its own, and proxies below ${Format.formatMbps(settings.minProxySpeedMbps)} are never used.",
-                        style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp),
-                        color = palette.textTertiary
-                    )
-                }
-            }
-
-            if (showScan) item(key = "scan") {
-                SettingsCard(title = "Candidates per scan", icon = Icons.Rounded.CloudQueue, tint = palette.warning) {
-                    Text(
-                        text = "Up to ${settings.scanLimit} entries from seven live lists are tried, 100 at a time. Scanning stops as soon as there are three good proxies for each proxy lane, and never takes longer than 45 seconds.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textSecondary
-                    )
                     Spacer(Modifier.height(Spacing.md))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "Scan depth",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = palette.textPrimary,
-                            modifier = Modifier.weight(1f)
-                        )
-                        ValueBubble("${settings.scanLimit}", palette.warning)
-                    }
-                    Spacer(Modifier.height(Spacing.xs))
-                    Slider(
-                        value = settings.scanLimit.toFloat(),
-                        onValueChange = { raw ->
-                            val value = ((raw / 100f).roundToInt() * 100).coerceIn(ProxyGate.MIN_SCAN_LIMIT, ProxyGate.MAX_SCAN_LIMIT)
-                            if (value != settings.scanLimit) onSettingsChange(settings.copy(scanLimit = value))
-                        },
-                        valueRange = ProxyGate.MIN_SCAN_LIMIT.toFloat()..ProxyGate.MAX_SCAN_LIMIT.toFloat(),
-                        steps = 28,
-                        colors = sliderColors(palette)
-                    )
-                    ScaleLabels("100", "1,550", "3,000")
-                    Spacer(Modifier.height(Spacing.xs))
-                    Text(
-                        text = "This is only an upper limit. Most scans stop well before it; a higher limit helps on days when few free proxies work.",
-                        style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp),
-                        color = palette.textTertiary
-                    )
-                }
-            }
-
-            if (showBehavior) item(key = "behavior") {
-                SettingsCard(title = "Lane behavior", icon = Icons.Rounded.Shield, tint = palette.violet) {
+                    DividerLine(palette)
+                    Spacer(Modifier.height(Spacing.sm))
                     ToggleRow(
-                        title = "Direct fallback lanes",
-                        subtitle = "Lanes without a proxy download directly, and more direct lanes open while they add speed. Off uses one direct lane and proxies only.",
-                        checked = settings.directFallback,
-                        onChange = { onSettingsChange(settings.copy(directFallback = it)) }
+                        title = "Offer copied links",
+                        subtitle = "When you copy a link to a file and open the app, it asks whether to download it.",
+                        checked = settings.watchClipboard,
+                        onChange = { onSettingsChange(settings.copy(watchClipboard = it)) }
                     )
-                    if (!settings.directFallback) {
-                        Spacer(Modifier.height(Spacing.sm))
-                        Callout(
-                            text = "Proxies-only mode: with fallback off, a download runs on lane 1 plus only the proxies that pass. If none pass and you still expect ${settings.connections} lanes, expect fewer lanes.",
-                            color = palette.warning
-                        )
-                    }
+                    Spacer(Modifier.height(Spacing.sm))
+                    ToggleRow(
+                        title = "Sort into folders",
+                        subtitle = "Videos, music, pictures, documents, archives and apps each get their own folder.",
+                        checked = settings.sortFolders,
+                        onChange = { onSettingsChange(settings.copy(sortFolders = it)) }
+                    )
                 }
             }
 
@@ -476,7 +400,7 @@ fun SettingsScreen(
                 SettingsCard(title = "When downloads run", icon = Icons.Rounded.Wifi, tint = palette.violet) {
                     ToggleRow(
                         title = "Wi-Fi only",
-                        subtitle = "New downloads and resumes wait until Wi-Fi or Ethernet is connected. While waiting, the download shows a Waiting pill instead of using mobile data.",
+                        subtitle = "Downloads wait for Wi-Fi instead of using mobile data.",
                         checked = settings.wifiOnly,
                         onChange = { onSettingsChange(settings.copy(wifiOnly = it)) }
                     )
@@ -514,84 +438,12 @@ fun SettingsScreen(
                 }
             }
 
-            if (showDownloadsGroup) {
-                item(key = "group-downloads") { GroupHeader("Downloads") }
-            }
-
-            if (showDownloads) item(key = "downloads") {
-                SettingsCard(title = "At the same time", icon = Icons.Rounded.FolderOpen, tint = palette.accent) {
-                    Text("How many downloads run together", style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
-                    Spacer(Modifier.height(Spacing.sm))
-                    PillRow(listOf(1, 2, 3, 5, 10), settings.maxActive, { it.toString() }) { onSettingsChange(settings.copy(maxActive = it)) }
-                    Spacer(Modifier.height(Spacing.xs))
-                    Text("More downloads wait in line and start by themselves.", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
-                    Spacer(Modifier.height(Spacing.md))
-                    DividerLine(palette)
-                    Spacer(Modifier.height(Spacing.md))
-                    Text("Speed limit for all downloads", style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
-                    Spacer(Modifier.height(Spacing.sm))
-                    PillRow(listOf(0, 256, 512, 1024, 2048, 5120, 10240), settings.speedLimitKb, {
-                        if (it == 0) "No limit" else if (it < 1024) "$it KB/s" else "${it / 1024} MB/s"
-                    }) { onSettingsChange(settings.copy(speedLimitKb = it)) }
-                    Spacer(Modifier.height(Spacing.xs))
-                    Text("Applies to all downloads together.", style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
-                    Spacer(Modifier.height(Spacing.md))
-                    DividerLine(palette)
-                    Spacer(Modifier.height(Spacing.sm))
-                    ToggleRow(
-                        title = "Try again automatically",
-                        subtitle = "After an error, up to four more attempts over about 15 minutes, and as soon as the network is back.",
-                        checked = settings.autoRetry,
-                        onChange = { onSettingsChange(settings.copy(autoRetry = it)) }
-                    )
-                }
-            }
-
-            if (showSaving) item(key = "saving") {
-                SettingsCard(title = "Saving and links", icon = Icons.Rounded.ContentCopy, tint = palette.download) {
-                    Text("Save to", style = MaterialTheme.typography.titleSmall, color = palette.textPrimary)
-                    Spacer(Modifier.height(2.dp))
-                    Text(folderName(settings.folder), style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
-                    Spacer(Modifier.height(Spacing.sm))
-                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                        SecondaryButton(
-                            text = "Choose folder",
-                            onClick = { runCatching { folderPicker.launch(null) } },
-                            horizontalPadding = Spacing.md
-                        )
-                        if (settings.folder != null) {
-                            SecondaryButton(
-                                text = "Use Downloads",
-                                onClick = { onSettingsChange(settings.copy(folder = null)) },
-                                horizontalPadding = Spacing.md
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(Spacing.md))
-                    DividerLine(palette)
-                    Spacer(Modifier.height(Spacing.sm))
-                    ToggleRow(
-                        title = "Offer copied links",
-                        subtitle = "When you copy a link to a file and open the app, it asks whether to download it.",
-                        checked = settings.watchClipboard,
-                        onChange = { onSettingsChange(settings.copy(watchClipboard = it)) }
-                    )
-                    Spacer(Modifier.height(Spacing.sm))
-                    ToggleRow(
-                        title = "Sort into folders",
-                        subtitle = "Videos, music, pictures, documents, archives and apps each get their own folder.",
-                        checked = settings.sortFolders,
-                        onChange = { onSettingsChange(settings.copy(sortFolders = it)) }
-                    )
-                }
-            }
-
             if (showAppearance) {
                 item(key = "group-appearance") { GroupHeader("Appearance") }
                 item(key = "appearance") {
                     SettingsCard(title = "Theme", icon = Icons.Rounded.Tune, tint = palette.download) {
                         Text(
-                            text = "Dark is a quiet near-black theme. Light keeps the same accent colours on a brighter canvas; System follows your device.",
+                            text = "System follows your phone.",
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.textSecondary
                         )
@@ -601,6 +453,153 @@ fun SettingsScreen(
                             selectedKey = settings.themeMode,
                             onSelect = { mode -> onSettingsChange(settings.copy(themeMode = mode)) },
                             modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+
+            if (showLanesGroup) {
+                item(key = "group-lanes") { GroupHeader("Lanes and proxies") }
+            }
+
+            if (showConnections) item(key = "lanes") {
+                SettingsCard(title = "Parallel lanes", icon = Icons.Rounded.Tune, tint = palette.accent) {
+                    Text(
+                        text = "How many a download starts with. More direct ones open by themselves, up to 32, while each adds speed.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary
+                    )
+                    Spacer(Modifier.height(Spacing.md))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Starting lanes",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = palette.textPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        ValueBubble("${settings.connections} lanes", palette.accent)
+                    }
+                    Spacer(Modifier.height(Spacing.sm))
+                    LanePreview(count = settings.connections, useProxies = settings.useProxies, palette = palette)
+                    Spacer(Modifier.height(Spacing.xs))
+                    Slider(
+                        value = settings.connections.toFloat(),
+                        onValueChange = { raw ->
+                            val value = raw.roundToInt().coerceIn(8, 16)
+                            if (value != settings.connections) onSettingsChange(settings.copy(connections = value))
+                        },
+                        valueRange = 8f..16f,
+                        steps = 7,
+                        colors = sliderColors(palette)
+                    )
+                    ScaleLabels("8 lanes", "12", "16 lanes")
+                    Spacer(Modifier.height(Spacing.xs))
+                    Text(
+                        text = if (settings.useProxies) "Up to ${settings.connections - 1} of them use a proxy when it is faster than a direct connection. More lanes help most with servers that limit each address." else "All of them are direct.",
+                        style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp),
+                        color = palette.textTertiary
+                    )
+                    Spacer(Modifier.height(Spacing.md))
+                    DividerLine(palette)
+                    Spacer(Modifier.height(Spacing.sm))
+                    ToggleRow(
+                        title = "Use proxies",
+                        subtitle = "Off downloads with direct connections only. You can also choose this for each download.",
+                        checked = settings.useProxies,
+                        onChange = { onSettingsChange(settings.copy(useProxies = it)) }
+                    )
+                }
+            }
+
+            if (showGate) item(key = "gate") {
+                SettingsCard(title = "Proxy speed", icon = Icons.Rounded.Speed, tint = palette.download) {
+                    Text(
+                        text = "Proxies that are slower than this on your file are not used.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary
+                    )
+                    Spacer(Modifier.height(Spacing.md))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Slowest proxy to use",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = palette.textPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        ValueBubble("≥ ${Format.formatMbps(settings.minProxySpeedMbps)}", palette.download)
+                    }
+                    Spacer(Modifier.height(Spacing.xs))
+                    Slider(
+                        value = settings.minProxySpeedMbps.toFloat(),
+                        onValueChange = { raw ->
+                            val value = ProxyGate.sanitize(raw.toDouble())
+                            if (value != settings.minProxySpeedMbps) onSettingsChange(settings.copy(minProxySpeedMbps = value))
+                        },
+                        valueRange = ProxyGate.MIN_MBPS.toFloat()..ProxyGate.MAX_MBPS.toFloat(),
+                        steps = 18,
+                        colors = sliderColors(palette)
+                    )
+                    ScaleLabels("500 Kbps", "5.0 Mbps", "10 Mbps")
+                    Spacer(Modifier.height(Spacing.xs))
+                    Text(
+                        text = "1.0 Mbps suits most people. Less finds more proxies, but slower ones.",
+                        style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp),
+                        color = palette.textTertiary
+                    )
+                }
+            }
+
+            if (showScan) item(key = "scan") {
+                SettingsCard(title = "Proxy search", icon = Icons.Rounded.CloudQueue, tint = palette.warning) {
+                    Text(
+                        text = "How many proxies are tried at most. A search ends as soon as enough good ones are found, and after 45 seconds at the latest.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary
+                    )
+                    Spacer(Modifier.height(Spacing.md))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Proxies to try",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = palette.textPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        ValueBubble("${settings.scanLimit}", palette.warning)
+                    }
+                    Spacer(Modifier.height(Spacing.xs))
+                    Slider(
+                        value = settings.scanLimit.toFloat(),
+                        onValueChange = { raw ->
+                            val value = ((raw / 100f).roundToInt() * 100).coerceIn(ProxyGate.MIN_SCAN_LIMIT, ProxyGate.MAX_SCAN_LIMIT)
+                            if (value != settings.scanLimit) onSettingsChange(settings.copy(scanLimit = value))
+                        },
+                        valueRange = ProxyGate.MIN_SCAN_LIMIT.toFloat()..ProxyGate.MAX_SCAN_LIMIT.toFloat(),
+                        steps = 28,
+                        colors = sliderColors(palette)
+                    )
+                    ScaleLabels("100", "1,550", "3,000")
+                    Spacer(Modifier.height(Spacing.xs))
+                    Text(
+                        text = "More helps on days when few free proxies work.",
+                        style = MaterialTheme.typography.labelSmall.copy(lineHeight = 16.sp),
+                        color = palette.textTertiary
+                    )
+                }
+            }
+
+            if (showBehavior) item(key = "behavior") {
+                SettingsCard(title = "Without a fast proxy", icon = Icons.Rounded.Shield, tint = palette.violet) {
+                    ToggleRow(
+                        title = "Connect directly instead",
+                        subtitle = "Lanes without a proxy load directly. Off uses one direct lane, and proxies for the rest.",
+                        checked = settings.directFallback,
+                        onChange = { onSettingsChange(settings.copy(directFallback = it)) }
+                    )
+                    if (!settings.directFallback) {
+                        Spacer(Modifier.height(Spacing.sm))
+                        Callout(
+                            text = "Downloads may be slow when few proxies pass the test.",
+                            color = palette.warning
                         )
                     }
                 }
@@ -659,7 +658,7 @@ fun SettingsScreen(
                 SettingsCard(title = "Log", icon = Icons.Rounded.Code, tint = palette.download) {
                     ToggleRow(
                         title = "Keep a log",
-                        subtitle = "Records what every search and lane did, and why proxies failed. It stays on this phone unless you share it. It contains site names and proxy addresses, but no full links or file names.",
+                        subtitle = "Helps to find out why something failed. It stays on this phone unless you share it, and holds site names but no full links or file names.",
                         checked = settings.logging,
                         onChange = { onSettingsChange(settings.copy(logging = it)) }
                     )
@@ -708,8 +707,6 @@ fun SettingsScreen(
                                     color = palette.textSecondary
                                 )
                             }
-                            Spacer(Modifier.width(Spacing.sm))
-                            StatusPill("8–16 lanes", palette.accent)
                         }
                         Spacer(Modifier.height(Spacing.md))
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -745,13 +742,6 @@ fun SettingsScreen(
                         Spacer(Modifier.height(Spacing.md))
                         DividerLine(palette)
                         Spacer(Modifier.height(Spacing.md))
-                        InfoRow(
-                            icon = Icons.Rounded.FolderOpen,
-                            title = "Parts written straight to the final file",
-                            subtitle = "On Android 10+ files land in Downloads/AmazeDLR through MediaStore while pending. On Android 8–9 they use app-specific Downloads. No temp copies, no merge step.",
-                            tint = palette.accent
-                        )
-                        Spacer(Modifier.height(Spacing.md))
                         val reader by YtDlp.version.collectAsStateWithLifecycle()
                         InfoRow(
                             icon = Icons.Rounded.OndemandVideo,
@@ -765,13 +755,6 @@ fun SettingsScreen(
                             title = "Free proxies from seven live lists",
                             subtitle = "Proxifly, IPLocate, Monosans, ProxyScrape, Databay, hideip.me and OpenProxyList. They are fetched when needed; nothing is bundled with the app.",
                             tint = palette.download
-                        )
-                        Spacer(Modifier.height(Spacing.md))
-                        InfoRow(
-                            icon = Icons.Rounded.Speed,
-                            title = "Built for real networks",
-                            subtitle = "Dead proxies fall back to direct mid-download, interrupted parts are tracked per chunk, and pause or process restarts resume from the chunks already on disk.",
-                            tint = palette.violet
                         )
                         Spacer(Modifier.height(Spacing.lg))
                         SecondaryButton(
@@ -841,13 +824,13 @@ private fun GroupHeader(text: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = Spacing.xs, bottom = 2.dp, start = 2.dp),
+            .padding(top = Spacing.md, bottom = 2.dp, start = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = text.uppercase(),
-            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.1.sp),
-            color = palette.textTertiary
+            text = text,
+            style = MaterialTheme.typography.titleSmall,
+            color = palette.accent
         )
         Spacer(Modifier.width(Spacing.sm))
         Box(

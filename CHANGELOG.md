@@ -4,6 +4,36 @@ Write what is new under "Unreleased". The Release workflow turns it into the not
 
 ## Unreleased
 
+## 1.12.0
+
+**Swipe in the browser.**
+
+- **Swipe left on a page for your bookmarks,** with folders, search and "Save this page". **Swipe right for the overview:** pictures, videos and files on the page, running downloads, and all tabs with a small picture of each.
+- **The page comes first:** picture carousels, sliders, maps and zoomed pages keep their own swipes, and the edge of the screen stays Android's back gesture.
+- **Swipe on the address bar** to go to the next tab.
+- Both sides can be changed or switched off in the browser settings.
+
+**More in the browser**
+
+- **Suggestions while you type** in the address bar, from open tabs, bookmarks and history. "Open the link you copied" is one of them.
+- **Bookmark folders,** and bookmarks can be renamed and changed.
+- **The start page** shows your bookmarks and recent pages with their icons.
+- **Undo** brings back a tab that was closed by mistake.
+- **All files on a page:** search in the list, see what you already have, look again after scrolling, and give all chosen files one name with numbers.
+
+**Tidier screens**
+
+- **Downloads:** finished pictures, videos and songs show a small picture of themselves, and one tap opens the file. The speed card is only there while something is downloading.
+- **Proxies, Settings and New download** say the same in far fewer words, and the settings most people need come first. Explanations are folded away until you tap them.
+- Messages at the bottom can be swiped away.
+
+**Fixed**
+
+- **Torrents could close the app** right after they started, on phones where Android's own storage service has a certain error. They are now collected in the app's own storage, which does not need that service.
+- Waiting downloads notice sooner that the network is back.
+
+The new browser features follow ideas from [Maglev](https://github.com/Kaos599/Maglev) 1.3 to 1.8.
+
 ## 1.11.1
 
 - **Boost with battery saver on:** a new switch in Settings under Boost keeps mobile data and Wi-Fi together in power saving mode. It is off at first, because it uses more battery.

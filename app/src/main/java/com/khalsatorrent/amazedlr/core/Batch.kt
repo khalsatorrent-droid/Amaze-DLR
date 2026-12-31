@@ -24,6 +24,17 @@ object Batch {
         .take(MAX_LINKS)
         .toList()
 
+    /** [names] with [base] and a number in place of the name. What kind of file each one is stays. */
+    fun numbered(names: List<String>, base: String): List<String> {
+        val name = base.trim().ifEmpty { return names }
+        val digits = maxOf(2, names.size.toString().length)
+        return names.mapIndexed { index, old ->
+            val ending = old.substringAfterLast('.', "").takeIf { it.length in 1..5 && it.all(Char::isLetterOrDigit) }
+            val number = if (names.size == 1) "" else " " + (index + 1).toString().padStart(digits, '0')
+            Format.sanitizeFileName(name + number + if (ending == null) "" else ".$ending")
+        }
+    }
+
     private fun expand(pattern: String): Sequence<String> {
         val match = range.find(pattern) ?: return sequenceOf(pattern)
         val from = match.groupValues[1].toLongOrNull() ?: return sequenceOf(pattern)

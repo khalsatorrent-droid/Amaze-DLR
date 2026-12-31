@@ -255,6 +255,16 @@ Sends `Range: bytes=0-0` followed redirects. Metadata precedence:
 - A window opened by a page stays hidden until its address is known, and is closed unseen when it is an ad.
 - Older versions of Android System WebView send the app's name with every request (`X-Requested-With`). This says nothing about ad blocking, and newer versions leave it out.
 - `scripts/ad-test.html` tries 35 known ways to find a blocker. `PART=ads py scripts/app-check.py` runs it on an emulator.
+### 4.6 Swipes on a page (`browser/`, `ui/browser/`)
+
+- **The page comes first.** `page.js` looks at the first movement of a finger after the page's own listeners. It says `swipe` only when nothing under the finger scrolls aside, no `touch-action` asks for the movement, the page did not keep the event, and the page is not zoomed. Without that word the app does nothing.
+- `SwipeFrame` holds the WebView and asks `SwipeTracker`, which has no Android classes and is unit-tested: far enough, more aside than along, no long press, one finger, and not in the strip at the edge that belongs to Android's back gesture.
+- **A slow page answers late,** sometimes when a quick finger is almost or already gone. The speed is therefore measured from the first touch, and an answer up to 600 ms late still opens the panel.
+- `SideDrawer` is the panel. Its position is only read while drawing, so moving it does not compose anything again.
+- The listeners never throw: a page can make up touch events, and would see the error.
+- `SavedPages` (folders, search, suggestions) is plain logic. `IconStore` keeps the icons of sites, never those of private tabs. `PagePictures` loads small pictures of what is on the page, only on networks that are not metered.
+- `PART=swipes py scripts/app-check.py` tries all of this on an emulator.
+
 ## 5. Storage layer details
 
 ### 5.1 Android 10+ (API 29+): MediaStore
@@ -280,6 +290,7 @@ Sends `Range: bytes=0-0` followed redirects. Metadata precedence:
 Android 10+ : /storage/emulated/0/Download/AmazeDLR/<name>
 Android 8–9 : /storage/emulated/0/Android/data/com.khalsatorrent.amazedlr/files/Download/AmazeDLR/<name>
 App records : /data/data/com.khalsatorrent.amazedlr/files/downloads.json
+Torrents    : /data/data/com.khalsatorrent.amazedlr/files/torrent-files/<id>/, moved to the downloads when complete
 Warm pool   : /data/data/com.khalsatorrent.amazedlr/files/proxy_pool.json
 Settings    : SharedPreferences "amaze_settings" → keys "settings_json" + "settings_schema" (3)
 ```
@@ -321,6 +332,7 @@ Unit tests avoid Android framework classes and cover pure logic:
 - `core/FormatTest` — URL extraction/validation, file-name sanitization, `Content-Disposition` and `Content-Range` parsing, MIME/extension mapping, human-readable formatting (including 500 Kbps / 1.0 Mbps gate labels), adaptive chunk math/coverage, file-kind classification, host parsing.
 - `core/ProxyGateTest` — 1.0 Mbps default and 0.5 Mbps opt-in floor, slider step coverage, half-step snapping and clamping, NaN/infinite guards, settings migration that preserves explicit choices, and the delivered-speed rule.
 - `network/ProxyListClientTest` — plain-text list parsing and junk rejection.
+- `SwipesAndBookmarksTest` — when a finger means a swipe for the app, bookmark folders, suggestions, names for many files.
 - `AdFilterTest` — filter rules, exceptions, stand-ins and hiding; with `FILTER_LISTS=<folder>` also against the real lists.
 - `network/ProxyBookTest` — remembered speeds, resting, reservations.
 - `network/FailuresTest` — short failure reasons that never contain links or addresses.

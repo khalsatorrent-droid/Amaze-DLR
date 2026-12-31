@@ -3,8 +3,8 @@ package com.khalsatorrent.amazedlr.sites
 import android.webkit.CookieManager
 import com.khalsatorrent.amazedlr.network.NetworkClients
 import com.khalsatorrent.amazedlr.network.withHeaders
-import okhttp3.Request
 import java.io.IOException
+import okhttp3.Request
 
 /** Small helpers to read pages of a site, with the login the browser has there. */
 internal object SiteWeb {
@@ -46,8 +46,10 @@ internal object SiteWeb {
         return NetworkClients.listClient().newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw com.khalsatorrent.amazedlr.stream.StreamRefused("The server did not hand out this file (${response.code})")
             val body = response.body ?: throw IOException("Empty file")
-            if (body.contentLength() > limit) throw com.khalsatorrent.amazedlr.stream.StreamRefused("This file is too large")
-            body.bytes()
+            // Many servers do not tell the size, so it is also counted while it arrives.
+            val source = body.source()
+            if (body.contentLength() > limit || source.request(limit + 1)) throw com.khalsatorrent.amazedlr.stream.StreamRefused("This file is too large")
+            source.readByteArray()
         }
     }
 

@@ -21,6 +21,13 @@ class BrowserTab(val id: Long, val private: Boolean, url: String = "", title: St
     var icon by mutableStateOf<Bitmap?>(null)
         internal set
 
+    /** How the page looked when it was last on the screen. */
+    var preview by mutableStateOf<Bitmap?>(null)
+        internal set
+
+    /** Everywhere the tab has been, when it comes back after it was closed. */
+    internal var saved: android.os.Bundle? = null
+
     /** 0..1 while loading, 1 when done. */
     var progress by mutableFloatStateOf(1f)
         internal set
@@ -46,7 +53,16 @@ class BrowserTab(val id: Long, val private: Boolean, url: String = "", title: St
     val offers: List<MediaLink>
         get() = media.filter { it.url !in partsOfStreams }.sortedBy { if (it.kind == MediaKind.STREAM) 0 else if (it.seconds > 0) 1 else 2 }
 
+    /** Files the page links to, null until somebody has looked. */
+    var files by mutableStateOf<List<MediaLink>?>(null)
+        internal set
+
+    /** Addresses of the [files] that are ticked. */
+    var chosen by mutableStateOf(emptySet<String>())
+
     internal fun forgetMedia() {
+        files = null
+        chosen = emptySet()
         media.clear()
         details.clear()
         partsOfStreams.clear()

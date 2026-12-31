@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.text.format.DateFormat
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -63,7 +65,14 @@ class DownloadActions(
 private enum class Question { RENAME, LINK, CHECKSUM, DELETE }
 
 @Composable
-internal fun DownloadMenu(item: DownloadItem, actions: DownloadActions) {
+internal fun DownloadMenu(
+    item: DownloadItem,
+    actions: DownloadActions,
+    onShare: (() -> Unit)? = null,
+    detailsOpen: Boolean = false,
+    onDetails: (() -> Unit)? = null,
+    onRemove: (() -> Unit)? = null
+) {
     val context = LocalContext.current
     val palette = LocalAmazePalette.current
     var open by remember { mutableStateOf(false) }
@@ -82,17 +91,21 @@ internal fun DownloadMenu(item: DownloadItem, actions: DownloadActions) {
         DropdownMenu(
             expanded = open,
             onDismissRequest = { open = false },
-            containerColor = palette.surface,
-            tonalElevation = 0.dp
+            shape = RoundedCornerShape(Radius.md),
+            containerColor = palette.surfaceRaised,
+            tonalElevation = 0.dp,
+            border = BorderStroke(1.dp, palette.controlBorder)
         ) {
             @Composable
-            fun entry(text: String, action: () -> Unit) = DropdownMenuItem(
-                text = { Text(text, color = palette.textPrimary, style = MaterialTheme.typography.bodyMedium) },
+            fun entry(text: String, color: Color = palette.textPrimary, action: () -> Unit) = DropdownMenuItem(
+                text = { Text(text, color = color, style = MaterialTheme.typography.bodyMedium) },
                 onClick = {
                     open = false
                     action()
                 }
             )
+            if (onShare != null) entry("Share") { onShare() }
+            if (onDetails != null) entry(if (detailsOpen) "Close details" else "Details") { onDetails() }
             if (!done && item.site == null) entry(if (item.useProxies) "Continue without proxies" else "Use proxies") { actions.setUseProxies(item.id, !item.useProxies) }
             if (idle) entry("Rename") { question = Question.RENAME }
             if (idle && !done) {
@@ -104,7 +117,8 @@ internal fun DownloadMenu(item: DownloadItem, actions: DownloadActions) {
             if (done) entry("Checksums") { question = Question.CHECKSUM }
             if (item.url.isNotBlank()) entry("Copy link") { copyText(context, item.url) }
             entry("Select") { actions.select(item.id) }
-            if (idle) entry(if (done) "Delete file" else "Delete download") { question = Question.DELETE }
+            if (onRemove != null) entry("Remove from list") { onRemove() }
+            if (idle) entry(if (done) "Delete file" else "Delete download", palette.danger) { question = Question.DELETE }
         }
     }
 

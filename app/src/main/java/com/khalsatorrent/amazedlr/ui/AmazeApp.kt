@@ -6,11 +6,16 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,18 +55,25 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.dismiss
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -78,10 +90,13 @@ import com.khalsatorrent.amazedlr.ui.screens.ProxiesScreen
 import com.khalsatorrent.amazedlr.ui.screens.SettingsScreen
 import com.khalsatorrent.amazedlr.ui.screens.SeveralActions
 import com.khalsatorrent.amazedlr.ui.theme.LocalAmazePalette
+import com.khalsatorrent.amazedlr.ui.theme.Motion
 import com.khalsatorrent.amazedlr.ui.theme.Radius
 import com.khalsatorrent.amazedlr.ui.theme.Spacing
 import com.khalsatorrent.amazedlr.ui.theme.TnumStyle
+import kotlin.math.abs
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 private enum class AmazeTab(val key: String, val label: String, val icon: ImageVector) {
     DOWNLOADS("downloads", "Downloads", Icons.Rounded.Download),
@@ -111,6 +126,9 @@ fun AmazeApp(viewModel: AmazeViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
     val activeTab = AmazeTab.entries.firstOrNull { it.key == tabKey } ?: AmazeTab.DOWNLOADS
     val activeCount = downloads.count { it.status.isActive }
+    val kept = rememberSaveableStateHolder()
+    val arrived = remember(activeTab) { Animatable(0f) }
+    LaunchedEffect(arrived) { arrived.animateTo(1f, tween(Motion.BASE, easing = Motion.EaseOut)) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -187,14 +205,18 @@ fun AmazeApp(viewModel: AmazeViewModel) {
                     .fillMaxSize()
                     .padding(innerPadding)
                     .statusBarsPadding()
+                    .graphicsLayer {
+                        alpha = arrived.value
+                        translationY = (1f - arrived.value) * 10.dp.toPx()
+                    }
             ) {
-                when (activeTab) {
+                // Each part of the app comes back the way it was left.
+                kept.SaveableStateProvider(activeTab.key) { when (activeTab) {
                     AmazeTab.DOWNLOADS -> DownloadsScreen(
                         downloads = downloads.filter { it.hidden == hiddenOpen },
                         hiddenOpen = hiddenOpen,
                         onCloseHidden = { viewModel.openHidden(false) },
                         settings = settings,
-                        proxyScan = proxyScan,
                         onPause = viewModel::pause,
                         onResume = viewModel::start,
                         onCancel = viewModel::cancel,
@@ -205,7 +227,7 @@ fun AmazeApp(viewModel: AmazeViewModel) {
                         onPauseAll = viewModel::pauseAll,
                         onResumeAll = viewModel::resumeAll,
                         onNewDownload = { showSheet = true },
-                        onOpenProxies = { tabKey = AmazeTab.PROXIES.key },
+                        onBrowse = { tabKey = AmazeTab.BROWSER.key },
                         onSort = { viewModel.updateSettings(settings.copy(listSort = it.key)) },
                         onForgetFinished = viewModel::forgetFinished,
                         chosen = chosen,
@@ -217,15 +239,18 @@ fun AmazeApp(viewModel: AmazeViewModel) {
                     AmazeTab.BROWSER -> BrowserScreen(
                         browser = viewModel.browser,
                         settings = settings,
+                        downloads = viewModel.downloads,
                         onSettingsChange = viewModel::updateSettings,
                         onDownload = viewModel::enqueue,
                         onSite = viewModel::askPage,
-                        onFiles = viewModel::enqueueFiles
+                        onFiles = viewModel::enqueueFiles,
+                        onShowDownloads = { tabKey = AmazeTab.DOWNLOADS.key }
                     )
                     AmazeTab.PROXIES -> ProxiesScreen(
                         settings = settings,
                         scan = proxyScan,
-                        onScan = viewModel::scanProxyPool
+                        onScan = viewModel::scanProxyPool,
+                        onUseProxies = { viewModel.updateSettings(settings.copy(useProxies = true)) }
                     )
                     AmazeTab.SETTINGS -> SettingsScreen(
                         settings = settings,
@@ -249,7 +274,7 @@ fun AmazeApp(viewModel: AmazeViewModel) {
                         onRestoreBackup = viewModel::restoreBackup,
                         boostText = boostText
                     )
-                }
+                } }
             }
         }
     }
@@ -464,8 +489,31 @@ private fun NavBadgePill(
 @Composable
 private fun AmazeSnackbar(data: SnackbarData) {
     val palette = LocalAmazePalette.current
+    val scope = rememberCoroutineScope()
+    val aside = remember(data) { Animatable(0f) }
+    var width by remember { mutableIntStateOf(1) }
     Surface(
-        modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.sm),
+        modifier = Modifier
+            .onSizeChanged { width = it.width }
+            // Swiped away, it goes without doing what its button offers.
+            .draggable(
+                state = rememberDraggableState { by -> scope.launch { aside.snapTo(aside.value + by) } },
+                orientation = Orientation.Horizontal,
+                onDragStopped = { speed ->
+                    if (abs(aside.value) > width * 0.3f || abs(speed) > width * 1.5f && speed * aside.value > 0f) {
+                        aside.animateTo(if (aside.value > 0f) width.toFloat() else -width.toFloat(), tween(Motion.EXIT, easing = Motion.EaseOut))
+                        data.dismiss()
+                    } else {
+                        aside.animateTo(0f, tween(Motion.FAST, easing = Motion.EaseOut))
+                    }
+                }
+            )
+            .graphicsLayer {
+                translationX = aside.value
+                alpha = 1f - (abs(aside.value) / size.width).coerceIn(0f, 1f)
+            }
+            .semantics { dismiss { data.dismiss(); true } }
+            .padding(horizontal = Spacing.lg, vertical = Spacing.sm),
         shape = RoundedCornerShape(Radius.md),
         color = palette.surface,
         contentColor = palette.textPrimary,

@@ -1,7 +1,6 @@
 package com.khalsatorrent.amazedlr.ui.screens
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,25 +16,23 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistRemove
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -54,7 +51,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.SpanStyle
@@ -69,18 +65,17 @@ import com.khalsatorrent.amazedlr.core.DownloadItem
 import com.khalsatorrent.amazedlr.core.DownloadList
 import com.khalsatorrent.amazedlr.core.DownloadStatus
 import com.khalsatorrent.amazedlr.core.Format
-import com.khalsatorrent.amazedlr.core.ProxyScanState
 import com.khalsatorrent.amazedlr.ui.components.AmazeCard
 import com.khalsatorrent.amazedlr.ui.components.AmazeDialog
 import com.khalsatorrent.amazedlr.ui.components.BrandMark
 import com.khalsatorrent.amazedlr.ui.components.CircleIconButton
 import com.khalsatorrent.amazedlr.ui.components.EmptyDownloadsArt
 import com.khalsatorrent.amazedlr.ui.components.FilterPill
+import com.khalsatorrent.amazedlr.ui.components.FoldCard
 import com.khalsatorrent.amazedlr.ui.components.InfoRow
 import com.khalsatorrent.amazedlr.ui.components.PrimaryButton
 import com.khalsatorrent.amazedlr.ui.components.SecondaryButton
 import com.khalsatorrent.amazedlr.ui.components.SpeedGraph
-import com.khalsatorrent.amazedlr.ui.components.StatusPill
 import com.khalsatorrent.amazedlr.ui.components.amazeTextFieldColors
 import com.khalsatorrent.amazedlr.ui.theme.LocalAmazePalette
 import com.khalsatorrent.amazedlr.ui.theme.Radius
@@ -101,7 +96,6 @@ class SeveralActions(
 fun DownloadsScreen(
     downloads: List<DownloadItem>,
     settings: AppSettings,
-    proxyScan: ProxyScanState,
     onPause: (String) -> Unit,
     onResume: (String) -> Unit,
     onCancel: (String) -> Unit,
@@ -112,7 +106,7 @@ fun DownloadsScreen(
     onPauseAll: () -> Unit,
     onResumeAll: () -> Unit,
     onNewDownload: () -> Unit,
-    onOpenProxies: () -> Unit,
+    onBrowse: () -> Unit,
     onSort: (DownloadList.Sort) -> Unit,
     onForgetFinished: () -> Unit,
     several: SeveralActions,
@@ -195,9 +189,9 @@ fun DownloadsScreen(
                 )
                 Text(
                     text = when {
-                        active.isNotEmpty() -> "${active.size} downloading · ${Format.formatSpeed(totalSpeed)}"
+                        active.isNotEmpty() -> "${active.size} downloading"
                         downloads.isNotEmpty() -> "$completedCount done · ${downloads.size} in total"
-                        else -> "Parallel downloads, fewer wasted lanes"
+                        else -> "Files, videos and torrents"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.textSecondary,
@@ -225,7 +219,8 @@ fun DownloadsScreen(
                 )
                 Spacer(Modifier.width(Spacing.sm))
             }
-            CircleIconButton(
+            // The empty list has a large button for it.
+            if (downloads.isNotEmpty() || hiddenOpen) CircleIconButton(
                 icon = Icons.Rounded.Add,
                 contentDescription = "New download",
                 onClick = onNewDownload,
@@ -237,24 +232,26 @@ fun DownloadsScreen(
             )
         }
 
+        val list = rememberLazyListState()
+        // The speed card comes in above what is first in the list, where nobody at the top would see it.
+        LaunchedEffect(active.isEmpty()) {
+            if (active.isNotEmpty() && list.firstVisibleItemIndex <= 1) list.animateScrollToItem(0)
+        }
         LazyColumn(
+            state = list,
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(Spacing.md),
             contentPadding = PaddingValues(bottom = 28.dp)
         ) {
             // What was searched for should not be below the keyboard.
-            if (!choosing && search.isEmpty()) item(key = "hero") {
-                HeroSpeedCard(
-                    activeCount = active.size,
-                    totalSpeed = totalSpeed,
+            if (active.isNotEmpty() && !choosing && search.isEmpty()) item(key = "speed") {
+                SpeedCard(
+                    speed = totalSpeed,
                     samples = samples,
-                    activeLanes = activeLanes,
-                    activeProxies = activeProxies,
-                    activeDownloaded = activeDownloaded,
-                    configuredLanes = settings.connections,
-                    proxyFound = proxyScan.found.size,
-                    completedCount = completedCount,
-                    minProxySpeed = settings.minProxySpeedMbps
+                    lanes = activeLanes,
+                    proxies = activeProxies,
+                    arrived = activeDownloaded,
+                    modifier = Modifier.animateItem()
                 )
             }
 
@@ -270,7 +267,10 @@ fun DownloadsScreen(
                     )
                 }
             }
-            if (downloads.isNotEmpty()) {
+            // Only filters that change something.
+            val filters = DownloadList.Filter.entries.map { it to downloads.count(it::takes) }
+                .filter { (one, count) -> one == DownloadList.Filter.ALL || one == filter || count > 0 }
+            if (filters.size > 2 || filter != DownloadList.Filter.ALL) {
                 item(key = "filters") {
                     Row(
                         modifier = Modifier
@@ -278,21 +278,14 @@ fun DownloadsScreen(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
                     ) {
-                        DownloadList.Filter.entries.forEach { one ->
-                            FilterPill(one.label, filter == one, { filter = one }, count = downloads.count(one::takes))
-                        }
+                        filters.forEach { (one, count) -> FilterPill(one.label, filter == one, { filter = one }, count = count) }
                     }
                 }
             }
 
             if (downloads.isEmpty()) {
                 item(key = "empty") {
-                    EmptyDownloadsState(
-                        settings = settings,
-                        proxyFound = proxyScan.found.size,
-                        onNewDownload = onNewDownload,
-                        onOpenProxies = onOpenProxies
-                    )
+                    if (hiddenOpen) NothingHidden() else EmptyDownloadsState(settings, onNewDownload, onBrowse)
                 }
             } else if (filtered.isEmpty()) {
                 item(key = "empty-filter") {
@@ -331,7 +324,8 @@ fun DownloadsScreen(
                         onOpen = { onOpen(item) },
                         onShare = { onShare(item) },
                         actions = actions,
-                        chosen = if (choosing) item.id in chosen else null
+                        chosen = if (choosing) item.id in chosen else null,
+                        modifier = Modifier.animateItem()
                     )
                 }
             }
@@ -452,7 +446,14 @@ private fun ListTools(
                 size = 44.dp,
                 tint = if (sort == DownloadList.Sort.NEWEST) palette.textSecondary else palette.accent
             )
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = palette.surface, tonalElevation = 0.dp) {
+            DropdownMenu(
+                expanded = open,
+                onDismissRequest = { open = false },
+                shape = RoundedCornerShape(Radius.md),
+                containerColor = palette.surfaceRaised,
+                tonalElevation = 0.dp,
+                border = BorderStroke(1.dp, palette.controlBorder)
+            ) {
                 @Composable
                 fun entry(text: String, marked: Boolean = false, action: () -> Unit) = DropdownMenuItem(
                     text = { Text(text, color = if (marked) palette.accent else palette.textPrimary, style = MaterialTheme.typography.bodyMedium) },
@@ -473,257 +474,90 @@ private fun ListTools(
     }
 }
 
+/** How fast it goes right now. Only there while something is downloading. */
 @Composable
-private fun HeroSpeedCard(
-    activeCount: Int,
-    totalSpeed: Long,
-    samples: List<Long>,
-    activeLanes: Int,
-    activeProxies: Int,
-    activeDownloaded: Long,
-    configuredLanes: Int,
-    proxyFound: Int,
-    completedCount: Int,
-    minProxySpeed: Double
-) {
+private fun SpeedCard(speed: Long, samples: List<Long>, lanes: Int, proxies: Int, arrived: Long, modifier: Modifier) {
     val palette = LocalAmazePalette.current
-    val isActive = activeCount > 0
-    val tileShape = RoundedCornerShape(Radius.md)
-    AmazeCard(
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(Spacing.lg)
-    ) {
-        Row(verticalAlignment = Alignment.Top) {
+    AmazeCard(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = Spacing.lg, vertical = Spacing.md)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(if (isActive) palette.download else palette.textTertiary)
-                    )
-                    Spacer(Modifier.width(Spacing.sm))
-                    Text(
-                        text = if (isActive) "Downloading now" else "Download speed",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (isActive) palette.download else palette.textSecondary
-                    )
-                }
-                Spacer(Modifier.height(Spacing.sm))
                 Text(
-                    text = Format.formatSpeed(totalSpeed),
-                    style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold).merge(TnumStyle),
+                    text = Format.formatSpeed(speed),
+                    style = MaterialTheme.typography.headlineLarge.merge(TnumStyle),
                     color = palette.textPrimary,
                     maxLines = 1
                 )
-                Spacer(Modifier.height(Spacing.sm))
-                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    if (isActive) {
-                        StatusPill("$activeCount downloading", palette.download)
-                        StatusPill("Gate ≥ ${Format.formatMbps(minProxySpeed)}", palette.warning)
-                    } else {
-                        StatusPill("Idle", palette.textSecondary)
-                        StatusPill("$proxyFound fast proxies cached", palette.warning)
-                    }
-                }
-            }
-            Spacer(Modifier.width(Spacing.md))
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(tileShape)
-                    .background(if (isActive) palette.download.copy(alpha = 0.14f) else palette.surfaceRaised)
-                    .border(1.dp, if (isActive) palette.download.copy(alpha = 0.32f) else palette.border, tileShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.ArrowDownward,
-                    contentDescription = null,
-                    tint = if (isActive) palette.download else palette.textSecondary,
-                    modifier = Modifier.size(22.dp)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = listOfNotNull(
+                        if (lanes == 1) "1 lane" else "$lanes lanes",
+                        if (proxies > 0) "$proxies over proxies" else null,
+                        "${Format.formatBytes(arrived)} here"
+                    ).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-        }
-
-        Spacer(Modifier.height(Spacing.md))
-        SpeedGraph(
-            samples = samples,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(72.dp),
-            color = if (isActive) palette.download else palette.textTertiary.copy(alpha = 0.6f)
-        )
-        Spacer(Modifier.height(Spacing.md))
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(palette.border)
-        )
-        Spacer(Modifier.height(Spacing.md))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            HeroStat(
-                value = (if (isActive) activeLanes else configuredLanes).toString(),
-                label = if (isActive) "Lanes in use" else "Lanes ready",
-                modifier = Modifier.weight(1f),
-                valueColor = palette.accent
-            )
-            HeroDivider()
-            HeroStat(
-                value = (if (isActive) activeProxies else proxyFound).toString(),
-                label = if (isActive) "Proxies in use" else "Proxies cached",
-                modifier = Modifier.weight(1f),
-                valueColor = palette.download
-            )
-            HeroDivider()
-            HeroStat(
-                value = if (isActive) Format.formatBytes(activeDownloaded) else completedCount.toString(),
-                label = if (isActive) "Downloaded" else "Completed",
-                modifier = Modifier.weight(1f),
-                valueColor = palette.textPrimary
-            )
+            Spacer(Modifier.width(Spacing.md))
+            SpeedGraph(samples = samples, modifier = Modifier.width(116.dp).height(52.dp), color = palette.download, showGrid = false)
         }
     }
 }
 
 @Composable
-private fun HeroStat(
-    value: String,
-    label: String,
-    modifier: Modifier = Modifier,
-    valueColor: Color
-) {
+private fun NothingHidden() {
     val palette = LocalAmazePalette.current
-    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold).merge(TnumStyle),
-            color = valueColor,
-            maxLines = 1
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = palette.textTertiary,
-            maxLines = 1,
-            textAlign = TextAlign.Center
-        )
-    }
-}
-
-@Composable
-private fun HeroDivider() {
-    val palette = LocalAmazePalette.current
-    Box(
-        modifier = Modifier
-            .width(1.dp)
-            .height(28.dp)
-            .background(palette.border)
+    Text(
+        text = "No hidden downloads. Choose Hide in the menu of a finished one.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = palette.textSecondary,
+        modifier = Modifier.padding(vertical = Spacing.lg)
     )
 }
 
 @Composable
-private fun EmptyDownloadsState(
-    settings: AppSettings,
-    proxyFound: Int,
-    onNewDownload: () -> Unit,
-    onOpenProxies: () -> Unit
-) {
+private fun EmptyDownloadsState(settings: AppSettings, onNewDownload: () -> Unit, onBrowse: () -> Unit) {
     val palette = LocalAmazePalette.current
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().padding(top = Spacing.xl),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        EmptyDownloadsArt(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(148.dp)
-        )
-        Spacer(Modifier.height(Spacing.md))
+        EmptyDownloadsArt(modifier = Modifier.fillMaxWidth().height(148.dp))
+        Spacer(Modifier.height(Spacing.lg))
         Text(
-            text = "Nothing downloading",
+            text = "Nothing here yet",
             style = MaterialTheme.typography.headlineSmall,
             color = palette.textPrimary,
             textAlign = TextAlign.Center
         )
-        Spacer(Modifier.height(Spacing.sm))
+        Spacer(Modifier.height(Spacing.xs))
         Text(
-            text = "Add a link and Amaze DLR opens more connections only while they add speed" +
-                if (settings.useProxies) ", using free proxies when they are faster." else ".",
+            text = "Paste a link, find something in the browser, or share a link with this app from anywhere else.",
             style = MaterialTheme.typography.bodyMedium,
             color = palette.textSecondary,
             textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = Spacing.sm)
-        )
-        Spacer(Modifier.height(Spacing.md))
-        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-            StatusPill("${settings.connections} lanes", palette.accent)
-            if (settings.useProxies) {
-                StatusPill("Gate ≥ ${Format.formatMbps(settings.minProxySpeedMbps)}", palette.download)
-            } else {
-                StatusPill("Direct only", palette.download)
-            }
-        }
-        Spacer(Modifier.height(Spacing.lg))
-        PrimaryButton(
-            text = "Add download",
-            onClick = onNewDownload,
-            icon = Icons.Rounded.Add,
-            modifier = Modifier.fillMaxWidth(),
-            height = 52.dp
-        )
-        Spacer(Modifier.height(Spacing.sm))
-        SecondaryButton(
-            text = "Open proxy pool",
-            onClick = onOpenProxies,
-            icon = Icons.Rounded.Speed,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.padding(horizontal = Spacing.lg)
         )
         Spacer(Modifier.height(Spacing.xl))
-
-        AmazeCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(Spacing.lg)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "How lanes work",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = palette.textPrimary,
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    text = "$proxyFound cached",
-                    style = MaterialTheme.typography.labelSmall.merge(TnumStyle),
-                    color = palette.textTertiary
-                )
-            }
-            Spacer(Modifier.height(Spacing.md))
+        PrimaryButton(text = "New download", onClick = onNewDownload, icon = Icons.Rounded.Add, modifier = Modifier.fillMaxWidth(), height = 52.dp)
+        Spacer(Modifier.height(Spacing.sm))
+        SecondaryButton(text = "Open the browser", onClick = onBrowse, icon = Icons.Rounded.Language, modifier = Modifier.fillMaxWidth(), height = 48.dp)
+        Spacer(Modifier.height(Spacing.xl))
+        FoldCard("How it gets fast") {
             InfoRow(
                 icon = Icons.Rounded.Bolt,
-                title = "Lane 1 is always direct",
-                subtitle = "The origin connection reads file info and downloads parts straight from the source.",
+                title = "Many lanes at once",
+                subtitle = "A file is loaded in parts over ${settings.connections} connections, called lanes. More open by themselves while each one adds speed.",
                 tint = palette.accent
             )
             Spacer(Modifier.height(Spacing.md))
             InfoRow(
                 icon = Icons.Rounded.CloudQueue,
-                title = "Proxies have to earn a lane",
-                subtitle = "Proxies from seven live lists are speed-tested against this exact file. Only proxies that pass the gate join.",
+                title = if (settings.useProxies) "Free proxies help out" else "Free proxies can help out",
+                subtitle = if (settings.useProxies) "Some servers slow down each address. Proxies that pass a speed test on your file get a lane of their own." else "They are off. Switch them on in Settings when a server slows down each address.",
                 tint = palette.download
-            )
-            Spacer(Modifier.height(Spacing.md))
-            InfoRow(
-                icon = Icons.Rounded.CheckCircle,
-                title = "No idle spare lanes",
-                subtitle = if (settings.directFallback) {
-                    "When few proxies pass, the remaining lanes switch to direct connections marked as fallback."
-                } else {
-                    "With direct fallback off, the download runs on lane 1 plus only the proxies that qualify."
-                },
-                tint = palette.warning
             )
         }
     }

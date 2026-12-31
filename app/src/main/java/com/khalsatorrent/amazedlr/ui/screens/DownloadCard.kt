@@ -38,12 +38,10 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -60,10 +58,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.khalsatorrent.amazedlr.core.DownloadItem
 import com.khalsatorrent.amazedlr.core.DownloadStatus
+import com.khalsatorrent.amazedlr.core.FileKind
 import com.khalsatorrent.amazedlr.core.Format
 import com.khalsatorrent.amazedlr.core.LaneInfo
 import com.khalsatorrent.amazedlr.core.WaitReason
@@ -71,6 +71,7 @@ import com.khalsatorrent.amazedlr.ui.components.AmazeCard
 import com.khalsatorrent.amazedlr.ui.components.AmazeProgressBar
 import com.khalsatorrent.amazedlr.ui.components.CircleIconButton
 import com.khalsatorrent.amazedlr.ui.components.FileKindBadge
+import com.khalsatorrent.amazedlr.ui.components.FileThumb
 import com.khalsatorrent.amazedlr.ui.components.PrimaryButton
 import com.khalsatorrent.amazedlr.ui.components.SecondaryButton
 import com.khalsatorrent.amazedlr.ui.components.StatusPill
@@ -106,6 +107,10 @@ fun DownloadCard(
     val accent = statusColor(item, palette)
     val statusLabel = statusLabel(item)
     val kind = remember(item.fileName) { Format.fileKind(item.fileName) }
+    if (item.status == DownloadStatus.COMPLETED) {
+        FinishedCard(item, kind, onRemove, onOpen, onShare, actions, chosen, modifier)
+        return
+    }
 
     AmazeCard(
         modifier = modifier.fillMaxWidth(),
@@ -134,7 +139,7 @@ fun DownloadCard(
                 Spacer(Modifier.height(3.dp))
                 Text(
                     text = listOf(Format.hostOf(item.url), statusDetail(item)).filter(String::isNotBlank).joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall.merge(TnumStyle),
+                    style = MaterialTheme.typography.bodySmall,
                     color = palette.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -142,20 +147,11 @@ fun DownloadCard(
             }
         }
 
-        val proxiesUsed = item.lanes.sumOf { it.proxiesUsed }
-        if (item.status != DownloadStatus.COMPLETED) {
-            Spacer(Modifier.height(Spacing.md))
-            ProgressSection(item = item, accent = accent, palette = palette)
-        } else if (proxiesUsed > 0) {
-            Spacer(Modifier.height(Spacing.sm))
-            Text(
-                text = "${item.proxyPercent}% came through $proxiesUsed ${if (proxiesUsed == 1) "proxy" else "proxies"}",
-                style = MaterialTheme.typography.labelSmall,
-                color = palette.textTertiary
-            )
-        }
+        Spacer(Modifier.height(Spacing.md))
+        ProgressSection(item = item, accent = accent, palette = palette)
 
-        if (item.lanes.size > 1 && item.status != DownloadStatus.COMPLETED) {
+        // Lanes that stand still say nothing. They are in the details.
+        if (item.lanes.size > 1 && item.status.isActive) {
             Spacer(Modifier.height(Spacing.md))
             LaneStrip(item = item, palette = palette)
         }
@@ -250,33 +246,7 @@ fun DownloadCard(
                                 borderColor = palette.danger.copy(alpha = 0.34f)
                             )
                         }
-                        DownloadStatus.COMPLETED -> {
-                            SecondaryButton(
-                                text = "Open",
-                                onClick = onOpen,
-                                icon = Icons.Rounded.FolderOpen,
-                                contentColor = palette.accent,
-                                height = 44.dp,
-                                horizontalPadding = Spacing.md
-                            )
-                            CircleIconButton(
-                                icon = Icons.Rounded.Share,
-                                contentDescription = "Share file",
-                                onClick = onShare,
-                                size = 38.dp,
-                                tint = palette.download,
-                                background = palette.download.copy(alpha = 0.12f),
-                                borderColor = palette.download.copy(alpha = 0.34f)
-                            )
-                            CircleIconButton(
-                                icon = Icons.Rounded.DeleteOutline,
-                                contentDescription = if (item.hidden) "Delete file" else "Remove from list",
-                                // Nothing but this list leads to a hidden file, so it cannot stay behind.
-                                onClick = { if (item.hidden) askDelete = true else onRemove() },
-                                size = 38.dp,
-                                tint = palette.textSecondary
-                            )
-                        }
+                        DownloadStatus.COMPLETED -> Unit
                     }
                     DownloadMenu(item, actions)
                 }
@@ -300,16 +270,80 @@ fun DownloadCard(
         }
     }
 
-    if (askDelete) DeleteDialog(item, onClose = { askDelete = false }) {
-        if (item.status == DownloadStatus.COMPLETED) actions.deleteWithFile(item.id) else onCancel()
+    if (askDelete) DeleteDialog(item, onClose = { askDelete = false }, onDelete = onCancel)
+}
+
+/** A finished file: one tap opens it, everything else is in its menu. */
+@Composable
+private fun FinishedCard(
+    item: DownloadItem,
+    kind: FileKind,
+    onRemove: () -> Unit,
+    onOpen: () -> Unit,
+    onShare: () -> Unit,
+    actions: DownloadActions,
+    chosen: Boolean?,
+    modifier: Modifier
+) {
+    val palette = LocalAmazePalette.current
+    var details by rememberSaveable(item.id) { mutableStateOf(false) }
+    AmazeCard(
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(start = Spacing.md, end = Spacing.xs, top = 10.dp, bottom = 10.dp),
+        onClick = { if (chosen != null) actions.select(item.id) else onOpen() },
+        onClickLabel = if (chosen != null) "Select" else "Open",
+        onLongClick = { actions.select(item.id) },
+        onLongClickLabel = "Select",
+        borderColor = if (chosen == true) palette.accent else palette.border
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (chosen == null) FileThumb(item, kind, 48.dp) else ChosenBadge(chosen, item.fileName, 48.dp)
+            Spacer(Modifier.width(Spacing.md))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = item.fileName,
+                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp),
+                    color = palette.textPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(3.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.CheckCircle, "Done", tint = palette.success, modifier = Modifier.size(13.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = listOf(statusDetail(item), Format.hostOf(item.url)).filter(String::isNotBlank).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (chosen == null) DownloadMenu(
+                item, actions,
+                onShare = onShare,
+                detailsOpen = details,
+                onDetails = { details = !details },
+                // Nothing but this list leads to a hidden file, so it cannot stay behind.
+                onRemove = onRemove.takeUnless { item.hidden }
+            )
+        }
+        AnimatedVisibility(
+            visible = details && chosen == null,
+            enter = expandVertically(animationSpec = tween(Motion.BASE, easing = Motion.EaseOut)) + fadeIn(animationSpec = tween(Motion.FAST)),
+            exit = shrinkVertically(animationSpec = tween(Motion.FAST, easing = Motion.EaseOut)) + fadeOut(animationSpec = tween(Motion.EXIT))
+        ) {
+            Box(Modifier.padding(end = Spacing.sm)) { ExpandedDetails(item = item, palette = palette) }
+        }
     }
 }
 
 /** Takes the place of the file's picture while downloads are being chosen. */
 @Composable
-private fun ChosenBadge(chosen: Boolean, name: String) {
+private fun ChosenBadge(chosen: Boolean, name: String, size: Dp = 44.dp) {
     val palette = LocalAmazePalette.current
-    Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+    Box(modifier = Modifier.size(size), contentAlignment = Alignment.Center) {
         Icon(
             imageVector = if (chosen) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
             contentDescription = if (chosen) "$name is selected" else "$name is not selected",
@@ -476,23 +510,16 @@ private fun ProgressSection(
                         )
                     }
                 }
-                if (item.totalBytes > 0L && item.speedBps > 0L) {
-                    val remaining = (item.totalBytes - item.downloadedBytes).coerceAtLeast(0L)
-                    val eta = remaining / item.speedBps
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = "ETA ${Format.formatEta(eta)} · ${Format.formatBytes(remaining)} left",
-                        style = MaterialTheme.typography.labelSmall.merge(TnumStyle),
-                        color = palette.textTertiary,
-                        maxLines = 1
-                    )
-                }
-                if (!item.statusMessage.isNullOrBlank()) {
+                val left = if (item.totalBytes > 0L && item.speedBps > 0L) {
+                    "${Format.formatEta((item.totalBytes - item.downloadedBytes).coerceAtLeast(0L) / item.speedBps)} left"
+                } else null
+                val note = listOfNotNull(left, item.statusMessage?.takeIf(String::isNotBlank)).joinToString(" · ")
+                if (note.isNotEmpty()) {
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        text = item.statusMessage,
+                        text = note,
                         style = MaterialTheme.typography.labelSmall,
-                        color = palette.download,
+                        color = palette.textTertiary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -515,7 +542,7 @@ private fun ProgressSection(
                 }
                 val summary = when {
                     item.totalBytes > 0L ->
-                        "${Format.formatBytes(item.downloadedBytes)} of ${Format.formatBytes(item.totalBytes)} · ${(item.progressFraction * 100f).roundToInt()}%"
+                        "${(item.progressFraction * 100f).roundToInt()}% · ${Format.formatBytes(item.downloadedBytes)} of ${Format.formatBytes(item.totalBytes)}"
                     item.downloadedBytes > 0L ->
                         "${Format.formatBytes(item.downloadedBytes)} downloaded"
                     else -> if (item.status == DownloadStatus.FAILED) "No bytes were written" else "Ready to resume"
@@ -669,6 +696,15 @@ private fun ExpandedDetails(item: DownloadItem, palette: AmazePalette) {
                     color = palette.textSecondary
                 )
             }
+        }
+        val proxiesUsed = item.lanes.sumOf { it.proxiesUsed }
+        if (finished && proxiesUsed > 0) {
+            Spacer(Modifier.height(Spacing.xs))
+            Text(
+                text = "${item.proxyPercent}% came through $proxiesUsed ${if (proxiesUsed == 1) "proxy" else "proxies"}",
+                style = MaterialTheme.typography.bodySmall.merge(TnumStyle),
+                color = palette.textSecondary
+            )
         }
         if (item.mobileBytes > 0L) {
             Spacer(Modifier.height(Spacing.xs))

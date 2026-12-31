@@ -163,12 +163,14 @@ Paste, share or open a link and choose files. The site is asked again at every s
 ### Browser
 - **Takes over downloads** from any page, with the browser's login, browser type and referring page, and asks for name and size first.
 - **Finds media**: a small script watches what the page and the players embedded in it load, so videos are found even when their address says nothing. Each is listed with quality, length and size.
-- **All files on a page** in one list, sorted by kind. Files that a page makes itself can be saved, too.
+- **All files on a page** in one list, sorted by kind, with search, a mark on those you already have, and one name with numbers for all of them. Files that a page makes itself can be saved, too.
 - **Blocks ads and trackers** with the lists of [uBlock Origin](https://github.com/uBlockOrigin/uAssets) and [EasyList](https://easylist.to), refreshed every three days: requests, leftover boxes, video ads that the lists cover, and windows that turn out to be ads. Can be switched off, also for one site.
 - **Pages are not told.** A blocked request gets a harmless answer instead of an error, and hidden boxes report the size they would have had. None of the 35 tricks on the [test page](scripts/ad-test.html) notices the blocker. A site can still find new ways.
 - **Hide anything yourself:** tap a part of a page and it stays away. **Cookie banners** can be hidden, too.
 - **Clean links:** tracking marks such as `utm_source` are left out when you copy or share a link.
-- **Tabs, private tabs, bookmarks, history**, search engines, find in page, desktop version, save as PDF, full screen video.
+- **Swipe left for bookmarks, right for the overview** of the page's pictures, videos and files, running downloads and all tabs. Both sides can be changed or switched off. The page comes first: carousels, sliders, maps and zoomed pages keep their own swipes. A swipe on the address bar goes to the next tab.
+- **Suggestions while typing** from open tabs, bookmarks, history and the link you copied.
+- **Tabs with previews and Undo, private tabs, bookmarks in folders, history**, search engines, find in page, desktop version, save as PDF, full screen video.
 - **Private tabs** have their own cookies and storage, which are deleted with the last private tab. This needs a current Android System WebView.
 - **Logins stay safe**: cookies are sent only to the site they belong to, and a download with a login on an `http://` link does not use proxies at all.
 - Pages cannot use camera, microphone or location, and pages with an invalid certificate are not opened.
@@ -182,7 +184,7 @@ Paste, share or open a link and choose files. The site is asked again at every s
 - **Warm-pool re-testing**.
 - **Persistent warm pool** (up to 80 entries, kept for 24 hours) in internal app storage.
 - **Tamper check for `http://` links**: a proxy whose bytes differ from the real file is rejected.
-- **Dedicated Proxy Pool screen**: radar visual, progress, scan stats, validated proxy cards with protocol, source, country, anonymity, measured speed and time to first byte, plus a step-by-step explanation of the gate.
+- **Proxies screen**: one search button with progress, and a card for each fast proxy with protocol, source, country, anonymity, measured speed and time to first byte. How they are chosen is explained in a card that opens on a tap.
 
 ### Updates
 - The app asks GitHub for a new version when it starts, at most twice a day, and shows what is new. This can be switched off.
@@ -191,9 +193,9 @@ Paste, share or open a link and choose files. The site is asked again at every s
 ### Interface
 - **Flat theme**: solid surfaces with 1px borders, short motion and status in words, never by colour alone; dark, light and system themes.
 - **Find things again**: search by name or site, sort by newest, name or size, and press and hold to choose several downloads and resume, pause, share or delete them together.
-- **Downloads screen**: brand header, combined live speed card with graph, status filters, custom empty-state artwork, download cards with progress, ETA, lane strip, expandable lane breakdown and chunk details.
-- **New download sheet**: URL field with clipboard paste, quick test links (10 MB / 100 MB / 1 GB), and a clear preview of the lane count, proxy gate, fallback and Wi-Fi-only behaviour that will apply.
-- **Proxy Pool screen** and **Settings screen** with live lane preview, sliders, toggles, theme picker and reset.
+- **Downloads screen**: a speed card with graph while something is downloading, status filters, and cards with progress, time left, lane strip and lane-by-lane details. Finished pictures, videos and songs show a small picture, and one tap opens the file.
+- **New download sheet**: a field for links with paste, with or without proxies, and test files (10 MB / 100 MB / 1 GB) while the field is empty.
+- **Settings screen** with what most people need first, a theme picker and reset.
 - **Custom bottom navigation** with active-download count and proxy-ready indicator; back returns to Downloads.
 - **All graphics are original**: adaptive launcher icon, in-app brand mark, empty-state illustration, proxy radar, speed graph, lane strips, and the banner above (`docs/banner.svg`).
 
@@ -203,9 +205,9 @@ Paste, share or open a link and choose files. The site is asked again at every s
 
 | Tab / surface | What you can do |
 |---|---|
-| **Downloads** | Watch combined speed, search, sort and filter, choose several with a long press, pause/resume all, open the new-download sheet, expand any card to inspect every lane and chunk count. |
-| **New download** | Paste or type a direct URL, pick a test link, confirm how many lanes and which gate will apply, then start. |
-| **Browser** | Open sites, log in, and tap downloads there. Press and hold links and pictures for more. |
+| **Downloads** | Watch the speed, search, sort and filter, open a finished file with one tap, choose several with a long press, pause/resume all, and expand a running one to see every lane. |
+| **New download** | Paste or type links, or pick a test file, choose with or without proxies, then start. |
+| **Browser** | Open sites, log in, and tap downloads there. Swipe left for bookmarks and right for the overview. Press and hold links and pictures for more. |
 | **Proxies** | Run a fresh scan of the live lists, watch live tested/found counters and inspect validated proxies. |
 | **Settings** | Share or clear the log, choose 8–16 lanes, 0.5–10 Mbps gate (1.0 Mbps default, 500 Kbps opt-in floor), 100–3000 candidates per scan, direct fallback, Wi-Fi-only, and Dark/Light/System theme. |
 
@@ -290,7 +292,8 @@ Amaze-DLR/
 │     │  │  │                DownloadControl.kt  DownloadService.kt  DownloadNotifier.kt
 │     │  │  ├─ browser/     Browser.kt  BrowserTab.kt  BrowserStore.kt
 │     │  │  │                AdFilter.kt  StandIns.kt  PageHelp.kt  MediaFinder.kt
-│     │  │  │                PageWatcher.kt  WebAddress.kt
+│     │  │  │                PageWatcher.kt  WebAddress.kt  SwipeTracker.kt
+│     │  │  │                SavedPages.kt  IconStore.kt  PagePictures.kt
 │     │  │  ├─ stream/      StreamFetcher.kt  HlsPlaylist.kt  DashManifest.kt  MediaJoiner.kt …
 │     │  │  ├─ sites/       Site.kt  VideoSites.kt  YtDlp.kt  YouTube.kt  Mega.kt  GoogleDrive.kt  TeraBox.kt  FileKey.kt
 │     │  │  ├─ torrent/     Torrents.kt  TorrentEngine.kt  TorrentSession.kt
@@ -425,6 +428,6 @@ Copyright © 2026 khalsatorrent-droid
 
 Amaze DLR is free software under the **GNU General Public License, version 3 or later**. See [LICENSE](LICENSE). You may use, share and change it; whoever shares a changed version has to share its source code under the same license. Versions up to 1.4.0 were released under the MIT license and stay available under it.
 
-The license changed because the app reads YouTube with the [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor) by Team NewPipe, which is licensed under the GPL-3.0-or-later. Other video sites are read by [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense), which runs through [youtubedl-android](https://github.com/yausername/youtubedl-android) (GPL-3.0). Boost and the way yt-dlp is kept up to date follow [Maglev](https://github.com/Kaos599/Maglev) (GPL-3.0). The browser's ad blocking reads the lists of [uBlock Origin](https://github.com/uBlockOrigin/uAssets) and [EasyList](https://easylist.to) (GPL-3.0), which are downloaded and not part of the app. Torrents use [libtorrent](https://libtorrent.org) (BSD) through [libtorrent4j](https://github.com/aldenml/libtorrent4j) (MIT).
+The license changed because the app reads YouTube with the [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor) by Team NewPipe, which is licensed under the GPL-3.0-or-later. Other video sites are read by [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense), which runs through [youtubedl-android](https://github.com/yausername/youtubedl-android) (GPL-3.0). Boost, the way yt-dlp is kept up to date, and several browser features (address suggestions, bookmark folders, site icons, bringing back closed tabs, naming many files at once) follow [Maglev](https://github.com/Kaos599/Maglev) (GPL-3.0). The browser's ad blocking reads the lists of [uBlock Origin](https://github.com/uBlockOrigin/uAssets) and [EasyList](https://easylist.to) (GPL-3.0), which are downloaded and not part of the app. Torrents use [libtorrent](https://libtorrent.org) (BSD) through [libtorrent4j](https://github.com/aldenml/libtorrent4j) (MIT).
 
 Amaze DLR is an independent project. The proxy lists are third-party public resources fetched live at runtime; this repository does not redistribute proxy entries. Inspiration credit: [Tachibana's downloader](https://f-droid.org/packages/com.tachibana.downloader/) for its Material download-manager UX.
